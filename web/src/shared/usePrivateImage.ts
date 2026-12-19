@@ -40,6 +40,7 @@ export function usePrivateImage(api: ApiRequest, subject: string | undefined, or
     url: !image.isFetching && !image.error && image.data && resource?.blob === image.data ? resource.url : undefined,
     error: capability.error || image.error,
     loading: capability.isLoading || (capability.data === true && image.isFetching),
+    processing: image.isFetching && image.failureReason instanceof ApiError && image.failureReason.status === 503,
     refetch: capability.error ? capability.refetch : image.refetch,
     key,
   }

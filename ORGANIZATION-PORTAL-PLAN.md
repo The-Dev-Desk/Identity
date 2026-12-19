@@ -1,8 +1,14 @@
 # Account and organization portal plan
 
-## Resume here
+## Historical status
 
-**Status: implemented locally; not ready to deploy.** Standalone
+This plan records the portal work as of December 17, 2026. Later changes include
+profile photos, organization logos, and browser-local appearance settings. For
+current behavior and release requirements, use the [SPA guide](web/README.md),
+[API guide](docs/identity/api.md), and
+[readiness checklist](docs/identity/production-readiness.md).
+
+**Status at that checkpoint: implemented locally; not ready to deploy.** Standalone
 verified account registration, the Owner/Admin/Member role transition, the
 organization navigation, and database-backed display-name settings have
 been implemented locally. Release verification and provider validation remain
@@ -89,8 +95,8 @@ and blockers rather than claiming release readiness.
 - Include a user-controlled, global **Display name** in My profile,
   stored in the application database and initialized to the account email.
   Offer it after authentication in the portal, including for invited users,
-  rather than requiring it to register or accept an invitation. Image and
-  theme settings remain future ideas.
+  rather than requiring it to register or accept an invitation. Optional
+  image uploads and browser-local appearance settings were added later.
 - Do not add a name field to invitations for now. An inviter's suggestion may
   be wrong or expose personal information, and must never overwrite an
   existing user's global profile. A display name is not necessarily a legal
@@ -130,8 +136,8 @@ and [identity-provider profile synchronization](https://auth0.com/docs/manage-us
   verify edge cases and tenant isolation in the target environment. Product
   permissions are separate and deferred.
 - The Organizations list, scoped navigation, and global account menu are
-  implemented; verify their accessibility and real browser journeys. Billing,
-  photo hosting, and theme persistence remain deferred.
+  implemented; verify their accessibility and real browser journeys. Billing
+  remains deferred.
 - Verify standalone account creation, recovery, invitation and deep-link
   precedence, and account deletion or blocking states with real integrations.
   An Auth0 identity remains distinct from a local account.
@@ -141,7 +147,8 @@ and [identity-provider profile synchronization](https://auth0.com/docs/manage-us
   migration history before choosing a transition. Never reset a database,
   rewrite applied migrations, or discard audit data merely on that assumption.
 - Verify database-backed display-name updates and upgrades in the target
-  environment. Photo hosting and theme persistence remain separate decisions.
+  environment. Verify optional image storage and browser-local appearance
+  separately; see the current guides linked above.
 
 ## Implementation phases and checkpoints
 

@@ -8,11 +8,14 @@ internal sealed class ImageUploadProcessor : IDisposable
     /// <summary>Reads an upload within the byte limit and normalizes its content.</summary>
     /// <param name="stream">The untrusted request body, owned by the caller.</param>
     /// <param name="maximumOutputDimension">The longest allowed output dimension.</param>
+    /// <param name="maximumInputPixels">The maximum number of decoded input pixels.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The normalized PNG bytes.</returns>
     /// <exception cref="InvalidImageException">The image is invalid, unsupported, or exceeds a limit.</exception>
+    /// <exception cref="ImageDimensionsExceededException">The image dimensions exceed the safety limits.</exception>
     /// <exception cref="ImageProcessingBusyException">The bounded processing capacity is in use.</exception>
-    internal async Task<byte[]> ProcessAsync(Stream stream, int maximumOutputDimension, CancellationToken cancellationToken)
+    internal async Task<byte[]> ProcessAsync(Stream stream, int maximumOutputDimension, int maximumInputPixels,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(stream);
         if (!await capacity.WaitAsync(0, cancellationToken))
@@ -32,7 +35,7 @@ internal sealed class ImageUploadProcessor : IDisposable
                 await input.WriteAsync(buffer.AsMemory(0, count), cancellationToken);
             }
             cancellationToken.ThrowIfCancellationRequested();
-            return ImageNormalizer.Normalize(input.ToArray(), maximumOutputDimension);
+            return ImageNormalizer.Normalize(input.ToArray(), maximumOutputDimension, maximumInputPixels);
         }
         finally
         {

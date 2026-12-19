@@ -45,10 +45,13 @@ export function OrganizationLogoSettings({ api, subject, organizationId, version
   return <Stack component="section" aria-labelledby="logo-heading" spacing={1} sx={{ alignItems: 'flex-start', width: '100%' }}>
     <Typography id="logo-heading" component="h3" variant="h6">Organization logo</Typography>
     <Typography variant="body2" color="text.secondary">
-      Shown in the header within this organization. JPG, PNG or WebP, up to 5 MB and 4096 × 4096 pixels.
+      Shown in the header within this organization. A horizontal logo with minimal padding works best.
+      JPG, PNG or WebP, up to 5 MB.
     </Typography>
-    {image.url && <Box component="img" src={image.url} alt="Organization logo"
-      sx={{ width: 96, height: 96, objectFit: 'contain', border: 1, borderColor: 'divider', borderRadius: 1 }} />}
+    {image.url && <Box sx={{ maxWidth: '100%', p: 1, border: 1, borderColor: 'divider', borderRadius: 1 }}>
+      <Box component="img" src={image.url} alt="Organization logo"
+        sx={{ display: 'block', width: 'auto', maxWidth: '100%', height: 72, objectFit: 'contain' }} />
+    </Box>}
     <Stack direction="row" spacing={1}>
       <Button variant="outlined" disabled={!image.enabled || image.loading || change.isPending}
         onClick={() => input.current?.click()}>{image.url ? 'Change logo' : 'Upload logo'}</Button>
@@ -59,8 +62,9 @@ export function OrganizationLogoSettings({ api, subject, organizationId, version
       select(event.currentTarget.files?.[0])
       event.currentTarget.value = ''
     }} />
-    {change.isPending && <Typography role="status" variant="body2">Saving logo…</Typography>}
-    {change.isSuccess && <Alert severity="success">Logo change submitted. It may take a moment to appear.</Alert>}
+    {image.processing
+      ? <Typography role="status" variant="body2">Logo processing is taking longer than usual…</Typography>
+      : change.isPending && <Typography role="status" variant="body2">Saving logo…</Typography>}
     {error && <Alert severity="error">{error}</Alert>}
     {image.error && <ErrorAlert error={image.error} onRetry={() => void image.refetch()} />}
     {change.error && <ErrorAlert error={change.error} />}

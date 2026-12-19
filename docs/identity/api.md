@@ -127,10 +127,10 @@ $updated = Invoke-RestMethod -Method Patch -Uri $organizationUri -Headers $updat
 
 A stale version returns `412`; a missing required precondition returns `428`. Read current state before retrying a versioned mutation, especially after an uncertain network failure. Archiving blocks tenant access but preserves ownership, memberships, and audit.
 
-Display names are not stored in the application database or exposed through
-tenant-user endpoints. The tenant-user name update endpoint has been removed.
-The name-removal migration permanently deletes stored names and cannot be rolled back;
-back up the database before applying it.
+Tenant-user endpoints do not expose or update another user's display name.
+The earlier tenant-user name-removal migration permanently deletes its old
+stored names and cannot be rolled back; back up the database before applying
+it. The current account display name is stored separately as described above.
 
 Non-redacted users must have distinct normalized emails. Migration fails rather than
 merging existing duplicates; resolve duplicates through a verified administrative
@@ -179,11 +179,15 @@ An accepted invitation does not disclose its organization name or invited email.
 
 `GET /v1/capabilities` reports whether invitation routes, display-name
 settings, `images`, and `managedVerification` are enabled and whether the guarded account and organization deletion
-workflows are currently available. Display-name capability is configuration,
-not proof that provider access works.
+workflows are currently available. Image availability reflects whether the
+routes were mapped at API startup; restart the API after changing image
+settings. A capability is not proof that external services are accessible.
 
 When `images` is enabled, uploads use a raw `image/jpeg`, `image/png`, or
-`image/webp` request body, limited to 5,000,000 bytes and 4096 pixels per side.
+`image/webp` request body, limited to 5,000,000 bytes and 8,192 pixels per side.
+The decoded input must also contain at most 16 million pixels for a photo or
+8 million pixels for a logo; exceeding these safety limits returns a 400
+`image-dimensions-exceeded` problem asking the user to resize.
 Images are validated, stripped of metadata and normalized to PNG, bounded to
 512 pixels for photos and 1024 pixels for logos. Multi-frame images are
 rejected. GET returns private PNG bytes with `Cache-Control: no-store`; a 404

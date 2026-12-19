@@ -51,7 +51,8 @@ public class Program
         var trustedProxiesEnabled = builder.ConfigureTrustedProxies();
         var corsEnabled = builder.ConfigureIamCors();
         var iamEnabled = builder.AddIam();
-        if (builder.Configuration.GetValue<bool>("Images:Enabled") && !iamEnabled)
+        var imagesEnabled = builder.Configuration.GetValue<bool>("Images:Enabled");
+        if (imagesEnabled && !iamEnabled)
             throw new InvalidOperationException("Image storage requires IAM.");
         var accountDeletionEnabled = DevelopmentAccountDeletionApiHosting.Configure(builder, enrollment, deletionRuntime, iamEnabled);
         var managementPort = ProductionHealthHosting.GetManagementPort(builder, iamEnabled);
@@ -112,7 +113,7 @@ public class Program
                 app.UseMiddleware<EnterpriseIdentityGuardMiddleware>();
             app.MapOnboarding();
             app.MapCurrentUser();
-            if (builder.Configuration.GetValue<bool>("Images:Enabled"))
+            if (imagesEnabled)
                 app.MapImages();
             if (builder.Configuration.GetValue<bool>("Iam:ManagedVerificationEnabled"))
                 app.MapVerificationHandoffs();
@@ -125,7 +126,7 @@ public class Program
                 app.MapSsoSetup();
             var accountDeletionMapped = accountDeletionEnabled && app.MapDevelopmentAccountDeletion();
             app.MapCatalog(invitationsEnabled, accountDeletionMapped, deletionRuntime,
-                builder.Configuration.GetValue<bool>("Iam:EnterpriseSsoSetupEnabled"));
+                builder.Configuration.GetValue<bool>("Iam:EnterpriseSsoSetupEnabled"), imagesEnabled);
             app.MapTenantUsers();
             app.MapMemberships();
             app.MapAudit();

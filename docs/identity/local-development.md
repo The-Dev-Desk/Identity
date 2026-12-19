@@ -57,14 +57,25 @@ use Azure CLI with the emulator's published development-only account key:
 $emulatorKey = docker exec identity-storage-azurite-1 node -e "const c=require('/opt/azurite/dist/src/common/utils/constants.js'); console.log(Buffer.isBuffer(c.EMULATOR_ACCOUNT_KEY) ? c.EMULATOR_ACCOUNT_KEY.toString('base64') : c.EMULATOR_ACCOUNT_KEY)"
 az storage container create --name images --account-name devstoreaccount1 --account-key $emulatorKey --blob-endpoint 'http://127.0.0.1:10000/devstoreaccount1' --public-access off
 Remove-Variable emulatorKey
+```
+
+Apply the image-slot database migration before enabling the API; see
+[SQL Database setup](#sql-database-setup). Aspire applies migrations through
+its migration resource before starting the API. IAM must also be enabled.
+For a directly run API or Aspire, configure the API project's user secrets:
+
+```powershell
 dotnet user-secrets set 'Images:Enabled' 'true' --project .\src\Identity.Api\Identity.Api.csproj
 dotnet user-secrets set 'Images:UseAzurite' 'true' --project .\src\Identity.Api\Identity.Api.csproj
 ```
 
-Apply the image-slot database migration before enabling the API. IAM must also
-be enabled. The API fails startup if the container is public or required SQL
-procedure permissions are missing. The built-in Azurite client uses port
-10000; a custom compose port is not supported by this application setting.
+Restart the API after changing either image setting; image routes are selected
+at startup. For Aspire, stop and restart the debugging session so the API
+resource starts with the new settings. Refresh the SPA afterwards. The API
+fails startup if the container is public or required SQL procedure permissions
+are missing. The built-in Azurite client uses port 10000; a custom compose
+port is not supported by this application setting.
+
 When using enrolled development deletion or purge, configure the same
 `Images:Enabled` and `Images:UseAzurite` settings for the worker and keep the
 worker's account/organization deletion connections configured. Start recovery
@@ -383,6 +394,7 @@ The image contains an EF Core migration bundle rather than the SDK; it uses the 
 | Symptom | Check |
 |---|---|
 | `/v1` routes return 404 | Enable `Iam:Enabled`; invitation routes additionally require `Iam:InvitationsEnabled`. Restart after configuration changes. |
+| Photo edit is unavailable or upload returns 404 | Check `Images:Enabled`, `Images:UseAzurite`, the private container, and the migration for the API's actual database. Restart the API or Aspire debugging session after changing settings, then refresh the SPA. A mapped image route can also return 404 for an absent image or inaccessible account or organization. |
 | Startup rejects configuration | Replace placeholders, supply required secrets/SQL connection, and check issuer trailing slash, MFA client array, and production management port. |
 | 400 HTTPS required | Use the HTTPS development profile or a correctly configured trusted TLS edge; do not spoof forwarded headers. |
 | 401 | Use an unexpired RS256 **access token** for the exact configured issuer/audience, not an ID token or Management API token. |

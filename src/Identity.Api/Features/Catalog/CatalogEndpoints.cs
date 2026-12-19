@@ -20,8 +20,9 @@ internal static class CatalogEndpoints
     /// <param name="accountDeletionMapped">Whether the development account deletion route is mapped.</param>
     /// <param name="organizationRuntime">The verified local organization deletion runtime, if enrolled.</param>
     /// <param name="ssoSetupEnabled">Whether the SSO setup endpoint is mapped.</param>
+    /// <param name="imagesEnabled">Whether the image routes are mapped.</param>
     public static void MapCatalog(this WebApplication app, bool invitationsEnabled, bool accountDeletionMapped = false,
-        DevelopmentDeletionRuntime? organizationRuntime = null, bool ssoSetupEnabled = false)
+        DevelopmentDeletionRuntime? organizationRuntime = null, bool ssoSetupEnabled = false, bool imagesEnabled = false)
     {
         app.MapGet("/v1/capabilities", async (HttpContext context) =>
         {
@@ -32,7 +33,7 @@ internal static class CatalogEndpoints
                 organizationRuntime is not null && await organizationRuntime.IsOrganizationPurgeEnabledAsync(context.RequestAborted),
                 ssoSetupEnabled, DisplayName: true,
                 app.Configuration.GetValue<bool>("Iam:ManagedVerificationEnabled"), OrganizationDescriptions: true,
-                Images: app.Configuration.GetValue<bool>("Images:Enabled")));
+                Images: imagesEnabled));
         })
             .WithSummary("Get enabled API capabilities")
             .RequireAuthorization(new AuthorizeAttribute { AuthenticationSchemes = JwtBearerDefaults.AuthenticationScheme })

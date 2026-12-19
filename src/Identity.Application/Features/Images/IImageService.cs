@@ -32,7 +32,9 @@ public enum ImageMutationStatus
     /// <summary>The image is invalid or exceeds an upload limit.</summary>
     Invalid,
     /// <summary>The mutation has been durably accepted.</summary>
-    Accepted
+    Accepted,
+    /// <summary>The image dimensions exceed the decoded image safety limits.</summary>
+    DimensionsExceeded
 }
 
 /// <summary>Represents an image mutation outcome.</summary>

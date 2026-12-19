@@ -21,6 +21,10 @@ through SendGrid.
 5. For Azure, review the [Terraform guide](infra/terraform/README.md). It is
    not yet verified for deployment or adoption.
 
+For optional profile photos and organization logos, configure
+[local image storage](docs/identity/local-development.md#local-blob-storage-emulator)
+and review the [image operations guidance](docs/identity/operations.md#profile-and-organization-images).
+
 ## Documentation
 
 Browse the [documentation site](https://docs.thedevdesk.com/) or use the guides below.
@@ -31,7 +35,7 @@ Browse the [documentation site](https://docs.thedevdesk.com/) or use the guides 
 | [Local development](docs/identity/local-development.md) | Prerequisites, SQL, API configuration, tests, and troubleshooting |
 | [Auth0](docs/identity/auth0.md) | API, application, managed verification, and MFA setup |
 | [SendGrid and invitations](docs/identity/invitations.md) | Sender verification, encryption, and worker setup |
-| [API usage](docs/identity/api.md) | Authentication, onboarding, organizations, and invitations |
+| [API usage](docs/identity/api.md) | Authentication, onboarding, organizations, invitations, and images |
 | [Operations and deployment](docs/identity/operations.md) | Azure, monitoring, recovery, and release checklist |
 | [Development and production readiness](docs/identity/production-readiness.md) | Development limitations and production release tasks |
 | [Terraform](infra/terraform/README.md) | Azure configuration, state, adoption, and costs |
