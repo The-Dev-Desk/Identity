@@ -17,6 +17,8 @@ internal sealed class ImageService(SqlImageAccessStore access, SqlImageMutationS
 {
     private const int AvatarDimension = 512;
     private const int LogoDimension = 1024;
+    private const int AvatarInputPixels = 16_000_000;
+    private const int LogoInputPixels = 8_000_000;
 
     /// <inheritdoc />
     public async Task<ImageRead> ReadAsync(string issuer, string subject, Guid? organizationId, CancellationToken cancellationToken)
@@ -59,7 +61,12 @@ internal sealed class ImageService(SqlImageAccessStore access, SqlImageMutationS
         try
         {
             normalized = content is null ? [] : await processor.ProcessAsync(content,
-                kind == ImageOwnerKind.User ? AvatarDimension : LogoDimension, cancellationToken);
+                kind == ImageOwnerKind.User ? AvatarDimension : LogoDimension,
+                kind == ImageOwnerKind.User ? AvatarInputPixels : LogoInputPixels, cancellationToken);
+        }
+        catch (ImageDimensionsExceededException)
+        {
+            return new(ImageMutationStatus.DimensionsExceeded);
         }
         catch (InvalidImageException)
         {

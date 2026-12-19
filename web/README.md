@@ -282,8 +282,8 @@ its Home page. Invitations are created from Members.
 The Home page shows the active member count for every role. The organization-wide
 member directory is available to Owners and Admins, not Members.
 The avatar menu shows the signed-in identity and provides **My profile** and
-sign-out. User avatars use the first and last name initials, or the email's
-first character when no display name is available. Organization
+sign-out. Without a photo, user avatars use the first and last name initials,
+or the email's first character when no display name is available. Organization
 avatars use up to two initials after removing leading articles and legal
 suffixes where possible; their colors remain stable for the same identity.
 Selected left-navigation items have a visible bar in both expanded and
@@ -295,10 +295,19 @@ My profile also provides light and dark appearance, saved in the current
 browser rather than synchronized across devices. When image storage is enabled,
 My profile uploads or removes the account photo, and organization
 administrators can manage the logo under General. The logo replaces the suite
-mark inside that organization; the suite mark remains on account pages.
+mark inside that organization; the suite mark remains on account pages and is
+the fallback when no organization logo is available. Horizontal logos with
+minimal surrounding padding make the best use of the header; the displayed
+logo scales to fit the available space. As a starting point, consider an image
+at least 512 pixels wide, consistent with [Shopify's brand asset guidance](https://help.shopify.com/en/manual/promoting-marketing/managing-brand-assets#brand-logos);
+smaller images are also accepted.
 Images are fetched privately through the API. Uploads accept JPG, PNG and
-WebP up to 5 MB and 4096 × 4096 pixels; the server validates and normalizes
-them. See [image storage operations](../docs/identity/operations.md#profile-and-organization-images).
+WebP up to 5,000,000 bytes; the server validates and normalizes them. To bound
+decoding, the server also limits each side to 8,192 pixels and the total to
+16 million pixels for photos or 8 million pixels for logos. Images exceeding
+those safety limits must be resized before uploading. For local setup and restart instructions, see
+[local blob storage](../docs/identity/local-development.md#local-blob-storage-emulator).
+See also [image storage operations](../docs/identity/operations.md#profile-and-organization-images).
 
 Both appearances use the same typography scale: 16px body text and at least
 14px for navigation, field labels, and supporting controls at the browser's

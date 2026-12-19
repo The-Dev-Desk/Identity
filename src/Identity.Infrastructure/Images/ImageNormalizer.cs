@@ -7,17 +7,20 @@ internal static class ImageNormalizer
 {
     /// <summary>The maximum encoded upload size in bytes.</summary>
     internal const int MaximumInputBytes = 5_000_000;
-    private const int MaximumDimension = 4096;
+    private const int MaximumDimension = 8192;
 
     /// <summary>Decodes a single JPEG, PNG, or WebP image and writes a bounded PNG.</summary>
     /// <param name="input">The untrusted encoded image.</param>
     /// <param name="maximumOutputDimension">The longest allowed output dimension.</param>
+    /// <param name="maximumInputPixels">The maximum number of decoded input pixels.</param>
     /// <returns>The normalized PNG bytes.</returns>
     /// <exception cref="InvalidImageException">The image is invalid, unsupported, or exceeds a limit.</exception>
-    internal static byte[] Normalize(byte[] input, int maximumOutputDimension)
+    /// <exception cref="ImageDimensionsExceededException">The image dimensions exceed the safety limits.</exception>
+    internal static byte[] Normalize(byte[] input, int maximumOutputDimension, int maximumInputPixels)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumOutputDimension);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumInputPixels);
         if (maximumOutputDimension > MaximumDimension)
             throw new ArgumentOutOfRangeException(nameof(maximumOutputDimension));
         if (input.Length is 0 or > MaximumInputBytes)
@@ -31,8 +34,10 @@ internal static class ImageNormalizer
 
         var width = codec.Info.Width;
         var height = codec.Info.Height;
-        if (width <= 0 || height <= 0 || width > MaximumDimension || height > MaximumDimension)
+        if (width <= 0 || height <= 0)
             throw new InvalidImageException();
+        if (width > MaximumDimension || height > MaximumDimension || (long)width * height > maximumInputPixels)
+            throw new ImageDimensionsExceededException();
 
         var info = new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
         using var source = new SKBitmap(info);
@@ -80,3 +85,6 @@ internal static class ImageNormalizer
 
 /// <summary>Indicates that an uploaded image is unsupported, malformed, or too large.</summary>
 internal sealed class InvalidImageException : Exception;
+
+/// <summary>Indicates that an image exceeds the decoded dimension or pixel safety limit.</summary>
+internal sealed class ImageDimensionsExceededException : Exception;

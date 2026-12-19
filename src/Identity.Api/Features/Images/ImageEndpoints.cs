@@ -136,6 +136,8 @@ internal static class ImageEndpoints
             ImageMutationStatus.PreconditionFailed => PreconditionFailed(),
             ImageMutationStatus.Busy => Busy(context),
             ImageMutationStatus.Invalid => ApiProblems.Create(400, "invalid-image", "The image is invalid or exceeds an image limit"),
+            ImageMutationStatus.DimensionsExceeded => ApiProblems.Create(400, "image-dimensions-exceeded",
+                "Image dimensions exceed the safety limit. Resize the image and try again."),
             _ => throw new InvalidOperationException("The image service returned an unexpected mutation result.")
         };
     }

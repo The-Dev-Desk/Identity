@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.IdentityModel.Protocols;
@@ -212,6 +213,13 @@ public sealed class ApiOpenApiTests
         Assert.False(capabilities?.AccountDeletion);
         Assert.False(capabilities?.OrganizationDeletion);
         Assert.Equal(managedVerificationEnabled, capabilities?.ManagedVerification);
+
+        factory.Services.GetRequiredService<IConfiguration>()["Images:Enabled"] = "true";
+        using var updatedResponse = await client.GetAsync("/v1/capabilities");
+        var updatedCapabilities = await updatedResponse.Content.ReadFromJsonAsync<CapabilitiesResponse>();
+        Assert.False(updatedCapabilities?.Images);
+        using var photo = await client.PutAsync("/v1/me/photo", null);
+        Assert.Equal(HttpStatusCode.NotFound, photo.StatusCode);
     }
 
     /// <summary>Verifies the API accepts explicitly configured Azure CLI credentials in Development.</summary>
@@ -268,6 +276,8 @@ public sealed class ApiOpenApiTests
     {
         builder.UseEnvironment("Development");
         builder.UseSetting("Iam:Enabled", iamEnabled.ToString());
+        builder.UseSetting("Images:Enabled", "false");
+        builder.UseSetting("Iam:EnterpriseSsoEnabled", "false");
         builder.UseSetting("Iam:Issuer", "https://identity.example.invalid/");
         builder.UseSetting("Iam:Audience", "https://api.example.invalid/");
         builder.UseSetting("Iam:Auth0ClientId", "test-client");

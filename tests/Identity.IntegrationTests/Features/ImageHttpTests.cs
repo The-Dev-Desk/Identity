@@ -5,9 +5,11 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Specialized;
+using Identity.Contracts.V1.Catalog;
 using Identity.Contracts.V1.Onboarding;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using SkiaSharp;
@@ -52,6 +54,10 @@ public sealed class ImageHttpTests(DatabaseFixture fixture) : HttpTestBase(fixtu
         Assert.True(logoPut.GetProperty("responses").GetProperty("202").GetProperty("headers").TryGetProperty("ETag", out _));
         var subject = Guid.NewGuid().ToString("N");
         var token = Token(key, subject);
+        factory.Services.GetRequiredService<IConfiguration>()["Images:Enabled"] = "false";
+        using var capabilitiesResponse = await Request(client, HttpMethod.Get, "/v1/capabilities", token);
+        var capabilities = await capabilitiesResponse.Content.ReadFromJsonAsync<CapabilitiesResponse>();
+        Assert.True(capabilities?.Images);
         using var created = await Send(client, token, "image-http", "Image test");
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         var account = (await created.Content.ReadFromJsonAsync<CreateOrganizationResponse>())!;
@@ -70,13 +76,24 @@ public sealed class ImageHttpTests(DatabaseFixture fixture) : HttpTestBase(fixtu
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, tooLarge.StatusCode);
         using var malformed = await Request(client, HttpMethod.Put, "/v1/me/photo", token, [1, 2, 3], "image/png");
         Assert.Equal(HttpStatusCode.BadRequest, malformed.StatusCode);
-        using var uploaded = await Request(client, HttpMethod.Put, "/v1/me/photo", token, bytes, "image/png");
+        using var tooWide = await Request(client, HttpMethod.Put, "/v1/me/photo", token, CreateImage(8193, 1), "image/png");
+        Assert.Equal(HttpStatusCode.BadRequest, tooWide.StatusCode);
+        using (var problem = JsonDocument.Parse(await tooWide.Content.ReadAsStringAsync()))
+        {
+            Assert.Equal("urn:identity:errors:image-dimensions-exceeded", problem.RootElement.GetProperty("type").GetString());
+            Assert.Contains("Resize", problem.RootElement.GetProperty("title").GetString());
+        }
+        using var uploaded = await Request(client, HttpMethod.Put, "/v1/me/photo", token, CreateImage(4032, 3024), "image/png");
         Assert.Equal(HttpStatusCode.Accepted, uploaded.StatusCode);
         using var photo = await Request(client, HttpMethod.Get, "/v1/me/photo", token);
         Assert.Equal(HttpStatusCode.OK, photo.StatusCode);
         Assert.Equal("image/png", photo.Content.Headers.ContentType!.MediaType);
         Assert.True(photo.Headers.CacheControl!.NoStore);
-        Assert.NotEmpty(await photo.Content.ReadAsByteArrayAsync());
+        using (var normalizedPhoto = SKBitmap.Decode(await photo.Content.ReadAsByteArrayAsync()))
+        {
+            Assert.Equal(512, normalizedPhoto.Width);
+            Assert.Equal(384, normalizedPhoto.Height);
+        }
         var photoLease = container.GetBlobClient($"users/{account.UserId:N}").GetBlobLeaseClient();
         await photoLease.AcquireAsync(TimeSpan.FromSeconds(60));
         using (var busyPhoto = await Request(client, HttpMethod.Get, "/v1/me/photo", token))
@@ -100,12 +117,22 @@ public sealed class ImageHttpTests(DatabaseFixture fixture) : HttpTestBase(fixtu
         Assert.Equal(HttpStatusCode.PreconditionFailed, stale.StatusCode);
         using var noVersion = await Request(client, HttpMethod.Put, logoUrl, token, bytes, "image/png", organization);
         Assert.Equal((HttpStatusCode)428, noVersion.StatusCode);
-        using var logoUploaded = await Request(client, HttpMethod.Put, logoUrl, token, bytes, "image/png", organization, "\"0\"");
+        using var tooManyLogoPixels = await Request(client, HttpMethod.Put, logoUrl, token, CreateImage(4001, 2000),
+            "image/png", organization, "\"0\"");
+        Assert.Equal(HttpStatusCode.BadRequest, tooManyLogoPixels.StatusCode);
+        using (var problem = JsonDocument.Parse(await tooManyLogoPixels.Content.ReadAsStringAsync()))
+            Assert.Equal("urn:identity:errors:image-dimensions-exceeded", problem.RootElement.GetProperty("type").GetString());
+        using var logoUploaded = await Request(client, HttpMethod.Put, logoUrl, token, CreateImage(5000, 909),
+            "image/png", organization, "\"0\"");
         Assert.Equal(HttpStatusCode.Accepted, logoUploaded.StatusCode);
         Assert.Equal("\"1\"", logoUploaded.Headers.ETag!.ToString());
         using var logo = await Request(client, HttpMethod.Get, logoUrl, token, tenant: organization);
         Assert.Equal(HttpStatusCode.OK, logo.StatusCode);
-        Assert.NotEmpty(await logo.Content.ReadAsByteArrayAsync());
+        using (var normalizedLogo = SKBitmap.Decode(await logo.Content.ReadAsByteArrayAsync()))
+        {
+            Assert.Equal(1024, normalizedLogo.Width);
+            Assert.Equal(186, normalizedLogo.Height);
+        }
         var logoLease = container.GetBlobClient($"organizations/{organization:N}").GetBlobLeaseClient();
         await logoLease.AcquireAsync(TimeSpan.FromSeconds(60));
         using (var busyLogo = await Request(client, HttpMethod.Get, logoUrl, token, tenant: organization))
@@ -118,6 +145,15 @@ public sealed class ImageHttpTests(DatabaseFixture fixture) : HttpTestBase(fixtu
         Assert.Equal(HttpStatusCode.Accepted, logoRemoved.StatusCode);
         using var logoAbsent = await Request(client, HttpMethod.Get, logoUrl, token, tenant: organization);
         Assert.Equal(HttpStatusCode.NotFound, logoAbsent.StatusCode);
+    }
+
+    private static byte[] CreateImage(int width, int height)
+    {
+        using var bitmap = new SKBitmap(width, height);
+        bitmap.Erase(SKColors.CornflowerBlue);
+        using var image = SKImage.FromBitmap(bitmap);
+        using var encoded = image.Encode(SKEncodedImageFormat.Png, 100);
+        return encoded.ToArray();
     }
 
     private static async Task<HttpResponseMessage> Request(HttpClient client, HttpMethod method, string path, string token,

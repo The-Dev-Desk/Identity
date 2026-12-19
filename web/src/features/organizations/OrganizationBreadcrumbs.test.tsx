@@ -29,6 +29,10 @@ it('uses the selected organization logo and releases it on organization changes'
   </MemoryRouter></QueryClientProvider>)
   const breadcrumb = await screen.findByRole('navigation', { name: 'Organization breadcrumb' })
   await waitFor(() => expect(within(breadcrumb).getByRole('link', { name: /home/ }).querySelector('img')?.getAttribute('src')).toBe('blob:first'))
+  const logo = within(breadcrumb).getByRole('link', { name: /home/ }).querySelector('img')!
+  expect(getComputedStyle(logo).width).toBe('auto')
+  expect(getComputedStyle(logo).height).toBe('36px')
+  expect(getComputedStyle(logo).objectFit).toBe('contain')
   fireEvent.click(screen.getByRole('link', { name: 'Next' }))
   await waitFor(() => expect(within(screen.getByRole('navigation', { name: 'Organization breadcrumb' }))
     .getByRole('link', { name: /home/ }).querySelector('img')?.getAttribute('src')).toBe('blob:second'))
