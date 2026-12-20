@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       confirmation:
-        description: Enter APPLY after reviewing the migration and confirming a restorable backup, or the explicitly approved one-time waiver
+        description: Enter APPLY after reviewing the migration and confirming a verified restorable backup
         required: true
         type: string
 
@@ -39,12 +39,7 @@ jobs:
         env:
           CONFIRMATION: ${{ inputs.confirmation }}
         run: |
-          $tree = git rev-parse 'HEAD:src/Identity.Infrastructure/Persistence/Database/Migrations'
-          if ($LASTEXITCODE -ne 0) { throw 'Could not identify the migration tree.' }
-          ./infra/verify-dev-migration-confirmation.ps1 -Confirmation $env:CONFIRMATION -RunNumber $env:GITHUB_RUN_NUMBER -RunAttempt $env:GITHUB_RUN_ATTEMPT -MigrationTree $tree
-          if ($env:CONFIRMATION -ceq 'APPLY-WITHOUT-VERIFIED-BACKUP') {
-            'Development migration explicitly approved without a verified restorable backup.' >> $env:GITHUB_STEP_SUMMARY
-          }
+          ./infra/verify-dev-migration-confirmation.ps1 -Confirmation $env:CONFIRMATION
       - name: Verify release image
         shell: bash
         env:
