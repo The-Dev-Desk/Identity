@@ -91,8 +91,14 @@ public static class ImageRestoreVerifier
         }
         var emptyOrphans = await CheckCurrentOrphansAsync(connection, container, cancellationToken);
         var historicalOrphans = await CheckHistoricalOrphansAsync(connection, container, cancellationToken);
+        var (snapshots, softDeleted) = await CheckRetainedOrphansAsync(connection, container, cancellationToken);
         return new ImageRestoreVerificationResult(count, emptyOrphans, historicalVersionsVerified,
-            slotsWithoutVerifiedHistoricalVersion) { UntrackedHistoricalVersions = historicalOrphans };
+            slotsWithoutVerifiedHistoricalVersion)
+        {
+            UntrackedHistoricalVersions = historicalOrphans,
+            UntrackedSnapshots = snapshots,
+            UntrackedSoftDeleted = softDeleted
+        };
     }
 
     private static async Task<long> CheckCurrentOrphansAsync(SqlConnection connection, BlobContainerClient container,
@@ -173,6 +179,54 @@ public static class ImageRestoreVerifier
             }
         }
         return untrackedVersions;
+    }
+
+    private static async Task<(long Snapshots, long SoftDeleted)> CheckRetainedOrphansAsync(
+        SqlConnection connection, BlobContainerClient container, CancellationToken cancellationToken)
+    {
+        long snapshots = 0;
+        long softDeleted = 0;
+        await using var command = new SqlCommand("dbo.usp_ImageRecoverySlotExists", connection)
+        {
+            CommandType = CommandType.StoredProcedure
+        };
+        var kind = command.Parameters.Add("@Kind", SqlDbType.TinyInt);
+        var owner = command.Parameters.Add("@OwnerId", SqlDbType.UniqueIdentifier);
+        foreach (var (slotKind, prefix) in new[] { ((byte)0, "users/"), ((byte)1, "organizations/") })
+        {
+            kind.Value = slotKind;
+            Guid? lastOwner = null;
+            var lastOwnerExists = false;
+            try
+            {
+                await foreach (var blob in container.GetBlobsAsync(
+                    BlobTraits.None, BlobStates.Snapshots | BlobStates.Deleted | BlobStates.Version, prefix, cancellationToken))
+                {
+                    var isSnapshot = !string.IsNullOrEmpty(blob.Snapshot);
+                    if (!isSnapshot && !blob.Deleted)
+                        continue;
+                    var ownerId = ParseOwnerId(blob.Name, prefix);
+                    if (lastOwner != ownerId)
+                    {
+                        owner.Value = ownerId;
+                        if (await command.ExecuteScalarAsync(cancellationToken) is not bool exists)
+                            throw new InvalidOperationException("The image recovery inventory returned an unexpected result.");
+                        lastOwner = ownerId;
+                        lastOwnerExists = exists;
+                    }
+                    if (!lastOwnerExists)
+                    {
+                        if (isSnapshot) snapshots = checked(snapshots + 1);
+                        if (blob.Deleted) softDeleted = checked(softDeleted + 1);
+                    }
+                }
+            }
+            catch (RequestFailedException)
+            {
+                throw new InvalidOperationException("The retained image blob inventory could not be read.");
+            }
+        }
+        return (snapshots, softDeleted);
     }
 
     private static Guid ParseOwnerId(string blobName, string prefix)
@@ -258,4 +312,10 @@ public sealed record ImageRestoreVerificationResult(
 {
     /// <summary>Gets the number of active historical versions without matching SQL image slots.</summary>
     public long UntrackedHistoricalVersions { get; init; }
+
+    /// <summary>Gets the number of listed snapshots without matching SQL image slots.</summary>
+    public long UntrackedSnapshots { get; init; }
+
+    /// <summary>Gets the number of listed soft-deleted items without matching SQL image slots.</summary>
+    public long UntrackedSoftDeleted { get; init; }
 }
