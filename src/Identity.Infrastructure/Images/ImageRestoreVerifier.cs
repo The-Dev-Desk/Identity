@@ -145,6 +145,8 @@ public static class ImageRestoreVerifier
         foreach (var (slotKind, prefix) in new[] { ((byte)0, "users/"), ((byte)1, "organizations/") })
         {
             kind.Value = slotKind;
+            Guid? lastOwner = null;
+            var lastOwnerExists = false;
             try
             {
                 await foreach (var blob in container.GetBlobsAsync(
@@ -152,10 +154,16 @@ public static class ImageRestoreVerifier
                 {
                     if (blob.VersionId is null || blob.IsLatestVersion == true)
                         continue;
-                    owner.Value = ParseOwnerId(blob.Name, prefix);
-                    if (await command.ExecuteScalarAsync(cancellationToken) is not bool exists)
-                        throw new InvalidOperationException("The image recovery inventory returned an unexpected result.");
-                    if (!exists)
+                    var ownerId = ParseOwnerId(blob.Name, prefix);
+                    if (lastOwner != ownerId)
+                    {
+                        owner.Value = ownerId;
+                        if (await command.ExecuteScalarAsync(cancellationToken) is not bool exists)
+                            throw new InvalidOperationException("The image recovery inventory returned an unexpected result.");
+                        lastOwner = ownerId;
+                        lastOwnerExists = exists;
+                    }
+                    if (!lastOwnerExists)
                         untrackedVersions = checked(untrackedVersions + 1);
                 }
             }

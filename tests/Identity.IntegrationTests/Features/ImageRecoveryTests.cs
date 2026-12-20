@@ -100,14 +100,33 @@ public sealed class ImageRecoveryTests(DatabaseFixture fixture)
             Assert.Equal(new ImageRestoreVerificationResult(1, 0, 1, 0), await ImageRestoreVerifier.VerifyAsync(
                 connection.ConnectionString, connection.InitialCatalog, container, container.Uri, CancellationToken.None));
 
-            var orphan = container.GetBlobClient($"organizations/{Guid.NewGuid():N}");
+            var orphanOwner = user;
+            var orphan = container.GetBlobClient($"organizations/{orphanOwner:N}");
             await orphan.UploadAsync(BinaryData.FromBytes(new byte[] { 7 }));
             await orphan.UploadAsync(BinaryData.FromBytes(new byte[] { 8 }), overwrite: true);
             await orphan.DeleteAsync();
+            await db.Database.ExecuteSqlRawAsync("""
+                CREATE TABLE dbo.ImageRecoveryLookupLog (Kind tinyint NOT NULL, OwnerId uniqueidentifier NOT NULL);
+                EXEC sys.sp_rename N'dbo.usp_ImageRecoverySlotExists', N'usp_ImageRecoverySlotExists_Original';
+                EXEC(N'CREATE PROCEDURE dbo.usp_ImageRecoverySlotExists @Kind tinyint, @OwnerId uniqueidentifier
+                    AS BEGIN
+                        SET NOCOUNT ON;
+                        INSERT dbo.ImageRecoveryLookupLog (Kind, OwnerId) VALUES (@Kind, @OwnerId);
+                        EXEC dbo.usp_ImageRecoverySlotExists_Original @Kind, @OwnerId;
+                    END');
+                """);
             var result = await ImageRestoreVerifier.VerifyAsync(
                 connection.ConnectionString, connection.InitialCatalog, container, container.Uri, CancellationToken.None);
             Assert.Equal(2, result.UntrackedHistoricalVersions);
             Assert.Equal(0, result.EmptyOrphanBlobs);
+            var orphanLookups = await db.Database.SqlQuery<int>($"""
+                SELECT COUNT(*) AS [Value] FROM dbo.ImageRecoveryLookupLog WHERE Kind=1 AND OwnerId={orphanOwner}
+                """).SingleAsync();
+            Assert.Equal(1, orphanLookups);
+            var trackedLookups = await db.Database.SqlQuery<int>($"""
+                SELECT COUNT(*) AS [Value] FROM dbo.ImageRecoveryLookupLog WHERE Kind=0 AND OwnerId={user}
+                """).SingleAsync();
+            Assert.Equal(2, trackedLookups);
 
             var userOrphan = container.GetBlobClient($"users/{Guid.NewGuid():N}");
             await userOrphan.UploadAsync(BinaryData.FromBytes(new byte[] { 9 }));
