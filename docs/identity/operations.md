@@ -128,6 +128,15 @@ execution override, and reports the result. A failed or timed-out run may
 have partially changed the database: inspect it before any retry. Workflow
 concurrency does not prevent someone starting a job outside GitHub.
 
+For the currently reviewed lifecycle migrations only, a temporary one-time
+development exception permits an explicitly approved run without a verified
+restorable backup. The exception requires the exact migration tree, a
+specific migration-workflow run number, the first run attempt, and confirmation
+`APPLY-WITHOUT-VERIFIED-BACKUP`. It records the
+exception in the run log and summary and still requires environment approval.
+Remove this temporary exception from the workflow after the run. Do not retry a
+failed or uncertain migration under the exception.
+
 After success, independently verify the target database and schema, update
 `MIGRATION_BASELINE_TREE` to the reviewed commit's tree hash, and rerun the
 failed development deployment job. A successful job alone does not establish

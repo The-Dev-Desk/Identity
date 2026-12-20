@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
 $script:migrationScript = Join-Path $PSScriptRoot 'run-dev-migration.ps1'
+$confirmationScript = Join-Path $PSScriptRoot 'verify-dev-migration-confirmation.ps1'
 $image = 'ghcr.io/example/identity-migrate@sha256:' + ('a' * 64)
 
 function global:az {
@@ -39,6 +40,31 @@ function Reset-Mock {
 }
 
 try {
+    $tree = git -C $PSScriptRoot rev-parse 'HEAD:src/Identity.Infrastructure/Persistence/Database/Migrations'
+    if ($LASTEXITCODE -ne 0) { throw 'Could not identify the checked-out migration tree.' }
+    $confirmation = @{
+        Confirmation = 'APPLY-WITHOUT-VERIFIED-BACKUP'
+        RunNumber = '9'
+        RunAttempt = '1'
+        MigrationTree = $tree
+    }
+    & $confirmationScript @confirmation
+    & $confirmationScript -Confirmation 'APPLY'
+    foreach ($case in @('confirmation', 'wrong-run', 'invalid-run', 'retry', 'different-tree')) {
+        $candidate = $confirmation.Clone()
+        switch ($case) {
+            'confirmation' { $candidate.Confirmation = 'apply' }
+            'wrong-run' { $candidate.RunNumber = '10' }
+            'invalid-run' { $candidate.RunNumber = 'abc' }
+            'retry' { $candidate.RunAttempt = '2' }
+            'different-tree' { $candidate.MigrationTree = 'different' }
+        }
+        $failed = $false
+        try { & $confirmationScript @candidate }
+        catch { $failed = $true }
+        if (!$failed) { throw "The $case confirmation must be rejected." }
+    }
+
     Reset-Mock
     & $script:migrationScript -ResourceGroup test -JobName test-job -Image $image
     if (!$global:migrationMock.updated -or !$global:migrationMock.started) { throw 'The migration image was not updated and started.' }
