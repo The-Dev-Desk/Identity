@@ -32,9 +32,52 @@ that none target the API before release and after routing changes. See
 Azure resources can incur charges even when the development database is
 paused. Container Apps, networking, registry, logs, storage, backup, alerts,
 and data transfer can be billable; provider quotas and pricing vary. Estimate
-costs for your region and configuration before provisioning. Set a budget and
-alerts, but do not treat them as a hard spending limit.
+costs for your region and configuration before provisioning. Production
+requires an explicit resource-group monthly budget and alert recipients.
+Terraform configures actual-cost alerts at 50%, 80%, and 100% of that budget,
+plus a 100% forecasted-cost alert. The amount must be set from a reviewed
+estimate in the subscription's billing currency; no budget amount is assumed
+by the module. These alerts are not a hard spending limit, may arrive after
+costs are incurred, and cover only the configured resource group. Separately
+budget shared resources and costs outside that group.
 Log Analytics retention is 30 days in development and 90 days in production.
+
+### Illustrative production estimate
+
+For orientation, the production Terraform baseline in `westus3` is about
+**$295/month USD** before tax, discounts, usage-based charges, or shared
+network costs. This uses 730 hours per month and Azure retail rates checked on
+2026-12-20; actual subscription prices and currency can differ.
+
+| Component | Assumption | Monthly estimate |
+| --- | --- | ---: |
+| Azure SQL Database | General Purpose, Gen5, 2 vCores, provisioned compute | $222.24 |
+| Azure Container Registry | Premium, one region, average month | $50.69 |
+| Private endpoints | SQL, Key Vault, and registry; 730 hours | $21.90 |
+| **Baseline subtotal** | Excludes application replicas and variable charges | **$294.83** |
+
+With the API, web app, and active worker each held at the production minimum of
+one 0.5-vCPU/1-GiB replica, allow another **$35-$118/month** for Container Apps
+compute, depending on idle versus active time and before any unused
+subscription-level free grant. This Terraform configuration uses only the
+Consumption workload profile, which has no environment management fee. That
+gives an indicative **$330-$413/month**
+before logs beyond the free allowance, SQL data storage, optional image
+storage, private-link data processing, egress, additional replicas, and
+shared networking. These exclusions can materially increase the bill.
+
+The estimate uses the [Azure Retail Prices API](https://prices.azure.com/api/retail/prices)
+and current [Azure SQL Database](https://azure.microsoft.com/en-us/pricing/details/azure-sql-database/single/),
+[Container Apps](https://azure.microsoft.com/en-us/pricing/details/container-apps/),
+[Container Apps billing](https://learn.microsoft.com/en-us/azure/container-apps/billing),
+[Container Registry](https://azure.microsoft.com/en-us/pricing/details/container-registry/),
+[Private Link](https://azure.microsoft.com/en-us/pricing/details/private-link/),
+and [Azure Monitor](https://azure.microsoft.com/en-us/pricing/details/monitor/)
+pricing pages. Analytics Logs ingestion includes 5 GB/month per billing account,
+then is about $2.30/GB in this region; retaining Analytics Logs for 90 days
+instead of the included 31 days adds storage charges. Recheck rates and actual
+resource choices in the Azure pricing calculator before setting the production
+budget. The estimate is not a quote or a spending limit.
 
 ## Configuration and prerequisites
 
