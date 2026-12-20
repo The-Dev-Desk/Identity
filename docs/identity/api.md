@@ -155,7 +155,7 @@ Expiry must be in the future and no more than seven days away. Invitations canno
 
 The active catalog contains `Owner`, `Admin`, and `Member`. The old
 `Manager`, `User`, and `ReadOnly` roles are not returned or assignable. See
-[migration precautions](operations.md#azure-infrastructure) before upgrading
+[migration precautions](https://the-dev-desk.github.io/platform/identity/operations/#azure-infrastructure) before upgrading
 or rolling back a database.
 
 For a valid pending invitation, preparation returns its organization name along
@@ -261,8 +261,8 @@ Invitation lists accept a case-insensitive `email` substring and an effective
 `view`. A pending invitation past its expiry matches `expired`. Filters apply
 before pagination; repeat the same view and filters on subsequent pages.
 
-`DELETE /v1/me` is available only in explicitly enabled, enrolled Development deployments. `GET /v1/capabilities` reports `accountDeletion: true` only while a matching retry worker is active. Recent strong MFA is required; ownership of any active or archived organization produces `409`. A durable request returns `202` with `{"status":"pending"}`. A lost guard or retry worker produces `503`. The worker deletes linked identities in its configured Auth0 tenant; use a dedicated test tenant and test accounts only. See [operations](operations.md#opt-in-local-development-deletion-and-purge) for configuration and recovery limitations.
+`DELETE /v1/me` is available only in explicitly enabled, enrolled Development deployments. `GET /v1/capabilities` reports `accountDeletion: true` only while a matching retry worker is active. Recent strong MFA is required; ownership of any active or archived organization produces `409`. A durable request returns `202` with `{"status":"pending"}`. A lost guard or retry worker produces `503`. The worker deletes linked identities in its configured Auth0 tenant; use a dedicated test tenant and test accounts only. See [operations](https://the-dev-desk.github.io/platform/identity/operations/#opt-in-local-development-deletion-and-purge) for configuration and recovery limitations.
 
 Only the current Owner with `organization.write` can archive an organization. Archiving retains members and data but blocks tenant access. The Owner can find archived organizations using the paginated current-user endpoint and restore them with `If-Match` set to the listed version; restore does not use `X-Tenant-Id` and follows the configured tenant MFA policy. Both actions are audited.
 
-Automatic organization deletion is disabled by default. When an explicitly enabled local-development worker is active, organizations with a recorded archive date become eligible for deletion after 30 days; older archives without a recorded date are retained. The `organizationDeletion` capability indicates whether a matching worker holds its lease, not a guaranteed deletion deadline. The lifecycle policy and its limitations are documented in [operations](operations.md#organization-and-identity-lifecycle-policy).
+Automatic organization deletion is disabled by default. When an explicitly enabled local-development worker is active, organizations with a recorded archive date become eligible for deletion after 30 days; older archives without a recorded date are retained. The `organizationDeletion` capability indicates whether a matching worker holds its lease, not a guaranteed deletion deadline. The lifecycle policy and its limitations are documented in [operations](https://the-dev-desk.github.io/platform/identity/operations/#organization-and-identity-lifecycle-policy).

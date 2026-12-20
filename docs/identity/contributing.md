@@ -43,7 +43,7 @@ adapting the portal.
 | `src\Identity.Infrastructure\Security`, `src\Identity.Infrastructure\Email` | Key Vault encryption and SendGrid adapters |
 | `src\Identity.Auth0` | Auth0-specific identity, MFA evidence, and log adapters |
 | `src\Identity.Worker` | Background-service host |
-| `src\Identity.ServiceDefaults`, `src\Identity.AppHost` | Shared hosting/telemetry and local orchestration |
+| `src\Identity.ServiceDefaults` | Shared hosting and telemetry; local orchestration is in [platform](https://github.com/The-Dev-Desk/platform) |
 | `tests\Identity.UnitTests`, `tests\Identity.IntegrationTests` | Feature tests, HTTP/SQL tests, and composition checks |
 
 Features are organized within architectural boundaries. Endpoints call services or readers directly; there is **no mediator**. Larger features use meaningful use-case subfolders, not mandatory commands/queries/services layers. Shared types stay at the narrowest scope that needs them; use one type per matching file and folder-aligned namespaces.

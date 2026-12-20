@@ -33,7 +33,7 @@ To replace the branding:
 
 Prerequisites: Node.js 26 and npm, the Identity API running at
 `https://localhost:7225`, and the API's SQL and Auth0 configuration described
-in the [local development guide](../docs/identity/local-development.md) and
+in the [local development guide](https://the-dev-desk.github.io/platform/identity/local-development/) and
 [Auth0 guide](../docs/identity/auth0.md). IAM routes are disabled until the
 API is configured.
 
@@ -306,8 +306,8 @@ WebP up to 5,000,000 bytes; the server validates and normalizes them. To bound
 decoding, the server also limits each side to 8,192 pixels and the total to
 16 million pixels for photos or 8 million pixels for logos. Images exceeding
 those safety limits must be resized before uploading. For local setup and restart instructions, see
-[local blob storage](../docs/identity/local-development.md#local-blob-storage-emulator).
-See also [image storage operations](../docs/identity/operations.md#profile-and-organization-images).
+[local blob storage](https://the-dev-desk.github.io/platform/identity/local-development/#local-blob-storage-emulator).
+See also [image storage operations](https://the-dev-desk.github.io/platform/identity/operations/#profile-and-organization-images).
 
 Both appearances use the same typography scale: 16px body text and at least
 14px for navigation, field labels, and supporting controls at the browser's
@@ -401,7 +401,7 @@ these public values as environment variables at build time; they are embedded
 in the browser bundle and are not secrets. Keep server credentials in a secret
 manager, not in frontend build arguments or source control. CI tests with
 example values; the development release uses separately configured public
-environment variables. See [deployment automation](../docs/identity/operations.md#deployment-automation).
+environment variables. See [deployment automation](https://the-dev-desk.github.io/platform/identity/operations/#deployment-automation).
 
 Organization setup uses a server-persisted attempt associated with the signed-in
 provider identity. For 30 days, an unfinished setup or a completed result is

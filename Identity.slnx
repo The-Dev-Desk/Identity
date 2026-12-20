@@ -7,7 +7,6 @@
     <Project Path="src/Identity.Infrastructure/Identity.Infrastructure.csproj" Id="db4804c0-2288-41e6-a4be-866f0153c868" />
     <Project Path="src/Identity.Worker/Identity.Worker.csproj" Id="8824a591-33c7-49ab-b782-896c2ff5f30c" />
     <Project Path="src/Identity.Api/Identity.Api.csproj" />
-    <Project Path="src/Identity.AppHost/Identity.AppHost.csproj" />
     <Project Path="src/Identity.ServiceDefaults/Identity.ServiceDefaults.csproj" />
   </Folder>
   <Folder Name="/tests/">

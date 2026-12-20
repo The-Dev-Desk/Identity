@@ -61,26 +61,7 @@ References: [sender verification](https://www.twilio.com/docs/sendgrid/ui/sendin
 
 ### 2. Provision the invitation encryption key
 
-1. Create a dedicated Azure Key Vault **secret** containing base64-encoded cryptographically random data of **exactly 32 bytes**. It is an encryption key, not the SendGrid API key or an invitation token.
-2. Give separate API and worker managed identities access only to this secret. The [Terraform configuration](https://github.com/The-Dev-Desk/identity/blob/main/infra/terraform/README.md) models secret-scoped grants; provision the value separately.
-3. Configure the same vault and secret name in the API and worker. For user-assigned identities, set each host's `KeyVaultManagedIdentityClientId` to its own identity Client ID.
-4. Keep old secret versions enabled and recoverable until every delivery secret encrypted with them has been removed and all managed verification handoffs have expired. Include key recovery in backup/restore planning.
-
-For local development, the API and worker can explicitly use the signed-in
-Azure CLI identity instead of managed identity. Set
-`Iam:KeyVaultUseAzureCliCredential` and `Worker:KeyVaultUseAzureCliCredential`
-to `true` on their respective hosts, and use the same dedicated development
-secret in both. The signed-in identity needs secret-scoped Key Vault Secrets
-User access, and vault networking must allow the developer's connection. The
-option is rejected outside the `Development` environment and cannot be combined
-with a managed identity client ID. It is off by default; there is no automatic
-credential fallback. Use managed identity for deployed environments.
-
-Local delivery also needs a restricted SendGrid Mail Send key, sender and
-template, a running worker against the same local database, and a trusted
-HTTPS acceptance URL served by the local frontend. Start a worker only after
-checking the queue: it processes all eligible invitations, not just one test.
-See [web setup](https://github.com/The-Dev-Desk/identity/blob/main/web/README.md#local-https-for-invitation-testing).
+Follow the [platform key provisioning guide](https://the-dev-desk.github.io/platform/azure/invitation-key/) before configuring the worker.
 
 ### 3. Configure the worker, then enable API invitations
 
