@@ -103,12 +103,20 @@ public sealed class DevelopmentDeletionRecoveryGuardTests(DatabaseFixture fixtur
             {
                 ["Worker:AccountDeletionEnabled"] = "true",
                 ["Worker:Auth0Issuer"] = "https://identity.example.invalid/",
+                ["Worker:AccountDeletionConfirmedTestIssuer"] = "https://identity.example.invalid/",
                 ["Worker:Auth0ClientId"] = "test-client",
                 ["Worker:Auth0ClientSecret"] = "test-secret",
                 ["ConnectionStrings:IdentityAccountDeletion"] = connection,
                 ["ConnectionStrings:IdentityAccountRecovery"] = connection,
                 ["ConnectionStrings:IdentityOrganizationRecovery"] = connection
             });
+            builder.Configuration["Worker:AccountDeletionConfirmedTestIssuer"] = null;
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                DevelopmentAccountDeletionWorkerHosting.ConfigureAsync(builder, workerEnrollment, workerRuntime, timeout.Token));
+            builder.Configuration["Worker:AccountDeletionConfirmedTestIssuer"] = "https://other.example.invalid/";
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                DevelopmentAccountDeletionWorkerHosting.ConfigureAsync(builder, workerEnrollment, workerRuntime, timeout.Token));
+            builder.Configuration["Worker:AccountDeletionConfirmedTestIssuer"] = "https://identity.example.invalid/";
             await DevelopmentAccountDeletionWorkerHosting.ConfigureAsync(builder, workerEnrollment, workerRuntime, timeout.Token);
             var blocking = new BlockingRecovery();
             builder.Services.AddSingleton<IDevelopmentAccountDeletionRecovery>(blocking);
@@ -185,6 +193,7 @@ public sealed class DevelopmentDeletionRecoveryGuardTests(DatabaseFixture fixtur
             {
                 ["Worker:AccountDeletionEnabled"] = "true",
                 ["Worker:Auth0Issuer"] = "https://identity.example.invalid/",
+                ["Worker:AccountDeletionConfirmedTestIssuer"] = "https://identity.example.invalid/",
                 ["Worker:Auth0ClientId"] = "test-client",
                 ["Worker:Auth0ClientSecret"] = "test-secret",
                 ["ConnectionStrings:IdentityAccountDeletion"] = connection,
@@ -203,6 +212,7 @@ public sealed class DevelopmentDeletionRecoveryGuardTests(DatabaseFixture fixtur
             {
                 ["Worker:AccountDeletionEnabled"] = "true",
                 ["Worker:Auth0Issuer"] = "https://identity.example.invalid/",
+                ["Worker:AccountDeletionConfirmedTestIssuer"] = "https://identity.example.invalid/",
                 ["Worker:Auth0ClientId"] = "test-client",
                 ["Worker:Auth0ClientSecret"] = "test-secret",
                 ["ConnectionStrings:IdentityAccountDeletion"] = connection,
@@ -325,6 +335,8 @@ public sealed class DevelopmentDeletionRecoveryGuardTests(DatabaseFixture fixtur
             var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = "Development" });
             builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
             {
+                ["Worker:Auth0Issuer"] = "https://identity.example.invalid/",
+                ["Worker:AccountDeletionConfirmedTestIssuer"] = "https://identity.example.invalid/",
                 ["ConnectionStrings:IdentityAccountDeletion"] = connection,
                 ["ConnectionStrings:IdentityAccountRecovery"] = connection,
                 ["ConnectionStrings:IdentityOrganizationRecovery"] = connection
@@ -528,10 +540,24 @@ public sealed class DevelopmentDeletionRecoveryGuardTests(DatabaseFixture fixtur
             var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = "Development" });
             builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
             {
+                ["Worker:Auth0Issuer"] = origin,
+                ["Worker:AccountDeletionConfirmedTestIssuer"] = origin,
                 ["ConnectionStrings:IdentityAccountDeletion"] = connection,
                 ["ConnectionStrings:IdentityAccountRecovery"] = connection,
                 ["ConnectionStrings:IdentityOrganizationRecovery"] = connection
             });
+            builder.Configuration["Worker:AccountDeletionConfirmedTestIssuer"] = null;
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                DevelopmentAccountRecoveryStartup.RecoverAsync(builder, enrollment, runtime, timeout.Token, () => provider));
+            Assert.Empty(provider.Issuers);
+            Assert.Equal("pending", Assert.Single(journal.Read()).Phase);
+            builder.Configuration["Worker:AccountDeletionConfirmedTestIssuer"] = origin;
+            builder.Configuration["Worker:Auth0ManagementIssuer"] = "https://canonical.example/";
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                DevelopmentAccountRecoveryStartup.RecoverAsync(builder, enrollment, runtime, timeout.Token, () => provider));
+            Assert.Empty(provider.Issuers);
+            Assert.Equal("pending", Assert.Single(journal.Read()).Phase);
+            builder.Configuration["Worker:AccountDeletionConfirmedManagementIssuer"] = "https://canonical.example/";
             await DevelopmentAccountRecoveryStartup.RecoverAsync(builder, enrollment, runtime, timeout.Token, () => provider);
             Assert.Equal(origin, Assert.Single(provider.Issuers));
             await runtime.EnsureSafeAsync(timeout.Token);
@@ -566,10 +592,11 @@ public sealed class DevelopmentDeletionRecoveryGuardTests(DatabaseFixture fixtur
             var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = "Development" });
             builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
             {
+                ["Worker:AccountDeletionConfirmedTestIssuer"] = "https://remote.example/",
                 ["ConnectionStrings:IdentityAccountDeletion"] = connection,
                 ["ConnectionStrings:IdentityAccountRecovery"] = connection,
                 ["ConnectionStrings:IdentityOrganizationRecovery"] = connection,
-                ["Worker:Auth0Issuer"] = null,
+                ["Worker:Auth0Issuer"] = "https://remote.example/",
                 ["Worker:Auth0ClientId"] = null,
                 ["Worker:Auth0ClientSecret"] = null
             });

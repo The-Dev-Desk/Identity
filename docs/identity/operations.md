@@ -141,8 +141,10 @@ Never run untrusted public pull requests on a privileged self-hosted runner.
 
 ### Profile and organization images
 
-Image operations are opt-in. Before setting `Images:Enabled=true`, deploy a
-compatible API, apply the image-slot migration using the controlled process,
+Image operations are opt-in. Before deploying the version-aware API, apply the
+image-slot migrations, then `ImageBlobVersionColumns` followed by
+`ImageBlobVersions`, using the controlled process.
+Before setting `Images:Enabled=true`, deploy a compatible API
 and provision a private `images` container. Configure `Images:ServiceUri` as
 the HTTPS Blob service origin and `Images:ManagedIdentityClientId` as the API's
 user-assigned identity client ID (omit the latter only for a system-assigned
@@ -186,10 +188,65 @@ emulator volumes.
 
 SQL restore and blob state are not an atomic backup. A database restore can
 make slot state disagree with a later blob version; the journal alone does not
-reconstruct arbitrary image versions. Keep services stopped, evaluate both
+reconstruct arbitrary image versions. When storage returns a blob version ID,
+image finalization records it with the SQL slot. Finalization also records a
+SHA-256 hash of the staged bytes so a future restore can verify the exact
+content; treat this fingerprint as sensitive metadata. Older writes, writes by
+older API versions, and writes without blob versioning can have no recorded ID.
+Older writes can also lack a hash. A pending slot still refers to its previous
+completed write, and a deleted slot retains neither value. These values alone do
+not prove that the version still exists,
+is safe to restore, or matches current deletion and hold requirements. Keep
+services stopped, evaluate both
 stores and deletion evidence, and reconcile or restore a tested consistent
 image set before serving traffic. Establish and test a production restore and
 erasure procedure before production use.
+
+#### Read-only image content check
+
+After restoring images and SQL, an operator can check the current blob bytes
+against recorded SQL fingerprints. Stop all image writers and keep them
+stopped through the check and subsequent recovery decisions. Apply the
+The restored database must include both `ImageBlobVersionColumns` and
+`ImageBlobVersions`; neither migration backfills old fingerprints. Pending
+slots or slots without a fingerprint fail the check.
+
+Grant the unassigned `ImageRecoveryEvidenceReader` SQL role temporarily to an
+approved, individually attributable operator identity. Grant the managed
+identity used by the verification process read access to the private image
+container, and independently audit who runs it. Use a separate SQL
+connection in `ConnectionStrings:ImageRecoveryVerification`; configure
+`ImageRecoveryVerification:ExpectedDatabase` with the exact database name and
+`ImageRecoveryVerification:ExpectedContainerUri` with the exact container URI
+without a query or credentials, for example
+`https://<storage-account>.blob.core.windows.net/images`. Configure `Images:ServiceUri` and, when needed,
+`Images:ManagedIdentityClientId` for that same container. Run:
+
+```powershell
+dotnet run --project src\Identity.Worker -- --verify-image-restore
+```
+
+The command reads SQL and blobs without changing either, reports the number of
+slots checked, and fails when there are no slots or on a pending slot, missing fingerprint, missing blob,
+unexpected length, content mismatch, or untracked nonempty blob in the
+`users/` or `organizations/` namespace. It reports empty untracked current
+blobs separately: these may be deletion-fence tombstones and can still contain
+linkable names. The command exits with code 2 when these require review; do not
+remove them without a reviewed fencing procedure. The
+failure reports a SQL slot's ordinal, not its identifier; use
+`dbo.usp_ListImageRecoveryEvidence` with bounded pages for an authorized
+investigation. Protect identifiers and fingerprints. This check downloads
+every recorded image and queries SQL for every current namespaced blob; it may
+incur data-transfer and operational costs. Revoke temporary access when
+finished. If images were never used, independently verify that inventory rather
+than treating an empty database as a successful check.
+
+This is **not** a coordinated restore or release approval. It does not fence
+writers, restore versions, inspect historical versions, deleted blobs or other
+namespaces, prove the current hold or deletion inventory, prevent resurrection,
+or verify backup freshness. Matching
+results are meaningful only for the selected, quiesced stores and do not replace
+independently protected evidence or a production-like restore rehearsal.
 
 ### Credential rotation and expiry
 
@@ -317,6 +374,7 @@ required for those requests and for DDoS protection.
 - The API emits fixed `IDENTITY_SECURITY_FAILURE` markers for `/v1` authentication failures, forbidden responses, and intentional tenant-inaccessible 404s. Ordinary 404s and rate-limited 429s are not counted; these are API response signals, not Auth0 login events. Do not enable request scopes or attach identity/request data through other logging providers.
 - The alert example starts at 20 matching responses in five minutes with one-minute evaluation. It expects resource-specific `ContainerAppConsoleLogs`, the configured environment/app, and an existing action group. Verify fresh log ingestion before deployment; missing logs cannot trigger a count alert. Monitor alert and ingestion health separately.
 - Audit is append-only for runtime identities and must be retained. The trigger metadata check does not prove historical integrity, privileged-activity coverage, or recoverability. Establish retention and recovery objectives, independently audit privileged access, and perform a documented restore test including encryption keys.
+- The [audit retention procedure](audit-retention.md) permits explicitly authorized, bounded audit cleanup only when no registered hold is active. It is not scheduled. Coordinated Development-only account and organization deletion also block on registered holds, but the registry does not establish a production-safe hold or recovery guarantee.
 - Invitation hashes validate acceptance; encrypted delivery material is removed after successful send or expiry. Keep required historical encryption keys until recovery and retention needs are satisfied. Maintenance does not delete audit records. Idempotency records expire after 24 hours but remain reserved until cleanup removes them.
 - EF automatic SQL retries are **not enabled**. Any future retry must repeat the whole transaction with a fresh context and reacquired authorization/locks, not individual commands. An uncertain commit must be reconciled using the original idempotency key or a current-state read. Never automatically repeat external email or Key Vault operations as part of a SQL retry.
 - Auth0 profile and log adapters have separate bounded token caches; a 401 invalidates the relevant token for the next request without replaying the failed request. Provider requests refuse redirects. Sensitive provider requests and `/v1` server requests are excluded from existing OpenTelemetry tracing; other instrumentation must preserve redaction.
@@ -338,9 +396,10 @@ These procedures require target-environment provisioning and rehearsal. Preserve
 
 ### Organization and identity lifecycle policy
 
-The following is the target policy for the MVP, subject to legal and privacy
-review. A limited Development-only implementation is described below; the
-production deletion and retention policy is not implemented:
+The following is the agreed MVP policy baseline, subject to legal and privacy
+review and recovery feasibility and cost validation. A limited Development-only
+implementation is described below; production deletion and retention enforcement
+are not implemented:
 
 - **Organization closure:** Only the Owner can close an organization. Access
   stops immediately and the Owner can restore it during a 30-day recovery period.
@@ -351,19 +410,44 @@ production deletion and retention policy is not implemented:
   restored before ownership can be transferred; otherwise the user must wait
   until the organization is permanently deleted. Deletion removes remaining
   memberships, disables application access, signs the user out of this
-  application, and coordinates deletion of the Auth0 identity. Provider-wide
-  session revocation is deferred because it requires an Auth0 Enterprise plan.
-  Removing an individual membership is not account deletion.
+  application, and coordinates any provider identity deletion. Before deleting
+  an Auth0 identity, verify that it is not needed by another application; if
+  its use cannot be established, retain it until an approved resolution.
+  Removing an individual membership or closing one organization must not delete
+  the user's account or identity. Provider-wide session revocation is deferred
+  because it requires an Auth0 Enterprise plan.
+- **Holds and exceptions:** Authorized operators place and release legal holds.
+  Preserve data subject to a hold or documented legal obligation, including
+  applicable audit records and backups, until the exception is released.
+  Holds must take precedence over scheduled deletion and retention cleanup.
+  The audit cleanup procedure blocks on any registered hold, but other deletion
+  paths do not. Production hold controls and an approved end-to-end operator
+  procedure are still required.
 - **Backups:** Target removal of deleted data from backups within 90 days after
   deletion from the primary system, subject to approved holds and exceptions.
   A restored backup must not resurrect previously deleted data or access.
-- **Audit:** Target 12 months from the event, subject to approved legal holds
-  and other applicable requirements. Retain only what is needed for security,
+- **Audit:** Retain records for 12 months from the event by default, configurable
+  by the deployment operator from 90 days to seven years, subject to legal
+  review, approved holds and other applicable requirements. The database policy
+  and hold-blocked, operator-invoked audit cleanup are implemented; automated
+  cleanup and hold enforcement for other deletion paths are not.
+  Retain only what is needed for security,
   compliance, and operations; prefer pseudonymous identifiers and avoid names
   and email addresses where they are not needed. Pseudonymous identifiers can
   still be personal data. Existing runtime audit records remain append-only;
   handling of existing personal data and the legal-hold process must be
   designed and reviewed before production deletion or audit cleanup is enabled.
+- **Disaster recovery:** Target a recovery time objective (RTO) of 24 hours
+  and a recovery point objective (RPO) of one hour, subject to feasibility and
+  cost validation. Coordinate SQL and blob recovery, including required keys
+  and deletion evidence. These are targets, not verified guarantees; test
+  restoration and prevent deleted data or access from being resurrected.
+- **MFA:** Require MFA for owners, administrators, operators and users
+  exercising delegated administrative permissions. MFA is configured by the
+  deployment operator; customer-managed organization MFA is deferred from
+  the MVP. Live provider verification is deferred from the policy-baseline
+  work, but remains a release gate for real users and data. A supported
+  provider arrangement must be confirmed.
 
 By default, archived organizations and memberships are retained without automatic
 purge. A development-only coordinator,
@@ -497,7 +581,15 @@ using the dedicated account mutation role and explicit **development Auth0
 tenant** credentials in `Worker:Auth0Issuer`, `Worker:Auth0ClientId`,
 `Worker:Auth0ClientSecret`, and, if required, `Worker:Auth0ManagementIssuer`.
 This stage can delete identities in that tenant: use a dedicated test tenant,
-never production credentials or real user identities. It attempts bounded,
+never production credentials or real user identities. After independently
+verifying that the tenant is dedicated to disposable testing, set
+`Worker:AccountDeletionConfirmedTestIssuer` to exactly the same issuer as
+`Worker:Auth0Issuer`. If `Worker:Auth0ManagementIssuer` differs, independently
+verify that canonical tenant too and set
+`Worker:AccountDeletionConfirmedManagementIssuer` to its exact value. These
+acknowledgements are not proof that identities are unshared; they are required
+both for normal deletion and pending-request recovery.
+It attempts bounded,
 non-listening recovery of
 proven requests before the shared guard. Any failure, missing or conflicting
 marker, unresolved operation, or excessive backlog prevents startup; never

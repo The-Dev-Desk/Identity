@@ -64,13 +64,16 @@ internal sealed class SqlImagePendingStore(IdentityDbContext db) : IImagePending
     }
 
     /// <inheritdoc />
-    public async Task<bool> CompleteAsync(ImageOperation operation, CancellationToken cancellationToken)
+    public async Task<bool> CompleteAsync(ImageOperation operation, string? blobVersionId, CancellationToken cancellationToken)
     {
+        if (blobVersionId is not null && (string.IsNullOrWhiteSpace(blobVersionId) || blobVersionId.Length > 256))
+            throw new ArgumentException("The blob version identifier is invalid.", nameof(blobVersionId));
         EnsureIndependent();
         await db.Database.OpenConnectionAsync(cancellationToken);
         try
         {
             await using var command = CreateCommand("dbo.usp_CompleteImage", operation);
+            command.Parameters.Add("@BlobVersionId", SqlDbType.NVarChar, 256).Value = (object?)blobVersionId ?? DBNull.Value;
             return await command.ExecuteScalarAsync(cancellationToken) is bool result
                 ? result : throw new InvalidOperationException("The image completion procedure returned an unexpected result.");
         }

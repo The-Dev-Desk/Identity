@@ -17,9 +17,10 @@ internal interface IImagePendingStore
 
     /// <summary>Completes the operation if it remains pending.</summary>
     /// <param name="operation">The operation to complete.</param>
+    /// <param name="blobVersionId">The version returned by the successful blob write, if available.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True when the matching operation was completed.</returns>
-    Task<bool> CompleteAsync(ImageOperation operation, CancellationToken cancellationToken);
+    Task<bool> CompleteAsync(ImageOperation operation, string? blobVersionId, CancellationToken cancellationToken);
 }
 
 /// <summary>Provides bounded enumeration of recoverable image operations.</summary>
@@ -48,8 +49,8 @@ internal sealed class ImageRecovery(IImagePendingStore pending, ImageBlobStore b
         var content = await pending.ReadAsync(operation, cancellationToken);
         if (content is null)
             return false;
-        await lease.ReplaceAsync(content, cancellationToken);
-        if (!await pending.CompleteAsync(operation, cancellationToken))
+        var blobVersionId = await lease.ReplaceAsync(content, cancellationToken);
+        if (!await pending.CompleteAsync(operation, blobVersionId, cancellationToken))
             throw new InvalidOperationException("The image operation changed before finalization.");
         return true;
     }

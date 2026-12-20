@@ -62,6 +62,14 @@ public sealed class OrganizationDeletionPersistenceTests(DatabaseFixture fixture
             EXEC dbo.usp_AddMembership @UserId={member}, @OrganizationId={otherOrganization},
                 @MembershipId={Guid.NewGuid()}, @RoleCode={RoleCodes.Member};
             """);
+        var identity = Guid.NewGuid();
+        db.ExternalIdentities.Add(new ExternalIdentity
+        {
+            Id = identity,
+            UserId = member,
+            Issuer = "https://identity.example.invalid/",
+            Subject = $"shared-{member:N}"
+        });
         var audit = AuditRecords.ForUser(organization, owner, "test.history", "organization", organization,
             DateTimeOffset.UtcNow, "test", beforeJson: """{"name":"retained history"}""");
         db.Add(audit);
@@ -101,6 +109,8 @@ public sealed class OrganizationDeletionPersistenceTests(DatabaseFixture fixture
         Assert.Empty(await db.Invitations.Where(x => x.OrganizationId == organization).ToListAsync());
         Assert.Empty(await db.OutboxSecrets.Where(x => x.OrganizationId == organization).ToListAsync());
         Assert.True(await db.Users.AnyAsync(x => x.Id == owner));
+        Assert.True(await db.Users.AnyAsync(x => x.Id == member && x.Status == "active"));
+        Assert.True(await db.ExternalIdentities.AnyAsync(x => x.Id == identity && x.UserId == member));
         Assert.True(await db.Memberships.AnyAsync(x => x.OrganizationId == otherOrganization && x.UserId == member));
         Assert.True(await db.Invitations.AnyAsync(x => x.OrganizationId == otherOrganization));
         Assert.True(await db.OutboxSecrets.AnyAsync(x => x.OrganizationId == otherOrganization));

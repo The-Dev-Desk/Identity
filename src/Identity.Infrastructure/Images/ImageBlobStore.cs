@@ -83,18 +83,19 @@ internal sealed class ImageBlobLease(BlobClient blob, BlobLeaseClient lease) : I
     /// <summary>Replaces the image content or clears the slot with an empty payload.</summary>
     /// <param name="content">A normalized PNG, or empty bytes to clear the slot.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>A task completed after storage confirms the write.</returns>
-    internal async Task ReplaceAsync(byte[] content, CancellationToken cancellationToken)
+    /// <returns>The version identifier returned by storage, or null when versioning is unavailable.</returns>
+    internal async Task<string?> ReplaceAsync(byte[] content, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         ArgumentNullException.ThrowIfNull(content);
         if (content.Length > ImageNormalizer.MaximumInputBytes)
             throw new ArgumentException("The normalized image exceeds the storage limit.", nameof(content));
-        await blob.UploadAsync(BinaryData.FromBytes(content), new BlobUploadOptions
+        var result = await blob.UploadAsync(BinaryData.FromBytes(content), new BlobUploadOptions
         {
             Conditions = new BlobRequestConditions { LeaseId = lease.LeaseId },
             HttpHeaders = new BlobHttpHeaders { ContentType = content.Length == 0 ? "application/octet-stream" : "image/png" }
         }, cancellationToken);
+        return result.Value.VersionId;
     }
 
     /// <summary>Releases the lease when no further slot operations remain.</summary>

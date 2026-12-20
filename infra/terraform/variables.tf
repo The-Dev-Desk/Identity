@@ -73,6 +73,17 @@ variable "image_storage_enabled" {
   default     = false
 }
 
+variable "image_blob_point_in_time_restore_enabled" {
+  description = "Opt in to block blob point-in-time restore after reviewing its retention, cost, and recovery limitations."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.image_blob_point_in_time_restore_enabled || var.image_storage_enabled
+    error_message = "Blob point-in-time restore requires image_storage_enabled."
+  }
+}
+
 variable "image_uploads_enabled" {
   description = "Enable API image operations after storage and the database migration are ready."
   type        = bool

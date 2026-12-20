@@ -17,6 +17,135 @@ namespace Identity.IntegrationTests.Features.Users;
 [Collection(DatabaseCollection.Name)]
 public sealed class AccountDeletionCoordinatorTests(DatabaseFixture fixture)
 {
+    /// <summary>A lost guard session or released lock is not treated as hold protection.</summary>
+    [Fact]
+    public async Task HoldGuardDetectsLostSessionAndLock()
+    {
+        await using var database = await IsolatedDatabase.CreateAsync(fixture);
+        await using var connection = await DevelopmentDeletionHoldGuard.AcquireAsync(database.Context, CancellationToken.None);
+        await DevelopmentDeletionHoldGuard.EnsureHeldAsync(connection, CancellationToken.None);
+        await using (var release = new SqlCommand("""
+            EXEC sys.sp_releaseapplock @Resource = N'Identity.AuditRetention',
+                @LockOwner = 'Session', @DbPrincipal = 'public';
+            """, connection))
+            await release.ExecuteNonQueryAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            DevelopmentDeletionHoldGuard.EnsureHeldAsync(connection, CancellationToken.None));
+        await connection.CloseAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            DevelopmentDeletionHoldGuard.EnsureHeldAsync(connection, CancellationToken.None));
+    }
+
+    /// <summary>Restricted deletion roles can acquire the guard without reading the hold registry.</summary>
+    [Fact]
+    public async Task RestrictedDeletionRolesCanUseHoldGuard()
+    {
+        await using var database = await IsolatedDatabase.CreateAsync(fixture);
+        var db = database.Context;
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE USER hold_account_test WITHOUT LOGIN;
+            CREATE USER hold_organization_test WITHOUT LOGIN;
+            ALTER ROLE AccountDeletionRuntime ADD MEMBER hold_account_test;
+            ALTER ROLE OrganizationDeletionRuntime ADD MEMBER hold_organization_test;
+            """);
+        foreach (var user in new[] { "hold_account_test", "hold_organization_test" })
+        {
+            var builder = new SqlConnectionStringBuilder(db.Database.GetConnectionString()) { Pooling = false };
+            await using var connection = new SqlConnection(builder.ConnectionString);
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = $"EXECUTE AS USER = '{user}';";
+            await command.ExecuteNonQueryAsync();
+            command.CommandText = "EXEC dbo.usp_AcquireDevelopmentDeletionHoldGuard";
+            Assert.Equal(true, await command.ExecuteScalarAsync());
+            command.CommandText = "SELECT COUNT(*) FROM dbo.AuditLegalHolds";
+            Assert.Equal(229, (await Assert.ThrowsAsync<SqlException>(() => command.ExecuteScalarAsync())).Number);
+        }
+    }
+
+    /// <summary>Registered holds block account preparation and provider deletion until released.</summary>
+    [Fact]
+    public async Task RegisteredHoldsBlockAccountDeletion()
+    {
+        var path = NewJournal();
+        try
+        {
+            await using var database = await IsolatedDatabase.CreateAsync(fixture);
+            var db = database.Context;
+            var (_, organization, _, _) = await SeedOwnerAsync(db);
+            var (user, issuer, subject) = await SeedMemberAsync(db, organization);
+            var provider = new FakeProvider();
+            var coordinator = Create(db, provider, path);
+            var operation = Guid.NewGuid();
+            var firstHold = Guid.NewGuid();
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"EXEC dbo.usp_PlaceAuditLegalHold @Id={firstHold}, @Scope={"user"}, @SubjectId={Guid.NewGuid()}, @Reason={"test"}");
+            var blocked = await Assert.ThrowsAsync<SqlException>(() =>
+                coordinator.PrepareAsync(operation, user, issuer, subject, "test", CancellationToken.None));
+            Assert.Equal(51422, blocked.Number);
+            Assert.Empty(new LocalDeletionJournal(path).Read());
+
+            await db.Database.ExecuteSqlInterpolatedAsync($"EXEC dbo.usp_ReleaseAuditLegalHold @Id={firstHold}, @Reason={"test"}");
+            Assert.Equal(AccountDeletionPreparationStatus.Ready,
+                (await coordinator.PrepareAsync(operation, user, issuer, subject, "test", CancellationToken.None)).Status);
+            var secondHold = Guid.NewGuid();
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"EXEC dbo.usp_PlaceAuditLegalHold @Id={secondHold}, @Scope={"global"}, @SubjectId={null}, @Reason={"test"}");
+            blocked = await Assert.ThrowsAsync<SqlException>(() =>
+                coordinator.RetryAsync(operation, user, "test", CancellationToken.None));
+            Assert.Equal(51422, blocked.Number);
+            Assert.Empty(provider.Calls);
+            Assert.Equal("pending", Assert.Single(new LocalDeletionJournal(path).Read()).Phase);
+
+            await db.Database.ExecuteSqlInterpolatedAsync($"EXEC dbo.usp_ReleaseAuditLegalHold @Id={secondHold}, @Reason={"test"}");
+            await coordinator.RetryAsync(operation, user, "test", CancellationToken.None);
+            Assert.Single(provider.Calls);
+        }
+        finally { DeleteJournal(path); }
+    }
+
+    /// <summary>Hold placement waits while a provider deletion is in flight.</summary>
+    [Fact]
+    public async Task HoldPlacementIsSerializedWithProviderDeletion()
+    {
+        var path = NewJournal();
+        try
+        {
+            await using var database = await IsolatedDatabase.CreateAsync(fixture);
+            var db = database.Context;
+            var (_, organization, _, _) = await SeedOwnerAsync(db);
+            var (user, issuer, subject) = await SeedMemberAsync(db, organization);
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var provider = new FakeProvider { OnDelete = async () => { entered.SetResult(); await release.Task.WaitAsync(TimeSpan.FromSeconds(15)); } };
+            var coordinator = Create(db, provider, path);
+            var operation = Guid.NewGuid();
+            await coordinator.PrepareAsync(operation, user, issuer, subject, "test", CancellationToken.None);
+            var retry = coordinator.RetryAsync(operation, user, "test", CancellationToken.None);
+            try
+            {
+                await entered.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                await using var operatorDb = database.NewContext();
+                var lockAvailable = await operatorDb.Database.SqlQueryRaw<int>(
+                    "SELECT APPLOCK_TEST(N'public', N'Identity.AuditRetention', N'Exclusive', N'Session') AS [Value]").SingleAsync();
+                Assert.Equal(0, lockAvailable);
+                var hold = Guid.NewGuid();
+                var placement = operatorDb.Database.ExecuteSqlInterpolatedAsync(
+                    $"EXEC dbo.usp_PlaceAuditLegalHold @Id={hold}, @Scope={"global"}, @SubjectId={null}, @Reason={"test"}");
+                Assert.NotSame(placement, await Task.WhenAny(placement, Task.Delay(250)));
+                release.SetResult();
+                await retry;
+                await placement;
+            }
+            finally
+            {
+                release.TrySetResult();
+                await retry;
+            }
+        }
+        finally { DeleteJournal(path); }
+    }
+
     /// <summary>The registered runtime checks the gate and only accepts a durable blocked request.</summary>
     /// <returns>A task representing the asynchronous operation.</returns>
     [Fact]

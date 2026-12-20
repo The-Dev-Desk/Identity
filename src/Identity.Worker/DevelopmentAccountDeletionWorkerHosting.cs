@@ -28,6 +28,7 @@ internal static class DevelopmentAccountDeletionWorkerHosting
             return false;
         if (!builder.Environment.IsDevelopment() || !enrollment.IsEnrolled || runtime is null)
             throw new InvalidOperationException("Account deletion requires an enrolled Development worker.");
+        EnsureDedicatedTestTenant(builder.Configuration);
         string Required(string key) => !string.IsNullOrWhiteSpace(builder.Configuration[key])
             ? builder.Configuration[key]! : throw new InvalidOperationException($"{key} is required for account deletion.");
         var connections = new DevelopmentAccountDeletionConnections(
@@ -50,6 +51,23 @@ internal static class DevelopmentAccountDeletionWorkerHosting
             return Create(provider, gate, deletionProvider);
         });
         return true;
+    }
+
+    /// <summary>Requires explicit acknowledgements of the configured dedicated test tenant origins.</summary>
+    /// <param name="configuration">The worker configuration.</param>
+    internal static void EnsureDedicatedTestTenant(IConfiguration configuration)
+    {
+        var issuer = configuration["Worker:Auth0Issuer"];
+        var confirmedIssuer = configuration["Worker:AccountDeletionConfirmedTestIssuer"];
+        if (string.IsNullOrWhiteSpace(issuer) ||
+            !string.Equals(issuer, confirmedIssuer, StringComparison.Ordinal))
+            throw new InvalidOperationException("Account deletion requires the exact issuer of an independently verified dedicated test tenant.");
+        var managementIssuer = configuration["Worker:Auth0ManagementIssuer"];
+        if (managementIssuer is not null &&
+            (string.IsNullOrWhiteSpace(managementIssuer) ||
+             (!string.Equals(managementIssuer, issuer, StringComparison.Ordinal) &&
+              !string.Equals(managementIssuer, configuration["Worker:AccountDeletionConfirmedManagementIssuer"], StringComparison.Ordinal))))
+            throw new InvalidOperationException("Account deletion requires confirmation of the exact dedicated test tenant management issuer.");
     }
 
     /// <summary>Creates a retry worker for the configured deletion provider.</summary>

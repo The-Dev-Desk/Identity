@@ -20,7 +20,7 @@ public sealed class DatabaseTests(DatabaseFixture fixture)
 {
     private static readonly string[] ExpectedTables =
     [
-        "AccountDeletionIdentityLinks", "AccountDeletionRequests", "AuditOrganizations", "AuditRecords", "ExternalIdentities", "IdempotencyRecords", "Invitations", "Memberships",
+        "AccountDeletionIdentityLinks", "AccountDeletionRequests", "AuditLegalHolds", "AuditOrganizations", "AuditRecords", "AuditRetentionPolicy", "ExternalIdentities", "IdempotencyRecords", "Invitations", "Memberships",
         "OrganizationDeletionMarkers", "OrganizationImagePurgeIntents", "OrganizationImageSlots", "OrganizationSsoConnections", "OrganizationSsoTickets", "Organizations", "OutboxSecrets", "Permissions", "ProviderEventReceipts", "ProviderIngestionCheckpoints",
         "RolePermissions", "Roles", "SharedRateLimitBuckets", "UserImageSlots", "Users", "__EFMigrationsHistory"
     ];
@@ -288,35 +288,35 @@ public sealed class DatabaseTests(DatabaseFixture fixture)
         [
             ("SELECT name AS [Value] FROM sys.procedures WHERE schema_id = SCHEMA_ID(N'dbo')",
             [
-                "usp_AddMembership", "usp_ChangeMembershipRole", "usp_CheckImageAccess", "usp_CheckOrganizationImagePurge", "usp_CheckUserImagePurge", "usp_CompleteAccountDeletion", "usp_CompleteAccountDeletionChecked", "usp_CompleteImage", "usp_CompleteOrganizationImagePurge", "usp_CompleteUserImagePurge", "usp_CreateOrganization", "usp_CreateStandaloneUser", "usp_CreateUserAndMembership",
-                "usp_CreateUserAndOrganization", "usp_DeleteArchivedOrganization", "usp_DeleteExpiredSsoTickets", "usp_GetAuditHealth", "usp_GetProviderCheckpointHealth", "usp_HasSlotUserImagePurge", "usp_ListAccountDeletionRequests", "usp_ListOrganizationDeletionCandidates", "usp_ListOrganizationDeletionMarkers", "usp_ListOrganizationImagePurgeIntents", "usp_ListPendingImages", "usp_LockCore",
-                "usp_PrepareAccountDeletion", "usp_PrepareAccountDeletionForUser", "usp_ReadPendingImage", "usp_ReconcileProviderReceipts", "usp_RemoveMembership", "usp_ReplayFailedInvitationDelivery",
-                "usp_ReplayProviderLogs", "usp_ReserveOrganizationImagePurge", "usp_ReserveSharedRateLimit", "usp_RestoreOrganization", "usp_StageOrganizationImage", "usp_StageUserImage", "usp_TransferOwnership", "usp_UpdateCurrentUserDisplayName", "usp_UpdateOrganization",
+                "usp_AcquireDevelopmentDeletionHoldGuard", "usp_AddMembership", "usp_ChangeMembershipRole", "usp_CheckImageAccess", "usp_CheckOrganizationImagePurge", "usp_CheckUserImagePurge", "usp_CleanupAudit", "usp_CompleteAccountDeletion", "usp_CompleteAccountDeletionChecked", "usp_CompleteImage", "usp_CompleteOrganizationImagePurge", "usp_CompleteUserImagePurge", "usp_CreateOrganization", "usp_CreateStandaloneUser", "usp_CreateUserAndMembership",
+                "usp_CreateUserAndOrganization", "usp_DeleteArchivedOrganization", "usp_DeleteExpiredSsoTickets", "usp_GetAuditHealth", "usp_GetProviderCheckpointHealth", "usp_HasSlotUserImagePurge", "usp_ImageRecoverySlotExists", "usp_ListAccountDeletionRequests", "usp_ListImageRecoveryEvidence", "usp_ListOrganizationDeletionCandidates", "usp_ListOrganizationDeletionMarkers", "usp_ListOrganizationImagePurgeIntents", "usp_ListPendingImages", "usp_LockCore",
+                "usp_PlaceAuditLegalHold", "usp_PrepareAccountDeletion", "usp_PrepareAccountDeletionForUser", "usp_ReadPendingImage", "usp_ReconcileProviderReceipts", "usp_ReleaseAuditLegalHold", "usp_RemoveMembership", "usp_ReplayFailedInvitationDelivery",
+                "usp_ReplayProviderLogs", "usp_ReserveOrganizationImagePurge", "usp_ReserveSharedRateLimit", "usp_RestoreOrganization", "usp_SetAuditRetentionPolicy", "usp_StageOrganizationImage", "usp_StageUserImage", "usp_TransferOwnership", "usp_UpdateCurrentUserDisplayName", "usp_UpdateOrganization",
                 "usp_ValidateMemberRole", "usp_VerifyAccountDeletion", "usp_VerifyOrganizationDeletion"
             ]),
             ("SELECT name AS [Value] FROM sys.objects WHERE type = 'TR' AND schema_id = SCHEMA_ID(N'dbo')",
             ["TR_AccountDeletionRequests_IdentityLinks", "TR_AuditRecords_AppendOnly", "TR_OrganizationSsoConnections_ProtectIssuance", "TR_Organizations_AuditKey", "TR_Permissions_Protect", "TR_RolePermissions_Protect", "TR_Roles_Protect"]),
             ("SELECT name AS [Value] FROM sys.database_principals WHERE type = 'R' AND is_fixed_role = 0 AND principal_id > 4",
-            ["AccountDeletionRecoveryRuntime", "AccountDeletionRuntime", "ApiRuntime", "CoreRuntime", "OrganizationDeletionRecoveryRuntime", "OrganizationDeletionRuntime", "ProviderLogRuntime", "WorkerRuntime"]),
+            ["AccountDeletionRecoveryRuntime", "AccountDeletionRuntime", "ApiRuntime", "AuditCleanupOperator", "CoreRuntime", "ImageRecoveryEvidenceReader", "OrganizationDeletionRecoveryRuntime", "OrganizationDeletionRuntime", "ProviderLogRuntime", "WorkerRuntime"]),
             ("SELECT name AS [Value] FROM sys.table_types WHERE schema_id = SCHEMA_ID(N'dbo')",
             ["ProviderEventIds"]),
             ("SELECT name AS [Value] FROM sys.check_constraints WHERE schema_id = SCHEMA_ID(N'dbo')",
             [
-                "CK_AuditRecords_AfterJson", "CK_AuditRecords_BeforeJson", "CK_ExternalIdentities_Issuer",
+                "CK_AuditLegalHolds_Release", "CK_AuditLegalHolds_Scope", "CK_AuditRecords_AfterJson", "CK_AuditRecords_BeforeJson", "CK_AuditRetentionPolicy_Range", "CK_AuditRetentionPolicy_Singleton", "CK_ExternalIdentities_Issuer",
                 "CK_ExternalIdentities_Subject", "CK_IdempotencyRecords_Key", "CK_IdempotencyRecords_Operation",
                 "CK_IdempotencyRecords_PrincipalHash", "CK_IdempotencyRecords_RequestHash", "CK_IdempotencyRecords_ResponseJson",
                 "CK_Invitations_Acceptance", "CK_Invitations_NormalizedEmail", "CK_Invitations_Role", "CK_Invitations_Status",
                 "CK_Invitations_TokenHash", "CK_Memberships_RoleCode",
-                "CK_OrganizationImageSlots_Pending", "CK_OrganizationSsoConnections_ActiveId", "CK_OrganizationSsoConnections_Status",
+                "CK_OrganizationImageSlots_BlobContentSha256", "CK_OrganizationImageSlots_Pending", "CK_OrganizationSsoConnections_ActiveId", "CK_OrganizationSsoConnections_Status",
                 "CK_OrganizationSsoTickets_Ciphertext", "CK_OrganizationSsoTickets_KeyVersion", "CK_OrganizationSsoTickets_Nonce", "CK_OrganizationSsoTickets_Tag",
                 "CK_Organizations_Status", "CK_OutboxSecrets_Ciphertext", "CK_OutboxSecrets_DeliveryLease",
                 "CK_OutboxSecrets_DeliveryStatus", "CK_OutboxSecrets_KeyVersion", "CK_OutboxSecrets_Nonce", "CK_OutboxSecrets_Tag",
                 "CK_Permissions_Code", "CK_ProviderEventReceipts_EventId", "CK_ProviderEventReceipts_Issuer",
-                "CK_ProviderIngestionCheckpoints_Issuer", "CK_ProviderIngestionCheckpoints_Url", "CK_Roles_Code", "CK_UserImageSlots_Pending", "CK_Users_Status"
+                "CK_ProviderIngestionCheckpoints_Issuer", "CK_ProviderIngestionCheckpoints_Url", "CK_Roles_Code", "CK_UserImageSlots_BlobContentSha256", "CK_UserImageSlots_Pending", "CK_Users_Status"
             ]),
             ("SELECT name AS [Value] FROM sys.default_constraints WHERE schema_id = SCHEMA_ID(N'dbo')",
             [
-                "DF_AccountDeletionRequests_Completed", "DF_Invitations_Version", "DF_Memberships_Version", "DF_OrganizationImageSlots_HasImage", "DF_OrganizationSsoConnections_Version", "DF_Organizations_InvariantRevision", "DF_Organizations_Version",
+                "DF_AccountDeletionRequests_Completed", "DF_AuditRetentionPolicy_PolicyEverChanged", "DF_Invitations_Version", "DF_Memberships_Version", "DF_OrganizationImageSlots_HasImage", "DF_OrganizationSsoConnections_Version", "DF_Organizations_InvariantRevision", "DF_Organizations_Version",
                 "DF_OutboxSecrets_DeliveryAttempts", "DF_OutboxSecrets_DeliveryAvailableAt", "DF_OutboxSecrets_DeliveryStatus",
                 "DF_ProviderIngestionCheckpoints_Version", "DF_UserImageSlots_HasImage", "DF_Users_InvariantRevision"
             ])
@@ -788,7 +788,7 @@ public sealed class DatabaseTests(DatabaseFixture fixture)
     {
         await using var context = fixture.CreateContext();
         Assert.Empty(await context.Database.GetPendingMigrationsAsync());
-        Assert.Equal(27, (await context.Database.GetAppliedMigrationsAsync()).Count());
+        Assert.Equal(32, (await context.Database.GetAppliedMigrationsAsync()).Count());
         Assert.False(context.Database.HasPendingModelChanges());
 
         var expected = new Dictionary<string, string[]>(StringComparer.Ordinal)

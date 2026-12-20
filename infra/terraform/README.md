@@ -65,6 +65,81 @@ The API requires IAM and receives the storage origin and its own user-assigned
 identity client ID. Terraform mock tests do not establish actual Azure
 provisioning or access; independently verify the target environment.
 
+### SQL and image recovery preparation
+
+The agreed **24-hour RTO and one-hour RPO are objectives, not verified
+capabilities**. No coordinated backup, restore automation, recovery point
+monitoring, or recovery drill is implemented here. SQL's automatic backups
+use local redundancy in development and requested geo redundancy in
+production; the image account uses LRS in both. SQL geo-restore therefore
+does not provide a matching regional image recovery path. This configuration
+does not protect against loss of the image storage account or its region.
+SQL transaction-log backups are managed by Azure, approximately every 10
+minutes, not an operator-configured one-hour backup schedule; geo replication
+is asynchronous. SQL point-in-time backups are also lost if the server is
+deleted. No SQL long-term retention policy is configured.
+
+For an explicitly reviewed deployment, setting
+`image_blob_point_in_time_restore_enabled = true` opts the image account into
+blob versioning, change feed, and point-in-time restore. It requires
+`image_storage_enabled = true`; it does not enable uploads. The configured
+six-day restore window is shorter than the
+seven-day blob soft-delete and change-feed retention, with seven-day container
+soft delete. History starts only after enablement; it is not retroactive.
+Versioning and retained change feed increase costs, and versions remain until
+explicitly deleted. No lifecycle cleanup is configured: plan and approve
+retention, privacy/deletion obligations, cost controls and monitoring
+separately. Do not turn off the option or shorten retention without assessing
+the loss of recovery history; review any plan against the actual account
+before an approved change.
+
+Blob point-in-time restore is an **in-place** operation for supported block
+blobs in a standard StorageV2 account. It blocks operations in the restored
+range and cannot restore a deleted container or account; container soft delete
+is a separate recovery mechanism. Archived blobs, active leases, immutable
+blobs, unsupported blob types and other platform limitations can prevent or
+complicate a restore. In particular, Azure can report a successful restore
+while leaving immutable blobs unchanged; validate those blobs separately rather
+than treating success as proof of a consistent point-in-time state. Version-level
+immutability is not supported with point-in-time restore, snapshots are not
+restored, and customer-managed storage failover resets the earliest restore
+point. SQL point-in-time restore creates a *new* database on
+the same server, not an overwrite; geo-restore uses the most recent available
+replicated backup rather than a user-selected matching timestamp. SQL and
+blob recovery have independent histories and are not atomic together.
+
+Before any real recovery, an authorized incident lead must:
+
+1. Stop and verify all API, worker, migration, and other writers are quiesced,
+   including in-flight image and database operations. Record the incident
+   timeline and preserve the original data and evidence.
+2. Select a known application-consistent checkpoint and verify it is available
+   in **both** recovery histories. A shared timestamp alone is not proof of
+   consistency: a blob operation and its SQL reference may straddle it. This
+   repository does not establish such checkpoints or provide cross-store
+   reconciliation. If no suitable checkpoint exists, explicitly assess data
+   loss and reconcile missing, extra, or mismatched images before resuming.
+3. Confirm access, network/DNS, quotas, recovery scope, and separately approved
+   restore procedures. Restore SQL to a new database; blob restore affects the
+   selected live account/ranges, so protect current data by a separately
+   verified backup or isolated recovery approach before proceeding. Never
+   assume a geo-restored database aligns with blobs.
+4. Validate database integrity, image references and actual blob contents;
+   reconcile discrepancies, then separately approve and perform connection
+   cutover and resumption of writes. Record the selected recovery point, data
+   loss, and elapsed time.
+
+Design and exercise a regional image backup and recovery path, checkpoint or
+reconciliation process, restore permissions, monitoring and alerts, and a
+full isolated end-to-end drill before treating either objective as achievable.
+Measure recovery point age and end-to-end elapsed time, including isolation,
+validation, cutover, and external dependencies. Azure restore durations vary.
+See Microsoft's [SQL recovery](https://learn.microsoft.com/en-us/azure/azure-sql/database/recovery-using-backups)
+and [blob point-in-time restore](https://learn.microsoft.com/en-us/azure/storage/blobs/point-in-time-restore-overview)
+documentation for current support and limitations. The
+[AzureRM storage account reference](https://registry.terraform.io/providers/hashicorp/azurerm/4.81.0/docs/resources/storage_account#blob_properties-1)
+documents the configured provider properties.
+
 `app_images` contains immutable, digest-pinned API, web, worker, and migration
 image references. Development additionally requires `development_registry`
 with a registry username and a **versioned Key Vault secret reference**, not
