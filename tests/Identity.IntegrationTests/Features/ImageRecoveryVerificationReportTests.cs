@@ -29,8 +29,26 @@ public sealed class ImageRecoveryVerificationReportTests
         Assert.Equal(exitCode, ImageRecoveryVerificationReport.Write(output, result));
         Assert.Contains($"Checked 5 current image slots; verified {5 - unverifiedVersions} recorded blob versions; " +
             $"{unverifiedVersions} slots lack a verified historical version; found {orphans} empty untracked blobs " +
-            $"and {untrackedVersions} untracked historical versions.",
+            $"and {untrackedVersions} untracked historical versions;",
             output.ToString(), StringComparison.Ordinal);
         Assert.Contains("Other recovery and deletion safeguards remain required.", output.ToString(), StringComparison.Ordinal);
+    }
+
+    /// <summary>Retained snapshots and soft-deleted items require review even when other evidence matches.</summary>
+    /// <param name="snapshots">The number of untracked snapshots.</param>
+    /// <param name="softDeleted">The number of untracked soft-deleted items.</param>
+    [Theory]
+    [InlineData(1, 0)]
+    [InlineData(0, 1)]
+    public void ReportsUntrackedRetainedItems(long snapshots, long softDeleted)
+    {
+        using var output = new StringWriter();
+        var result = new ImageRestoreVerificationResult(1, 0, 1, 0)
+        {
+            UntrackedSnapshots = snapshots,
+            UntrackedSoftDeleted = softDeleted
+        };
+        Assert.Equal(2, ImageRecoveryVerificationReport.Write(output, result));
+        Assert.Contains($"{snapshots} untracked snapshots and {softDeleted} soft-deleted items", output.ToString(), StringComparison.Ordinal);
     }
 }
