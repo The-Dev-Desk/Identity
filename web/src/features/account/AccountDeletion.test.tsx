@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import axe from 'axe-core'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ApiError, type ApiRequest } from '../../shared/api'
@@ -22,6 +24,27 @@ it('does not offer account deletion when the capability is disabled', async () =
   show(api as ApiRequest)
   await waitFor(() => expect(api).toHaveBeenCalledWith('/capabilities'))
   expect(screen.queryByRole('button', { name: 'Delete account' })).toBeNull()
+})
+
+it('supports keyboard access to the deletion dialog and restores focus on escape', async () => {
+  const api: ApiRequest = async <T,>(path: string) =>
+    (path === '/capabilities' ? { accountDeletion: true } : { id: 'user' }) as T
+  const user = userEvent.setup()
+  show(api)
+  const trigger = await screen.findByRole('button', { name: 'Delete account' })
+  await user.tab()
+  expect(document.activeElement).toBe(trigger)
+  await user.keyboard('{Enter}')
+  const dialog = await screen.findByRole('dialog', { name: 'Delete your account?' })
+  await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true))
+  expect((await axe.run(dialog, { rules: { 'color-contrast': { enabled: false } } })).violations).toEqual([])
+  await user.tab()
+  expect(document.activeElement).toBe(screen.getByRole('textbox', { name: /type DELETE/i }))
+  await user.type(screen.getByRole('textbox', { name: /type DELETE/i }), 'DELETE')
+  expect(screen.getByRole('button', { name: 'Confirm deletion' })).toHaveProperty('disabled', false)
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(document.activeElement).toBe(trigger)
 })
 
 it('requires explicit confirmation and signs out after a durable request', async () => {

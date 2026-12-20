@@ -1,8 +1,6 @@
 # Contributing
 
-## Contributing
-
-### Documentation site
+## Documentation site
 
 With Python 3.11 installed, create a virtual environment and build or preview
 the site from the repository root:
@@ -31,7 +29,7 @@ or replace it with your own branding. Update the site name and logo in
 `zensical.toml` and the documentation colors in `docs/assets/portal.css` when
 adapting the portal.
 
-### Project map
+## Project map
 
 | Location | Responsibility |
 |---|---|
@@ -50,7 +48,7 @@ Features are organized within architectural boundaries. Endpoints call services 
 
 For example, invitation creation runs from `src\Identity.Api\Features\Invitations\Create` through `src\Identity.Application\Features\Invitations\Create` to `src\Identity.Infrastructure\Persistence\Invitations\Create`, with wire contracts in `src\Identity.Contracts\V1\Invitations`.
 
-### Adding an operation
+## Adding an operation
 
 1. Add the endpoint and versioned HTTP contract under the corresponding feature.
 2. Add application orchestration and ports; keep domain invariants independent of persistence.
@@ -61,7 +59,7 @@ For example, invitation creation runs from `src\Identity.Api\Features\Invitation
 
 Persistence entities are separate from domain models and HTTP contracts. Application tables/columns use PascalCase; SQL procedures use `usp_`, triggers `TR_`, and constraints/indexes the existing `PK_`, `AK_`, `FK_`, `IX_`, `CK_`, and `DF_` conventions. EF migration files retain their generated partial-type conventions. After deployment, use compatible reviewed migrations; do not replace the applied baseline or discard retained audit.
 
-### XML documentation and formatting
+## XML documentation and formatting
 
 `Directory.Build.props` generates an XML documentation file for **every project** and treats missing public/protected documentation and malformed or mismatched documentation tags as build errors. Document public/protected types and members, including constructors, interfaces, enum values, constants, delegates, events, and operators. Document important internal types and their public, protected, and internal members too; CS1591 does not enforce internal documentation.
 
