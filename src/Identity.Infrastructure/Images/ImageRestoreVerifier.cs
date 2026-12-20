@@ -90,8 +90,9 @@ public static class ImageRestoreVerifier
             afterOwner = slots[^1].OwnerId;
         }
         var emptyOrphans = await CheckCurrentOrphansAsync(connection, container, cancellationToken);
+        var historicalOrphans = await CheckHistoricalOrphansAsync(connection, container, cancellationToken);
         return new ImageRestoreVerificationResult(count, emptyOrphans, historicalVersionsVerified,
-            slotsWithoutVerifiedHistoricalVersion);
+            slotsWithoutVerifiedHistoricalVersion) { UntrackedHistoricalVersions = historicalOrphans };
     }
 
     private static async Task<long> CheckCurrentOrphansAsync(SqlConnection connection, BlobContainerClient container,
@@ -112,11 +113,7 @@ public static class ImageRestoreVerifier
                 await foreach (var blob in container.GetBlobsAsync(
                     BlobTraits.None, BlobStates.None, prefix, cancellationToken))
                 {
-                    var name = blob.Name[prefix.Length..];
-                    if (!Guid.TryParseExact(name, "N", out var id) || id == Guid.Empty ||
-                        !string.Equals(name, id.ToString("N"), StringComparison.Ordinal))
-                        throw new InvalidOperationException("An image blob has an unexpected name.");
-                    owner.Value = id;
+                    owner.Value = ParseOwnerId(blob.Name, prefix);
                     if (await command.ExecuteScalarAsync(cancellationToken) is not bool exists)
                         throw new InvalidOperationException("The image recovery inventory returned an unexpected result.");
                     if (!exists)
@@ -133,6 +130,50 @@ public static class ImageRestoreVerifier
             }
         }
         return emptyOrphans;
+    }
+
+    private static async Task<long> CheckHistoricalOrphansAsync(SqlConnection connection, BlobContainerClient container,
+        CancellationToken cancellationToken)
+    {
+        long untrackedVersions = 0;
+        await using var command = new SqlCommand("dbo.usp_ImageRecoverySlotExists", connection)
+        {
+            CommandType = CommandType.StoredProcedure
+        };
+        var kind = command.Parameters.Add("@Kind", SqlDbType.TinyInt);
+        var owner = command.Parameters.Add("@OwnerId", SqlDbType.UniqueIdentifier);
+        foreach (var (slotKind, prefix) in new[] { ((byte)0, "users/"), ((byte)1, "organizations/") })
+        {
+            kind.Value = slotKind;
+            try
+            {
+                await foreach (var blob in container.GetBlobsAsync(
+                    BlobTraits.None, BlobStates.Version, prefix, cancellationToken))
+                {
+                    if (blob.VersionId is null || blob.IsLatestVersion == true)
+                        continue;
+                    owner.Value = ParseOwnerId(blob.Name, prefix);
+                    if (await command.ExecuteScalarAsync(cancellationToken) is not bool exists)
+                        throw new InvalidOperationException("The image recovery inventory returned an unexpected result.");
+                    if (!exists)
+                        untrackedVersions = checked(untrackedVersions + 1);
+                }
+            }
+            catch (RequestFailedException)
+            {
+                throw new InvalidOperationException("The historical image blob inventory could not be read.");
+            }
+        }
+        return untrackedVersions;
+    }
+
+    private static Guid ParseOwnerId(string blobName, string prefix)
+    {
+        var name = blobName[prefix.Length..];
+        if (!Guid.TryParseExact(name, "N", out var id) || id == Guid.Empty ||
+            !string.Equals(name, id.ToString("N"), StringComparison.Ordinal))
+            throw new InvalidOperationException("An image blob has an unexpected name.");
+        return id;
     }
 
     private static async Task<bool> VerifySlotAsync(
@@ -205,4 +246,8 @@ public static class ImageRestoreVerifier
 /// <param name="HistoricalVersionsVerified">The number of recorded historical blob versions that matched.</param>
 /// <param name="SlotsWithoutVerifiedHistoricalVersion">The number of slots lacking a matching recorded historical version.</param>
 public sealed record ImageRestoreVerificationResult(
-    long SlotsChecked, long EmptyOrphanBlobs, long HistoricalVersionsVerified, long SlotsWithoutVerifiedHistoricalVersion);
+    long SlotsChecked, long EmptyOrphanBlobs, long HistoricalVersionsVerified, long SlotsWithoutVerifiedHistoricalVersion)
+{
+    /// <summary>Gets the number of active historical versions without matching SQL image slots.</summary>
+    public long UntrackedHistoricalVersions { get; init; }
+}

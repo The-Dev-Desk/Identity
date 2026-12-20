@@ -99,6 +99,30 @@ public sealed class ImageRecoveryTests(DatabaseFixture fixture)
             await blob.UploadAsync(saved, overwrite: true);
             Assert.Equal(new ImageRestoreVerificationResult(1, 0, 1, 0), await ImageRestoreVerifier.VerifyAsync(
                 connection.ConnectionString, connection.InitialCatalog, container, container.Uri, CancellationToken.None));
+
+            var orphan = container.GetBlobClient($"organizations/{Guid.NewGuid():N}");
+            await orphan.UploadAsync(BinaryData.FromBytes(new byte[] { 7 }));
+            await orphan.UploadAsync(BinaryData.FromBytes(new byte[] { 8 }), overwrite: true);
+            await orphan.DeleteAsync();
+            var result = await ImageRestoreVerifier.VerifyAsync(
+                connection.ConnectionString, connection.InitialCatalog, container, container.Uri, CancellationToken.None);
+            Assert.Equal(2, result.UntrackedHistoricalVersions);
+            Assert.Equal(0, result.EmptyOrphanBlobs);
+
+            var userOrphan = container.GetBlobClient($"users/{Guid.NewGuid():N}");
+            await userOrphan.UploadAsync(BinaryData.FromBytes(new byte[] { 9 }));
+            await userOrphan.UploadAsync(BinaryData.FromBytes(Array.Empty<byte>()), overwrite: true);
+            result = await ImageRestoreVerifier.VerifyAsync(
+                connection.ConnectionString, connection.InitialCatalog, container, container.Uri, CancellationToken.None);
+            Assert.Equal(3, result.UntrackedHistoricalVersions);
+            Assert.Equal(1, result.EmptyOrphanBlobs);
+
+            var invalid = container.GetBlobClient("users/not-a-user");
+            await invalid.UploadAsync(BinaryData.FromBytes(new byte[] { 10 }));
+            await invalid.DeleteAsync();
+            var invalidName = await Assert.ThrowsAsync<InvalidOperationException>(() => ImageRestoreVerifier.VerifyAsync(
+                connection.ConnectionString, connection.InitialCatalog, container, container.Uri, CancellationToken.None));
+            Assert.Contains("unexpected name", invalidName.Message, StringComparison.Ordinal);
         }
         finally
         {
