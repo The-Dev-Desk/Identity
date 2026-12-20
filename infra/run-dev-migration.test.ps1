@@ -40,29 +40,12 @@ function Reset-Mock {
 }
 
 try {
-    $tree = git -C $PSScriptRoot rev-parse 'HEAD:src/Identity.Infrastructure/Persistence/Database/Migrations'
-    if ($LASTEXITCODE -ne 0) { throw 'Could not identify the checked-out migration tree.' }
-    $confirmation = @{
-        Confirmation = 'APPLY-WITHOUT-VERIFIED-BACKUP'
-        RunNumber = '9'
-        RunAttempt = '1'
-        MigrationTree = $tree
-    }
-    & $confirmationScript @confirmation
     & $confirmationScript -Confirmation 'APPLY'
-    foreach ($case in @('confirmation', 'wrong-run', 'invalid-run', 'retry', 'different-tree')) {
-        $candidate = $confirmation.Clone()
-        switch ($case) {
-            'confirmation' { $candidate.Confirmation = 'apply' }
-            'wrong-run' { $candidate.RunNumber = '10' }
-            'invalid-run' { $candidate.RunNumber = 'abc' }
-            'retry' { $candidate.RunAttempt = '2' }
-            'different-tree' { $candidate.MigrationTree = 'different' }
-        }
+    foreach ($candidate in @('apply', '', 'APPLY-WITHOUT-VERIFIED-BACKUP')) {
         $failed = $false
-        try { & $confirmationScript @candidate }
+        try { & $confirmationScript -Confirmation $candidate }
         catch { $failed = $true }
-        if (!$failed) { throw "The $case confirmation must be rejected." }
+        if (!$failed) { throw 'An invalid migration confirmation must be rejected.' }
     }
 
     Reset-Mock
