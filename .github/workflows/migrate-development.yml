@@ -38,11 +38,11 @@ jobs:
         shell: pwsh
         env:
           CONFIRMATION: ${{ inputs.confirmation }}
-          WAIVER_RUN_ID: ${{ vars.MIGRATION_BACKUP_WAIVER_RUN_ID }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           $tree = git rev-parse 'HEAD:src/Identity.Infrastructure/Persistence/Database/Migrations'
           if ($LASTEXITCODE -ne 0) { throw 'Could not identify the migration tree.' }
-          ./infra/verify-dev-migration-confirmation.ps1 -Confirmation $env:CONFIRMATION -WaiverRunId $env:WAIVER_RUN_ID -RunId $env:GITHUB_RUN_ID -RunAttempt $env:GITHUB_RUN_ATTEMPT -MigrationTree $tree
+          ./infra/verify-dev-migration-confirmation.ps1 -Confirmation $env:CONFIRMATION -Repository $env:GITHUB_REPOSITORY -RunId $env:GITHUB_RUN_ID -RunAttempt $env:GITHUB_RUN_ATTEMPT -MigrationTree $tree
           if ($env:CONFIRMATION -ceq 'APPLY-WITHOUT-VERIFIED-BACKUP') {
             'Development migration explicitly approved without a verified restorable backup.' >> $env:GITHUB_STEP_SUMMARY
           }
