@@ -8,18 +8,22 @@ namespace Identity.IntegrationTests.Features;
 /// <summary>Verifies operator-facing recovery-check outcomes.</summary>
 public sealed class ImageRecoveryVerificationReportTests
 {
-    /// <summary>Untracked empty blobs require operator review rather than a successful exit.</summary>
+    /// <summary>Recovery evidence gaps require operator review rather than a successful exit.</summary>
     /// <param name="orphans">The number of untracked empty blobs.</param>
+    /// <param name="unverifiedVersions">The number of slots without a matching recorded blob version.</param>
     /// <param name="exitCode">The expected process exit code.</param>
     [Theory]
-    [InlineData(0, 0)]
-    [InlineData(1, 2)]
-    public void ReportsCountsAndRequiresReviewForUntrackedBlobs(long orphans, int exitCode)
+    [InlineData(0, 0, 0)]
+    [InlineData(1, 0, 2)]
+    [InlineData(0, 1, 2)]
+    public void ReportsCountsAndRequiresReviewForUnverifiedRecoveryEvidence(long orphans, long unverifiedVersions, int exitCode)
     {
         using var output = new StringWriter();
-        var result = new ImageRestoreVerificationResult(5, orphans);
+        var result = new ImageRestoreVerificationResult(5, orphans, 5 - unverifiedVersions, unverifiedVersions);
         Assert.Equal(exitCode, ImageRecoveryVerificationReport.Write(output, result));
-        Assert.Contains($"Checked 5 image slots; found {orphans} empty untracked blobs.", output.ToString(), StringComparison.Ordinal);
+        Assert.Contains($"Checked 5 current image slots; verified {5 - unverifiedVersions} recorded blob versions; " +
+            $"{unverifiedVersions} slots lack a verified historical version; found {orphans} empty untracked blobs.",
+            output.ToString(), StringComparison.Ordinal);
         Assert.Contains("Other recovery and deletion safeguards remain required.", output.ToString(), StringComparison.Ordinal);
     }
 }

@@ -202,11 +202,12 @@ stores and deletion evidence, and reconcile or restore a tested consistent
 image set before serving traffic. Establish and test a production restore and
 erasure procedure before production use.
 
-#### Read-only image content check
+#### Read-only image recovery evidence check
 
-After restoring images and SQL, an operator can check the current blob bytes
-against recorded SQL fingerprints. Stop all image writers and keep them
-stopped through the check and subsequent recovery decisions. Apply the
+After restoring images and SQL, an operator can check current blob bytes and
+the recorded historical blob version against SQL fingerprints. Stop all image
+writers and keep them stopped through the check and subsequent recovery
+decisions. Apply the
 The restored database must include both `ImageBlobVersionColumns` and
 `ImageBlobVersions`; neither migration backfills old fingerprints. Pending
 slots or slots without a fingerprint fail the check.
@@ -226,25 +227,29 @@ without a query or credentials, for example
 dotnet run --project src\Identity.Worker -- --verify-image-restore
 ```
 
-The command reads SQL and blobs without changing either, reports the number of
-slots checked, and fails when there are no slots or on a pending slot, missing fingerprint, missing blob,
-unexpected length, content mismatch, or untracked nonempty blob in the
-`users/` or `organizations/` namespace. It reports empty untracked current
-blobs separately: these may be deletion-fence tombstones and can still contain
-linkable names. The command exits with code 2 when these require review; do not
-remove them without a reviewed fencing procedure. The
+The command reads SQL, current blobs, and each SQL-recorded blob version without
+changing them. It fails when there are no slots or on a pending slot, missing
+fingerprint, missing current blob, unexpected length, or current content
+mismatch. It reports recorded historical versions that are missing or do not
+match the SQL fingerprint, and exits with code 2 when any slot lacks a
+verified version or an empty untracked blob needs review. A matching historical
+version is evidence that the version's bytes match SQL; it is not an approval
+or an automated restore. Empty untracked current blobs may be
+deletion-fence tombstones and can still contain linkable names; do not remove
+them without a reviewed fencing procedure. The
 failure reports a SQL slot's ordinal, not its identifier; use
 `dbo.usp_ListImageRecoveryEvidence` with bounded pages for an authorized
 investigation. Protect identifiers and fingerprints. This check downloads
-every recorded image and queries SQL for every current namespaced blob; it may
-incur data-transfer and operational costs. Revoke temporary access when
+every current image and every recorded version, and queries SQL for every
+current namespaced blob; it may incur data-transfer and operational costs.
+Revoke temporary access when
 finished. If images were never used, independently verify that inventory rather
 than treating an empty database as a successful check.
 
 This is **not** a coordinated restore or release approval. It does not fence
-writers, restore versions, inspect historical versions, deleted blobs or other
-namespaces, prove the current hold or deletion inventory, prevent resurrection,
-or verify backup freshness. Matching
+writers, restore versions, inspect unrecorded historical versions, deleted
+blobs or other namespaces, prove the current hold or deletion inventory,
+prevent resurrection, or verify backup freshness. Matching
 results are meaningful only for the selected, quiesced stores and do not replace
 independently protected evidence or a production-like restore rehearsal.
 

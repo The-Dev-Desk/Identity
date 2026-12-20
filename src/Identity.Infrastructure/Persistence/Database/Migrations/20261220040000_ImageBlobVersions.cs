@@ -30,13 +30,15 @@ public sealed class ImageBlobVersions : Migration
                     OR (@AfterKind IS NOT NULL AND (@AfterKind NOT IN (0, 1) OR @AfterOwnerId IS NULL
                         OR @AfterOwnerId = CONVERT(uniqueidentifier, 0x0)))
                     THROW 51301, 'Invalid image evidence pagination.', 1;
-                SELECT TOP (@Limit) Kind, OwnerId, HasImage, Pending, BlobContentSha256 FROM (
+                SELECT TOP (@Limit) Kind, OwnerId, HasImage, Pending, BlobVersionId, BlobContentSha256 FROM (
                     SELECT CONVERT(tinyint, 0) AS Kind, UserId AS OwnerId, HasImage,
-                        CONVERT(bit, CASE WHEN PendingOperationId IS NULL THEN 0 ELSE 1 END) AS Pending, BlobContentSha256
+                        CONVERT(bit, CASE WHEN PendingOperationId IS NULL THEN 0 ELSE 1 END) AS Pending,
+                        BlobVersionId, BlobContentSha256
                         FROM dbo.UserImageSlots
                     UNION ALL
                     SELECT CONVERT(tinyint, 1), OrganizationId, HasImage,
-                        CONVERT(bit, CASE WHEN PendingOperationId IS NULL THEN 0 ELSE 1 END), BlobContentSha256
+                        CONVERT(bit, CASE WHEN PendingOperationId IS NULL THEN 0 ELSE 1 END),
+                        BlobVersionId, BlobContentSha256
                         FROM dbo.OrganizationImageSlots
                 ) AS slots
                 WHERE @AfterKind IS NULL OR Kind > @AfterKind OR (Kind = @AfterKind AND OwnerId > @AfterOwnerId)

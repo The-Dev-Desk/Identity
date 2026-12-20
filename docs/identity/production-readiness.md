@@ -242,9 +242,10 @@ The storage and provider boundaries are also independent:
   not fence SQL writers, other slots, or stale application hosts. Auth0
   deletion is external and cannot be rolled back if a later SQL step fails.
 - Image version IDs and content fingerprints provide useful evidence, and the
-  worker's image verifier is read-only. It checks current namespaced blobs
-  against SQL; it does not restore versions, inspect deleted or historical
-  inventory, or prevent a stale writer from changing data after verification.
+  worker's image verifier is read-only. It checks current namespaced blobs and
+  recorded versions against SQL; it does not restore versions, inspect
+  unrecorded or deleted inventory, or prevent a stale writer from changing
+  data after verification.
 - The database hold lock protects normal hold changes only while its SQL
   session remains alive. It does not protect direct privileged changes,
   restore-time loss of registry state, or external systems that do not consult

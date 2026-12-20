@@ -65,6 +65,8 @@ public sealed class ImageRecoveryTests(DatabaseFixture fixture)
             var originalHash = await db.Database.SqlQuery<byte[]>(
                 $"SELECT BlobContentSha256 AS [Value] FROM dbo.UserImageSlots WHERE UserId={user}").SingleAsync();
             Assert.Equal(SHA256.HashData(original), originalHash);
+            Assert.Equal(new ImageRestoreVerificationResult(1, 0, 1, 0), await ImageRestoreVerifier.VerifyAsync(
+                connection.ConnectionString, connection.InitialCatalog, container, container.Uri, CancellationToken.None));
 
             var second = new ImageOperation(ImageOwnerKind.User, user, Guid.NewGuid());
             Assert.Equal(ImageStageStatus.Staged,
@@ -73,8 +75,18 @@ public sealed class ImageRecoveryTests(DatabaseFixture fixture)
             var secondVersion = await db.Database.SqlQuery<string>(
                 $"SELECT BlobVersionId AS [Value] FROM dbo.UserImageSlots WHERE UserId={user}").SingleAsync();
             Assert.NotEqual(firstVersion, secondVersion);
+            var secondHash = await db.Database.SqlQuery<byte[]>(
+                $"SELECT BlobContentSha256 AS [Value] FROM dbo.UserImageSlots WHERE UserId={user}").SingleAsync();
+            Assert.Equal(SHA256.HashData([4, 5, 6]), secondHash);
             var blob = container.GetBlobClient($"users/{user:N}");
             Assert.Equal(original, (await blob.WithVersion(firstVersion).DownloadContentAsync()).Value.Content.ToArray());
+            Assert.Equal(new ImageRestoreVerificationResult(1, 0, 1, 0), await ImageRestoreVerifier.VerifyAsync(
+                connection.ConnectionString, connection.InitialCatalog, container, container.Uri, CancellationToken.None));
+
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE dbo.UserImageSlots SET BlobVersionId={firstVersion} WHERE UserId={user}");
+            Assert.Equal(new ImageRestoreVerificationResult(1, 0, 0, 1), await ImageRestoreVerifier.VerifyAsync(
+                connection.ConnectionString, connection.InitialCatalog, container, container.Uri, CancellationToken.None));
 
             await db.Database.ExecuteSqlInterpolatedAsync($"""
                 UPDATE dbo.UserImageSlots SET BlobVersionId={firstVersion}, BlobContentSha256={originalHash}
@@ -82,10 +94,10 @@ public sealed class ImageRecoveryTests(DatabaseFixture fixture)
                 """);
             var mismatch = await Assert.ThrowsAsync<InvalidOperationException>(() => ImageRestoreVerifier.VerifyAsync(
                 connection.ConnectionString, connection.InitialCatalog, container, container.Uri, CancellationToken.None));
-            Assert.Contains("does not match its recorded SQL fingerprint", mismatch.Message);
+            Assert.Contains("recorded blob version is available and matches", mismatch.Message);
             var saved = (await blob.WithVersion(firstVersion).DownloadContentAsync()).Value.Content;
             await blob.UploadAsync(saved, overwrite: true);
-            Assert.Equal(new ImageRestoreVerificationResult(1, 0), await ImageRestoreVerifier.VerifyAsync(
+            Assert.Equal(new ImageRestoreVerificationResult(1, 0, 1, 0), await ImageRestoreVerifier.VerifyAsync(
                 connection.ConnectionString, connection.InitialCatalog, container, container.Uri, CancellationToken.None));
         }
         finally
@@ -140,16 +152,16 @@ public sealed class ImageRecoveryTests(DatabaseFixture fixture)
 
             Task<ImageRestoreVerificationResult> Verify(string database) =>
                 ImageRestoreVerifier.VerifyAsync(connection.ConnectionString, database, container, container.Uri, CancellationToken.None);
-            Assert.Equal(new ImageRestoreVerificationResult(2, 0), await Verify(connection.InitialCatalog));
+            Assert.Equal(new ImageRestoreVerificationResult(2, 0, 0, 2), await Verify(connection.InitialCatalog));
             await Assert.ThrowsAsync<InvalidOperationException>(() => Verify("wrong-database"));
             await Assert.ThrowsAsync<InvalidOperationException>(() => ImageRestoreVerifier.VerifyAsync(
                 connection.ConnectionString, connection.InitialCatalog, container, new Uri("https://wrong.example/images"), CancellationToken.None));
             var orphan = container.GetBlobClient($"users/{Guid.NewGuid():N}");
             await orphan.UploadAsync(BinaryData.FromBytes(Array.Empty<byte>()));
-            Assert.Equal(new ImageRestoreVerificationResult(2, 1), await Verify(connection.InitialCatalog));
+            Assert.Equal(new ImageRestoreVerificationResult(2, 1, 0, 2), await Verify(connection.InitialCatalog));
             var organizationOrphan = container.GetBlobClient($"organizations/{Guid.NewGuid():N}");
             await organizationOrphan.UploadAsync(BinaryData.FromBytes(Array.Empty<byte>()));
-            Assert.Equal(new ImageRestoreVerificationResult(2, 2), await Verify(connection.InitialCatalog));
+            Assert.Equal(new ImageRestoreVerificationResult(2, 2, 0, 2), await Verify(connection.InitialCatalog));
             await organizationOrphan.UploadAsync(BinaryData.FromBytes(new byte[] { 7 }), overwrite: true);
             await Assert.ThrowsAsync<InvalidOperationException>(() => Verify(connection.InitialCatalog));
             await organizationOrphan.DeleteAsync();
@@ -175,7 +187,7 @@ public sealed class ImageRecoveryTests(DatabaseFixture fixture)
             await userBlob.UploadAsync(BinaryData.FromBytes(new byte[] { 9 }), overwrite: true);
             await Assert.ThrowsAsync<InvalidOperationException>(() => Verify(connection.InitialCatalog));
             await userBlob.UploadAsync(BinaryData.FromBytes(new byte[] { 1, 2 }), overwrite: true);
-            Assert.Equal(new ImageRestoreVerificationResult(2, 0), await Verify(connection.InitialCatalog));
+            Assert.Equal(new ImageRestoreVerificationResult(2, 0, 0, 2), await Verify(connection.InitialCatalog));
 
             var removal = userOperation with { OperationId = Guid.NewGuid() };
             await db.Database.ExecuteSqlInterpolatedAsync($"""
@@ -183,7 +195,7 @@ public sealed class ImageRecoveryTests(DatabaseFixture fixture)
                 """);
             Assert.True(await pending.CompleteAsync(removal, null, CancellationToken.None));
             await userBlob.UploadAsync(BinaryData.FromBytes(Array.Empty<byte>()), overwrite: true);
-            Assert.Equal(new ImageRestoreVerificationResult(2, 0), await Verify(connection.InitialCatalog));
+            Assert.Equal(new ImageRestoreVerificationResult(2, 0, 0, 2), await Verify(connection.InitialCatalog));
             await userBlob.DeleteAsync();
             var missing = await Assert.ThrowsAsync<InvalidOperationException>(() => Verify(connection.InitialCatalog));
             Assert.Contains("slot 1", missing.Message, StringComparison.Ordinal);

@@ -68,10 +68,11 @@ public sealed class ImageSlotMigrationTests(DatabaseFixture fixture)
                 await using (var reader = await command.ExecuteReaderAsync())
                 {
                     Assert.True(await reader.ReadAsync());
-                    Assert.Equal(5, reader.FieldCount);
+                    Assert.Equal(6, reader.FieldCount);
                     Assert.Equal(0, reader.GetByte(0));
                     Assert.Equal(user, reader.GetGuid(1));
                     Assert.True(reader.GetBoolean(3));
+                    Assert.True(reader.IsDBNull(4));
                     Assert.False(await reader.ReadAsync());
                 }
                 command.Parameters["@AfterKind"].Value = 0;
