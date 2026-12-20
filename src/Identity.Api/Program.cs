@@ -51,6 +51,9 @@ public class Program
         var trustedProxiesEnabled = builder.ConfigureTrustedProxies();
         var corsEnabled = builder.ConfigureIamCors();
         var iamEnabled = builder.AddIam();
+        if (iamEnabled && !builder.Configuration.GetValue("Iam:TenantMfaRequired", true) &&
+            !builder.Environment.IsDevelopment())
+            throw new InvalidOperationException("Iam:TenantMfaRequired may be disabled only in Development.");
         var imagesEnabled = builder.Configuration.GetValue<bool>("Images:Enabled");
         if (imagesEnabled && !iamEnabled)
             throw new InvalidOperationException("Image storage requires IAM.");

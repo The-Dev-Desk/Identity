@@ -474,7 +474,7 @@ secret references; do not assume an apply enables managed verification.
 
 ### 3. Configure the MFA policy
 
-The local Development configuration sets `Iam:TenantMfaRequired` to `false` for test-only MVP development. This allows allowed end-user clients to perform administrative actions without MFA; a stolen password can therefore be sufficient to compromise an organization. Use test accounts and data only. **MFA remains a release gate for real users and data.** The API logs a warning when enforcement is disabled.
+The local Development configuration sets `Iam:TenantMfaRequired` to `false` for test-only MVP development. This allows allowed end-user clients to perform administrative actions without MFA; a stolen password can therefore be sufficient to compromise an organization. Use test accounts and data only. **MFA remains a release gate for real users and data.** The API logs a warning in Development and refuses to start outside Development when IAM is enabled but MFA enforcement is disabled.
 
 Outside that Development configuration, enforcement defaults to `true`. `Iam:TenantMfaClaimNamespace` and `Iam:TenantMfaAllowedClients` remain required in either mode: the latter restricts protected actions to allowed, non-delegated human clients. Disabling MFA does not disable bearer validation, verified-email checks, or tenant authorization. When enforcement is enabled, configure Auth0 as follows:
 
