@@ -13,6 +13,34 @@ namespace Identity.IntegrationTests.Features.Organizations;
 [Collection(DatabaseCollection.Name)]
 public sealed class OrganizationDeletionCoordinatorTests(DatabaseFixture fixture)
 {
+    /// <summary>Any registered hold blocks coordinated organization purge until it is released.</summary>
+    [Fact]
+    public async Task RegisteredHoldBlocksOrganizationPurge()
+    {
+        var path = NewJournal();
+        try
+        {
+            await using var database = await IsolatedDatabase.CreateAsync(fixture);
+            var db = database.Context;
+            var (organization, _) = await SeedAsync(db);
+            var hold = Guid.NewGuid();
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"EXEC dbo.usp_PlaceAuditLegalHold @Id={hold}, @Scope={"organization"}, @SubjectId={organization}, @Reason={"test"}");
+            var operation = Guid.NewGuid();
+            var coordinator = new OrganizationDeletionCoordinator(db, TimeProvider.System, path);
+            var blocked = await Assert.ThrowsAsync<SqlException>(() =>
+                coordinator.DeleteAsync(operation, organization, 1, CancellationToken.None));
+            Assert.Equal(51422, blocked.Number);
+            Assert.Empty(new LocalDeletionJournal(path).Read());
+            Assert.True(await db.Organizations.AnyAsync(x => x.Id == organization));
+
+            await db.Database.ExecuteSqlInterpolatedAsync($"EXEC dbo.usp_ReleaseAuditLegalHold @Id={hold}, @Reason={"test"}");
+            await coordinator.DeleteAsync(operation, organization, 1, CancellationToken.None);
+            Assert.False(await db.Organizations.AnyAsync(x => x.Id == organization));
+        }
+        finally { DeleteJournal(path); }
+    }
+
     /// <summary>Commits the journal only after the organization and marker are atomically persisted.</summary>
     /// <returns>A task representing the asynchronous operation.</returns>
     [Fact]

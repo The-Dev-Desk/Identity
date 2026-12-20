@@ -14,11 +14,22 @@ resource "azurerm_storage_account" "images" {
   public_network_access_enabled    = local.development
 
   blob_properties {
+    versioning_enabled            = var.image_blob_point_in_time_restore_enabled
+    change_feed_enabled           = var.image_blob_point_in_time_restore_enabled
+    change_feed_retention_in_days = var.image_blob_point_in_time_restore_enabled ? 7 : null
+
     delete_retention_policy {
       days = 7
     }
     container_delete_retention_policy {
       days = 7
+    }
+
+    dynamic "restore_policy" {
+      for_each = var.image_blob_point_in_time_restore_enabled ? [1] : []
+      content {
+        days = 6
+      }
     }
   }
 

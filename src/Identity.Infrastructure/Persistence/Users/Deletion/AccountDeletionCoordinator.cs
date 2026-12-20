@@ -54,6 +54,7 @@ internal sealed class AccountDeletionCoordinator(
         EnsureIndependent();
         cancellationToken.ThrowIfCancellationRequested();
         using var coordination = await DevelopmentDeletionJournalLock.AcquireAsync(journalPath, cancellationToken);
+        await using var holdGuard = await DevelopmentDeletionHoldGuard.AcquireAsync(mutationDb, cancellationToken);
         var (operations, requests) = await ReadEvidenceAsync(cancellationToken);
         if (operations.TryGetValue(operationId, out var existing))
         {
@@ -87,6 +88,7 @@ internal sealed class AccountDeletionCoordinator(
         EnsureIndependent();
         cancellationToken.ThrowIfCancellationRequested();
         using var coordination = await DevelopmentDeletionJournalLock.AcquireAsync(journalPath, cancellationToken);
+        await using var holdGuard = await DevelopmentDeletionHoldGuard.AcquireAsync(mutationDb, cancellationToken);
         var (operations, requests) = await ReadEvidenceAsync(cancellationToken);
         if (!operations.TryGetValue(operationId, out var operation) || operation.Kind != "user" ||
             operation.ResourceId != userId || operation.Phase == "cancelled")
@@ -104,13 +106,16 @@ internal sealed class AccountDeletionCoordinator(
         {
             if (provider is null)
                 throw new InvalidOperationException("The identity deletion provider is unavailable.");
+            await DevelopmentDeletionHoldGuard.EnsureHeldAsync(holdGuard, cancellationToken);
             if (imageCleanup is not null && !await imageCleanup.ClearAsync(userId, operationId, cancellationToken))
                 throw new InvalidOperationException("The account image cleanup request is unavailable.");
+            await DevelopmentDeletionHoldGuard.EnsureHeldAsync(holdGuard, cancellationToken);
             if (imageCleanup is null && await new SqlImagePurgeStore(mutationDb, ImageOwnerKind.User)
                 .HasUserSlotAsync(userId, operationId, cancellationToken))
                 throw new InvalidOperationException("Account image cleanup must be configured before provider deletion.");
             foreach (var identity in request.Identities)
             {
+                await DevelopmentDeletionHoldGuard.EnsureHeldAsync(holdGuard, cancellationToken);
                 try
                 {
                     await provider.DeleteIdentityAsync(identity.Issuer, identity.Subject, cancellationToken);
@@ -127,11 +132,14 @@ internal sealed class AccountDeletionCoordinator(
                 {
                     throw new InvalidOperationException("The identity provider deletion failed; the operation remains pending.");
                 }
+                await DevelopmentDeletionHoldGuard.EnsureHeldAsync(holdGuard, cancellationToken);
             }
             await mutation.CompleteCheckedAsync(userId, operationId, correlationId, cancellationToken);
+            await DevelopmentDeletionHoldGuard.EnsureHeldAsync(holdGuard, cancellationToken);
             if (await accounts.VerifyAsync(operationId, userId, cancellationToken) != AccountDeletionVerification.Completed)
                 throw new InvalidOperationException("The completed deletion could not be verified.");
         }
+        await DevelopmentDeletionHoldGuard.EnsureHeldAsync(holdGuard, cancellationToken);
         journal.Commit(operationId, "user", userId);
     }
 

@@ -134,6 +134,50 @@ run "image_storage_is_private_and_scoped" {
     )
     error_message = "Image storage must require TLS and Entra authentication, disallow public blobs, and scope the API role to its container."
   }
+
+  assert {
+    condition = (
+      !azurerm_storage_account.images[0].blob_properties[0].versioning_enabled &&
+      !azurerm_storage_account.images[0].blob_properties[0].change_feed_enabled &&
+      length(azurerm_storage_account.images[0].blob_properties[0].restore_policy) == 0
+    )
+    error_message = "Blob point-in-time restore must remain opt-in."
+  }
+}
+
+run "image_blob_recovery_is_opt_in" {
+  command = plan
+
+  variables {
+    environment                              = "development"
+    image_storage_enabled                    = true
+    image_blob_point_in_time_restore_enabled = true
+  }
+
+  assert {
+    condition = (
+      azurerm_storage_account.images[0].account_kind == "StorageV2" &&
+      azurerm_storage_account.images[0].account_tier == "Standard" &&
+      azurerm_storage_account.images[0].blob_properties[0].versioning_enabled &&
+      azurerm_storage_account.images[0].blob_properties[0].change_feed_enabled &&
+      azurerm_storage_account.images[0].blob_properties[0].change_feed_retention_in_days == 7 &&
+      azurerm_storage_account.images[0].blob_properties[0].delete_retention_policy[0].days == 7 &&
+      azurerm_storage_account.images[0].blob_properties[0].container_delete_retention_policy[0].days == 7 &&
+      azurerm_storage_account.images[0].blob_properties[0].restore_policy[0].days == 6
+    )
+    error_message = "Blob recovery requires versioning, change feed, and compatible soft-delete and restore retention."
+  }
+}
+
+run "image_blob_recovery_requires_storage" {
+  command = plan
+
+  variables {
+    environment                              = "development"
+    image_blob_point_in_time_restore_enabled = true
+  }
+
+  expect_failures = [var.image_blob_point_in_time_restore_enabled]
 }
 
 run "production_image_storage_requires_blob_dns" {

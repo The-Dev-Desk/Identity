@@ -1,14 +1,65 @@
+extern alias worker;
 using Identity.Application.Features.Users.Deletion;
 using Identity.Infrastructure.Persistence.Users.Deletion;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Xunit;
+using DevelopmentAccountDeletionWorkerHosting = worker::Identity.Worker.DevelopmentAccountDeletionWorkerHosting;
 
 namespace Identity.IntegrationTests.Features.Users;
 
 /// <summary>Verifies the unregistered retry loop fails closed.</summary>
 public sealed class DevelopmentAccountDeletionWorkerTests
 {
+    /// <summary>Requires an explicit acknowledgement matching the exact configured issuer.</summary>
+    /// <param name="issuer">The configured Auth0 issuer.</param>
+    /// <param name="confirmation">The acknowledged dedicated test issuer.</param>
+    /// <param name="accepted">Whether the configuration should be accepted.</param>
+    [Theory]
+    [InlineData(null, null, false)]
+    [InlineData("https://test.example/", null, false)]
+    [InlineData("https://test.example/", "https://other.example/", false)]
+    [InlineData("https://test.example/", "https://test.example/", true)]
+    public void DedicatedTestIssuerMustBeExplicitlyConfirmed(string? issuer, string? confirmation, bool accepted)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Worker:Auth0Issuer"] = issuer,
+            ["Worker:AccountDeletionConfirmedTestIssuer"] = confirmation
+        }).Build();
+        if (accepted)
+            DevelopmentAccountDeletionWorkerHosting.EnsureDedicatedTestTenant(configuration);
+        else
+            Assert.Throws<InvalidOperationException>(() => DevelopmentAccountDeletionWorkerHosting.EnsureDedicatedTestTenant(configuration));
+    }
+
+    /// <summary>A distinct management issuer must also be explicitly confirmed as a dedicated test tenant.</summary>
+    /// <param name="managementIssuer">The configured management issuer.</param>
+    /// <param name="confirmation">The acknowledged management issuer.</param>
+    /// <param name="accepted">Whether the configuration should be accepted.</param>
+    [Theory]
+    [InlineData(null, null, true)]
+    [InlineData("https://test.example/", null, true)]
+    [InlineData("", "", false)]
+    [InlineData("https://canonical.example/", null, false)]
+    [InlineData("https://canonical.example/", "https://other.example/", false)]
+    [InlineData("https://canonical.example/", "https://canonical.example/", true)]
+    public void DedicatedManagementIssuerMustBeConfirmed(string? managementIssuer, string? confirmation, bool accepted)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Worker:Auth0Issuer"] = "https://test.example/",
+            ["Worker:AccountDeletionConfirmedTestIssuer"] = "https://test.example/",
+            ["Worker:Auth0ManagementIssuer"] = managementIssuer,
+            ["Worker:AccountDeletionConfirmedManagementIssuer"] = confirmation
+        }).Build();
+        if (accepted)
+            DevelopmentAccountDeletionWorkerHosting.EnsureDedicatedTestTenant(configuration);
+        else
+            Assert.Throws<InvalidOperationException>(() => DevelopmentAccountDeletionWorkerHosting.EnsureDedicatedTestTenant(configuration));
+    }
+
     /// <summary>A failed retry or loss of host authorization stops the worker host.</summary>
     /// <param name="failedBatch">Whether the recovery batch fails rather than authorization being revoked.</param>
     /// <returns>A task representing the asynchronous operation.</returns>

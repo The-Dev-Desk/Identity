@@ -21,6 +21,21 @@ if (args is ["--initialize-development-deletion"])
     return;
 }
 
+if (args is ["--verify-image-restore"])
+{
+    var verification = Host.CreateApplicationBuilder();
+    var connection = verification.Configuration.GetConnectionString("ImageRecoveryVerification");
+    var expectedDatabase = verification.Configuration["ImageRecoveryVerification:ExpectedDatabase"];
+    var expectedContainer = verification.Configuration["ImageRecoveryVerification:ExpectedContainerUri"];
+    if (string.IsNullOrWhiteSpace(connection) || string.IsNullOrWhiteSpace(expectedDatabase) ||
+        !Uri.TryCreate(expectedContainer, UriKind.Absolute, out var expectedContainerUri))
+        throw new InvalidOperationException("Image recovery verification requires its SQL connection, expected database, and expected container URI.");
+    var container = ImageStorageClient.Create(verification.Configuration, verification.Environment);
+    var result = await ImageRestoreVerifier.VerifyAsync(connection, expectedDatabase, container, expectedContainerUri, CancellationToken.None);
+    Environment.ExitCode = ImageRecoveryVerificationReport.Write(Console.Out, result);
+    return;
+}
+
 var builder = Host.CreateApplicationBuilder(args);
 var imageContainer = builder.Configuration.GetValue<bool>("Images:Enabled")
     ? ImageStorageClient.Create(builder.Configuration, builder.Environment) : null;

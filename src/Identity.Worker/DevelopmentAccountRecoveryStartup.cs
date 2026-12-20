@@ -29,6 +29,7 @@ internal static class DevelopmentAccountRecoveryStartup
             return;
         if (!enrollment.HasExclusiveHostLock)
             throw new InvalidOperationException("Stop every enrolled host before account recovery.");
+        DevelopmentAccountDeletionWorkerHosting.EnsureDedicatedTestTenant(builder.Configuration);
         await runtime.VerifyRecoveryTargetsAsync(cancellationToken);
         string Required(string key) => !string.IsNullOrWhiteSpace(builder.Configuration[key])
             ? builder.Configuration[key]! : throw new InvalidOperationException($"{key} is required for account recovery.");
