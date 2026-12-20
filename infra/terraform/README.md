@@ -32,9 +32,52 @@ that none target the API before release and after routing changes. See
 Azure resources can incur charges even when the development database is
 paused. Container Apps, networking, registry, logs, storage, backup, alerts,
 and data transfer can be billable; provider quotas and pricing vary. Estimate
-costs for your region and configuration before provisioning. Set a budget and
-alerts, but do not treat them as a hard spending limit.
+costs for your region and configuration before provisioning. Production
+requires an explicit resource-group monthly budget and alert recipients.
+Terraform configures actual-cost alerts at 50%, 80%, and 100% of that budget,
+plus a 100% forecasted-cost alert. The amount must be set from a reviewed
+estimate in the subscription's billing currency; no budget amount is assumed
+by the module. These alerts are not a hard spending limit, may arrive after
+costs are incurred, and cover only the configured resource group. Separately
+budget shared resources and costs outside that group.
 Log Analytics retention is 30 days in development and 90 days in production.
+
+### Illustrative production estimate
+
+For orientation, the production Terraform baseline in `westus3` is about
+**$295/month USD** before tax, discounts, usage-based charges, or shared
+network costs. This uses 730 hours per month and Azure retail rates checked on
+2026-12-20; actual subscription prices and currency can differ.
+
+| Component | Assumption | Monthly estimate |
+| --- | --- | ---: |
+| Azure SQL Database | General Purpose, Gen5, 2 vCores, provisioned compute | $222.24 |
+| Azure Container Registry | Premium, one region, average month | $50.69 |
+| Private endpoints | SQL, Key Vault, and registry; 730 hours | $21.90 |
+| **Baseline subtotal** | Excludes application replicas and variable charges | **$294.83** |
+
+With the API, web app, and active worker each held at the production minimum of
+one 0.5-vCPU/1-GiB replica, allow another **$35-$118/month** for Container Apps
+compute, depending on idle versus active time and before any unused
+subscription-level free grant. This Terraform configuration uses only the
+Consumption workload profile, which has no environment management fee. That
+gives an indicative **$330-$413/month**
+before logs beyond the free allowance, SQL data storage, optional image
+storage, private-link data processing, egress, additional replicas, and
+shared networking. These exclusions can materially increase the bill.
+
+The estimate uses the [Azure Retail Prices API](https://prices.azure.com/api/retail/prices)
+and current [Azure SQL Database](https://azure.microsoft.com/en-us/pricing/details/azure-sql-database/single/),
+[Container Apps](https://azure.microsoft.com/en-us/pricing/details/container-apps/),
+[Container Apps billing](https://learn.microsoft.com/en-us/azure/container-apps/billing),
+[Container Registry](https://azure.microsoft.com/en-us/pricing/details/container-registry/),
+[Private Link](https://azure.microsoft.com/en-us/pricing/details/private-link/),
+and [Azure Monitor](https://azure.microsoft.com/en-us/pricing/details/monitor/)
+pricing pages. Analytics Logs ingestion includes 5 GB/month per billing account,
+then is about $2.30/GB in this region; retaining Analytics Logs for 90 days
+instead of the included 31 days adds storage charges. Recheck rates and actual
+resource choices in the Azure pricing calculator before setting the production
+budget. The estimate is not a quote or a spending limit.
 
 ## Configuration and prerequisites
 
@@ -186,12 +229,33 @@ an alert cannot fire on logs that are not being ingested.
 ## State and adopting an existing environment
 
 Terraform state and saved plans can contain sensitive data and resource
-identifiers, including provider-returned values. Store them in an
-access-controlled remote backend with locking; use distinct backend keys and
-separate access for development and production. Keep backend settings and
-variable files private. Ignore rules are a safeguard, not a substitute for
-reviewing what is committed. Never store credentials in frontend build
-arguments, Terraform variables, plans, or source control.
+identifiers, including provider-returned values. This root uses the Azure Blob
+(`azurerm`) backend with Entra authentication; it does not support local state
+for real plans or applies. Bootstrap the state storage account and container
+separately before using the backend. Enable blob versioning and soft delete,
+disable shared-key and public access, restrict network access to trusted
+operators or runners, and grant the Terraform identity only the required
+container-scoped `Storage Blob Data Contributor` role. Blob leases provide
+state locking.
+
+Copy [backend.hcl.example](backend.hcl.example) to the ignored `backend.hcl`
+and replace its placeholders. Use separate containers or storage accounts and
+distinct identities for development and production; the example is for
+production. Authenticate locally with Azure CLI and Entra auth, or use
+short-lived OIDC credentials in a protected deployment environment. Never put
+storage account keys in backend configuration. The runner must be able to
+reach the state account's network endpoint.
+
+```powershell
+terraform -chdir=infra\terraform init -backend-config=backend.hcl -lockfile=readonly
+terraform -chdir=infra\terraform plan -var-file=production.tfvars
+```
+
+The `-backend=false` initialization below is only for mock-provider checks; it
+does not validate the remote backend or authorize a real plan. Keep backend
+settings and variable files private. Ignore rules are a safeguard, not a
+substitute for reviewing what is committed. Never store credentials in
+frontend build arguments, Terraform variables, plans, or source control.
 
 Before any import, inventory the live environment, back up data and state,
 select exact name overrides, and review a resource-by-resource import mapping.

@@ -48,6 +48,11 @@ mock_provider "azurerm" {
       id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.Storage/storageAccounts/exampleimages/blobServices/default/containers/images"
     }
   }
+  mock_resource "azurerm_consumption_budget_resource_group" {
+    defaults = {
+      id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example-rg/providers/Microsoft.Consumption/budgets/example-prod-monthly-budget"
+    }
+  }
 }
 mock_provider "azapi" {}
 
@@ -67,6 +72,11 @@ variables {
   }
   database_admin_name      = "example-admin"
   database_admin_object_id = "00000000-0000-0000-0000-000000000001"
+  cost_budget = {
+    amount         = 500
+    start_date     = format("%s-01T00:00:00Z", formatdate("YYYY-MM", timestamp()))
+    contact_emails = ["mvp-alerts@example.invalid"]
+  }
 }
 
 run "development_database_uses_free_limit" {
@@ -246,6 +256,102 @@ run "production_database_uses_provisioned_compute" {
       alltrue([for endpoint in azurerm_private_endpoint.production : length(endpoint.private_dns_zone_group[0].private_dns_zone_ids) == 1])
     )
     error_message = "Production SQL, vault, and registry must be private; the Container Apps environment must support the public web ingress."
+  }
+}
+
+run "production_resource_group_has_monthly_cost_alerts" {
+  command = plan
+
+  variables {
+    environment = "production"
+  }
+
+  assert {
+    condition = (
+      length(azurerm_consumption_budget_resource_group.monthly) == 1 &&
+      azurerm_consumption_budget_resource_group.monthly[0].resource_group_id == "/subscriptions/${var.subscription_id}/resourceGroups/${var.resource_group_name}" &&
+      azurerm_consumption_budget_resource_group.monthly[0].amount == var.cost_budget.amount &&
+      azurerm_consumption_budget_resource_group.monthly[0].time_grain == "Monthly" &&
+      length(azurerm_consumption_budget_resource_group.monthly[0].notification) == 4 &&
+      alltrue([
+        for notification in azurerm_consumption_budget_resource_group.monthly[0].notification :
+        notification.enabled && contains(notification.contact_emails, "mvp-alerts@example.invalid")
+      ]) &&
+      contains([for notification in azurerm_consumption_budget_resource_group.monthly[0].notification : notification.threshold], 50) &&
+      contains([for notification in azurerm_consumption_budget_resource_group.monthly[0].notification : notification.threshold], 80) &&
+      contains([for notification in azurerm_consumption_budget_resource_group.monthly[0].notification : notification.threshold], 100) &&
+      contains([for notification in azurerm_consumption_budget_resource_group.monthly[0].notification : notification.threshold_type], "Forecasted")
+    )
+    error_message = "Production must configure a monthly resource-group budget with actual and forecasted cost alerts."
+  }
+}
+
+run "production_requires_an_explicit_cost_budget" {
+  command = plan
+
+  variables {
+    environment = "production"
+    cost_budget = null
+  }
+
+  expect_failures = [var.cost_budget]
+}
+
+run "production_rejects_a_nonpositive_budget" {
+  command = plan
+
+  variables {
+    environment = "production"
+    cost_budget = {
+      amount         = 0
+      start_date     = format("%s-01T00:00:00Z", formatdate("YYYY-MM", timestamp()))
+      contact_emails = ["mvp-alerts@example.invalid"]
+    }
+  }
+
+  expect_failures = [var.cost_budget]
+}
+
+run "production_rejects_invalid_budget_alert_emails" {
+  command = plan
+
+  variables {
+    environment = "production"
+    cost_budget = {
+      amount         = 500
+      start_date     = format("%s-01T00:00:00Z", formatdate("YYYY-MM", timestamp()))
+      contact_emails = ["not-an-email"]
+    }
+  }
+
+  expect_failures = [var.cost_budget]
+}
+
+run "production_rejects_nonfirst_day_budget_start" {
+  command = plan
+
+  variables {
+    environment = "production"
+    cost_budget = {
+      amount         = 500
+      start_date     = format("%s-02T00:00:00Z", formatdate("YYYY-MM", timestamp()))
+      contact_emails = ["mvp-alerts@example.invalid"]
+    }
+  }
+
+  expect_failures = [var.cost_budget]
+}
+
+run "development_does_not_create_a_cost_budget" {
+  command = plan
+
+  variables {
+    environment = "development"
+  }
+
+  assert {
+    condition     = length(azurerm_consumption_budget_resource_group.monthly) == 0
+    error_message = "Development must not create production resource-group budget alerts."
   }
 }
 

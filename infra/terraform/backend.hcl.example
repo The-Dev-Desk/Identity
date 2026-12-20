@@ -1,0 +1,4 @@
+resource_group_name  = "YOUR_STATE_RESOURCE_GROUP"
+storage_account_name = "REPLACE_WITH_STORAGE_ACCOUNT"
+container_name       = "identity-production-state"
+key                  = "identity-production.tfstate"
