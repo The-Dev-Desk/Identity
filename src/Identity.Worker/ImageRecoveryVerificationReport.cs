@@ -8,14 +8,16 @@ internal static class ImageRecoveryVerificationReport
     /// <summary>Writes the result and returns a nonzero exit code when recovery evidence needs review.</summary>
     /// <param name="output">The operator-facing output.</param>
     /// <param name="result">The completed verification result.</param>
-    /// <returns>Zero when all checked versions match, otherwise two.</returns>
+    /// <returns>Zero when no recovery evidence gaps are found, otherwise two.</returns>
     internal static int Write(TextWriter output, ImageRestoreVerificationResult result)
     {
         ArgumentNullException.ThrowIfNull(output);
         ArgumentNullException.ThrowIfNull(result);
         output.WriteLine($"Checked {result.SlotsChecked} current image slots; verified {result.HistoricalVersionsVerified} recorded blob versions; " +
-            $"{result.SlotsWithoutVerifiedHistoricalVersion} slots lack a verified historical version; found {result.EmptyOrphanBlobs} empty untracked blobs. " +
+            $"{result.SlotsWithoutVerifiedHistoricalVersion} slots lack a verified historical version; found {result.EmptyOrphanBlobs} empty untracked blobs " +
+            $"and {result.UntrackedHistoricalVersions} untracked historical versions. " +
             "Other recovery and deletion safeguards remain required.");
-        return result.EmptyOrphanBlobs == 0 && result.SlotsWithoutVerifiedHistoricalVersion == 0 ? 0 : 2;
+        return result.EmptyOrphanBlobs == 0 && result.SlotsWithoutVerifiedHistoricalVersion == 0 &&
+            result.UntrackedHistoricalVersions == 0 ? 0 : 2;
     }
 }
