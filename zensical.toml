@@ -11,7 +11,7 @@ nav = [
   { "Identity Platform" = [
     "identity/index.md",
     { "Getting started" = [
-      { "Local development" = "identity/local-development.md" },
+      { "Local development" = "https://the-dev-desk.github.io/platform/identity/local-development/" },
     ] },
     { "Authentication" = [
       { "Auth0" = "identity/auth0.md" },
@@ -23,7 +23,7 @@ nav = [
       { "API usage" = "identity/api.md" },
     ] },
     { "Operations" = [
-      { "Operations and deployment" = "identity/operations.md" },
+      { "Operations and deployment" = "https://the-dev-desk.github.io/platform/identity/operations/" },
       { "Production readiness" = "identity/production-readiness.md" },
     ] },
     { "Contributing" = [
@@ -67,8 +67,10 @@ toggle.name = "Switch to light mode"
 "auth0.md" = "identity/auth0.md"
 "contributing.md" = "identity/contributing.md"
 "invitations.md" = "identity/invitations.md"
-"local-development.md" = "identity/local-development.md"
-"operations.md" = "identity/operations.md"
+"local-development.md" = "https://the-dev-desk.github.io/platform/identity/local-development/"
+"identity/local-development.md" = "https://the-dev-desk.github.io/platform/identity/local-development/"
+"operations.md" = "https://the-dev-desk.github.io/platform/identity/operations/"
+"identity/operations.md" = "https://the-dev-desk.github.io/platform/identity/operations/"
 "production-readiness.md" = "identity/production-readiness.md"
 
 [project.markdown_extensions]

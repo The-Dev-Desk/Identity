@@ -13,7 +13,7 @@ Auth0 for hosted authentication.
 
 <div class="grid cards portal-guides" markdown>
 
--   **[Run locally](local-development.md)**
+-   **[Run locally](https://the-dev-desk.github.io/platform/identity/local-development/)**
 
     Set up the application and its development dependencies.
 
@@ -25,7 +25,7 @@ Auth0 for hosted authentication.
 
     Explore API requests, authentication, and response conventions.
 
--   **[Operate and deploy](operations.md)**
+-   **[Operate and deploy](https://the-dev-desk.github.io/platform/identity/operations/)**
 
     Review deployment, monitoring, recovery, and safeguards.
 
@@ -44,5 +44,5 @@ an identity provider or a replacement for Auth0.
 The [repository](https://github.com/The-Dev-Desk/identity) also contains the
 [architecture](https://github.com/The-Dev-Desk/identity/blob/main/ARCHITECTURE.md),
 [frontend](https://github.com/The-Dev-Desk/identity/blob/main/web/README.md),
-and [Terraform](https://github.com/The-Dev-Desk/identity/blob/main/infra/terraform/README.md)
+and [Terraform](https://the-dev-desk.github.io/platform/azure/terraform/)
 guides.
