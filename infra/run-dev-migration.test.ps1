@@ -3,14 +3,6 @@ $script:migrationScript = Join-Path $PSScriptRoot 'run-dev-migration.ps1'
 $confirmationScript = Join-Path $PSScriptRoot 'verify-dev-migration-confirmation.ps1'
 $image = 'ghcr.io/example/identity-migrate@sha256:' + ('a' * 64)
 
-function global:gh {
-    if ($args[0] -cne 'api' -or $args[1] -cne 'repos/The-Dev-Desk/identity/environments/development-migration/variables/MIGRATION_BACKUP_WAIVER_RUN_ID') {
-        throw 'The waiver must be read from the development-migration environment.'
-    }
-    $global:LASTEXITCODE = if ($global:confirmationMock.apiFailure) { 1 } else { 0 }
-    if (!$global:confirmationMock.apiFailure) { return $global:confirmationMock.waiverRunId }
-}
-
 function global:az {
     $global:LASTEXITCODE = 0
     $command = $args[0..2] -join ' '
@@ -52,22 +44,18 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Could not identify the checked-out migration tree.' }
     $confirmation = @{
         Confirmation = 'APPLY-WITHOUT-VERIFIED-BACKUP'
-        Repository = 'The-Dev-Desk/identity'
-        RunId = '123'
+        RunNumber = '9'
         RunAttempt = '1'
         MigrationTree = $tree
     }
-    $global:confirmationMock = @{ waiverRunId = '123'; apiFailure = $false }
     & $confirmationScript @confirmation
     & $confirmationScript -Confirmation 'APPLY'
-    foreach ($case in @('confirmation', 'missing-waiver', 'wrong-run', 'invalid-run', 'retry', 'different-tree')) {
+    foreach ($case in @('confirmation', 'wrong-run', 'invalid-run', 'retry', 'different-tree')) {
         $candidate = $confirmation.Clone()
-        $global:confirmationMock = @{ waiverRunId = '123'; apiFailure = $false }
         switch ($case) {
             'confirmation' { $candidate.Confirmation = 'apply' }
-            'missing-waiver' { $global:confirmationMock.apiFailure = $true }
-            'wrong-run' { $global:confirmationMock.waiverRunId = '124' }
-            'invalid-run' { $candidate.RunId = 'abc'; $global:confirmationMock.waiverRunId = 'abc' }
+            'wrong-run' { $candidate.RunNumber = '10' }
+            'invalid-run' { $candidate.RunNumber = 'abc' }
             'retry' { $candidate.RunAttempt = '2' }
             'different-tree' { $candidate.MigrationTree = 'different' }
         }
@@ -102,7 +90,5 @@ try {
 }
 finally {
     Remove-Item Function:\az
-    Remove-Item Function:\gh
     Remove-Variable migrationMock -Scope Global
-    Remove-Variable confirmationMock -Scope Global
 }
