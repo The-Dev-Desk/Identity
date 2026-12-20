@@ -24,6 +24,7 @@ appsettings.*.Local.json
 *.tfvars
 *.tfvars.json
 *.tfbackend
+infra/terraform/backend.hcl
 tfplan
 *.tfplan
 *.tfplan.*

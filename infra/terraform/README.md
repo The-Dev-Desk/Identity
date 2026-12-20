@@ -111,12 +111,33 @@ an alert cannot fire on logs that are not being ingested.
 ## State and adopting an existing environment
 
 Terraform state and saved plans can contain sensitive data and resource
-identifiers, including provider-returned values. Store them in an
-access-controlled remote backend with locking; use distinct backend keys and
-separate access for development and production. Keep backend settings and
-variable files private. Ignore rules are a safeguard, not a substitute for
-reviewing what is committed. Never store credentials in frontend build
-arguments, Terraform variables, plans, or source control.
+identifiers, including provider-returned values. This root uses the Azure Blob
+(`azurerm`) backend with Entra authentication; it does not support local state
+for real plans or applies. Bootstrap the state storage account and container
+separately before using the backend. Enable blob versioning and soft delete,
+disable shared-key and public access, restrict network access to trusted
+operators or runners, and grant the Terraform identity only the required
+container-scoped `Storage Blob Data Contributor` role. Blob leases provide
+state locking.
+
+Copy [backend.hcl.example](backend.hcl.example) to the ignored `backend.hcl`
+and replace its placeholders. Use separate containers or storage accounts and
+distinct identities for development and production; the example is for
+production. Authenticate locally with Azure CLI and Entra auth, or use
+short-lived OIDC credentials in a protected deployment environment. Never put
+storage account keys in backend configuration. The runner must be able to
+reach the state account's network endpoint.
+
+```powershell
+terraform -chdir=infra\terraform init -backend-config=backend.hcl -lockfile=readonly
+terraform -chdir=infra\terraform plan -var-file=production.tfvars
+```
+
+The `-backend=false` initialization below is only for mock-provider checks; it
+does not validate the remote backend or authorize a real plan. Keep backend
+settings and variable files private. Ignore rules are a safeguard, not a
+substitute for reviewing what is committed. Never store credentials in
+frontend build arguments, Terraform variables, plans, or source control.
 
 Before any import, inventory the live environment, back up data and state,
 select exact name overrides, and review a resource-by-resource import mapping.
