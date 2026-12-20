@@ -15,9 +15,10 @@ internal static class ImageRecoveryVerificationReport
         ArgumentNullException.ThrowIfNull(result);
         output.WriteLine($"Checked {result.SlotsChecked} current image slots; verified {result.HistoricalVersionsVerified} recorded blob versions; " +
             $"{result.SlotsWithoutVerifiedHistoricalVersion} slots lack a verified historical version; found {result.EmptyOrphanBlobs} empty untracked blobs " +
-            $"and {result.UntrackedHistoricalVersions} untracked historical versions. " +
+            $"and {result.UntrackedHistoricalVersions} untracked historical versions; found {result.UntrackedSnapshots} untracked snapshots " +
+            $"and {result.UntrackedSoftDeleted} soft-deleted items without SQL slots. " +
             "Other recovery and deletion safeguards remain required.");
         return result.EmptyOrphanBlobs == 0 && result.SlotsWithoutVerifiedHistoricalVersion == 0 &&
-            result.UntrackedHistoricalVersions == 0 ? 0 : 2;
+            result.UntrackedHistoricalVersions == 0 && result.UntrackedSnapshots == 0 && result.UntrackedSoftDeleted == 0 ? 0 : 2;
     }
 }

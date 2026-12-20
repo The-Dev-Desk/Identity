@@ -2,6 +2,7 @@ using System.Data;
 using System.Security.Cryptography;
 using Azure;
 using Azure.Storage.Blobs;
+using Azure.Storage.Blobs.Models;
 using Identity.Application.Features.Users.Deletion;
 using Identity.Application.Identity;
 using Identity.Infrastructure.Images;
@@ -196,12 +197,32 @@ public sealed class ImageRecoveryTests(DatabaseFixture fixture)
             Task<ImageRestoreVerificationResult> Verify(string database) =>
                 ImageRestoreVerifier.VerifyAsync(connection.ConnectionString, database, container, container.Uri, CancellationToken.None);
             Assert.Equal(new ImageRestoreVerificationResult(2, 0, 0, 2), await Verify(connection.InitialCatalog));
+            var missingOwner = Guid.NewGuid();
+            BlobItem[] retainedItems =
+            [
+                BlobsModelFactory.BlobItem($"users/{user:N}", deleted: true),
+                BlobsModelFactory.BlobItem($"organizations/{missingOwner:N}", deleted: true),
+                BlobsModelFactory.BlobItem($"organizations/{missingOwner:N}", deleted: true, snapshot: "snapshot")
+            ];
+            var retainedContainer = new SimulatedRetainedContainer(
+                container, retainedItems, (await container.ExistsAsync()).GetRawResponse());
+            var retained = await ImageRestoreVerifier.VerifyAsync(
+                connection.ConnectionString, connection.InitialCatalog, retainedContainer, container.Uri, CancellationToken.None);
+            Assert.Equal(1, retained.UntrackedSnapshots);
+            Assert.Equal(2, retained.UntrackedSoftDeleted);
             await Assert.ThrowsAsync<InvalidOperationException>(() => Verify("wrong-database"));
             await Assert.ThrowsAsync<InvalidOperationException>(() => ImageRestoreVerifier.VerifyAsync(
                 connection.ConnectionString, connection.InitialCatalog, container, new Uri("https://wrong.example/images"), CancellationToken.None));
             var orphan = container.GetBlobClient($"users/{Guid.NewGuid():N}");
             await orphan.UploadAsync(BinaryData.FromBytes(Array.Empty<byte>()));
             Assert.Equal(new ImageRestoreVerificationResult(2, 1, 0, 2), await Verify(connection.InitialCatalog));
+            await orphan.UploadAsync(BinaryData.FromBytes(new byte[] { 11 }), overwrite: true);
+            var snapshot = await orphan.CreateSnapshotAsync();
+            await orphan.UploadAsync(BinaryData.FromBytes(Array.Empty<byte>()), overwrite: true);
+            var withSnapshot = await Verify(connection.InitialCatalog);
+            Assert.Equal(1, withSnapshot.UntrackedSnapshots);
+            Assert.Equal(0, withSnapshot.UntrackedSoftDeleted);
+            await orphan.WithSnapshot(snapshot.Value.Snapshot).DeleteAsync();
             var organizationOrphan = container.GetBlobClient($"organizations/{Guid.NewGuid():N}");
             await organizationOrphan.UploadAsync(BinaryData.FromBytes(Array.Empty<byte>()));
             Assert.Equal(new ImageRestoreVerificationResult(2, 2, 0, 2), await Verify(connection.InitialCatalog));
@@ -498,6 +519,26 @@ public sealed class ImageRecoveryTests(DatabaseFixture fixture)
             File.Delete(Path.Combine(root, "enrollment.v1"));
             File.Delete(Path.Combine(root, "enrollment.lock"));
             if (Directory.Exists(root)) Directory.Delete(root);
+        }
+    }
+
+    private sealed class SimulatedRetainedContainer(BlobContainerClient inner, BlobItem[] retained, Response response)
+        : BlobContainerClient
+    {
+        public override Uri Uri => inner.Uri;
+
+        public override Task<Response<bool>> ExistsAsync(CancellationToken cancellationToken = default) =>
+            inner.ExistsAsync(cancellationToken);
+
+        public override BlobClient GetBlobClient(string blobName) => inner.GetBlobClient(blobName);
+
+        public override AsyncPageable<BlobItem> GetBlobsAsync(BlobTraits traits = BlobTraits.None,
+            BlobStates states = BlobStates.None, string prefix = null!, CancellationToken cancellationToken = default)
+        {
+            if (states != (BlobStates.Snapshots | BlobStates.Deleted | BlobStates.Version))
+                return inner.GetBlobsAsync(traits, states, prefix, cancellationToken);
+            var items = retained.Where(item => item.Name.StartsWith(prefix, StringComparison.Ordinal)).ToArray();
+            return AsyncPageable<BlobItem>.FromPages([Page<BlobItem>.FromValues(items, null, response)]);
         }
     }
 
