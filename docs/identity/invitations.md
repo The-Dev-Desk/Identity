@@ -62,7 +62,7 @@ References: [sender verification](https://www.twilio.com/docs/sendgrid/ui/sendin
 ### 2. Provision the invitation encryption key
 
 1. Create a dedicated Azure Key Vault **secret** containing base64-encoded cryptographically random data of **exactly 32 bytes**. It is an encryption key, not the SendGrid API key or an invitation token.
-2. Give separate API and worker managed identities access only to this secret. The [Terraform configuration](https://github.com/The-Dev-Desk/Identity/blob/main/infra/terraform/README.md) models secret-scoped grants; provision the value separately.
+2. Give separate API and worker managed identities access only to this secret. The [Terraform configuration](https://github.com/The-Dev-Desk/identity/blob/main/infra/terraform/README.md) models secret-scoped grants; provision the value separately.
 3. Configure the same vault and secret name in the API and worker. For user-assigned identities, set each host's `KeyVaultManagedIdentityClientId` to its own identity Client ID.
 4. Keep old secret versions enabled and recoverable until every delivery secret encrypted with them has been removed and all managed verification handoffs have expired. Include key recovery in backup/restore planning.
 
@@ -80,7 +80,7 @@ Local delivery also needs a restricted SendGrid Mail Send key, sender and
 template, a running worker against the same local database, and a trusted
 HTTPS acceptance URL served by the local frontend. Start a worker only after
 checking the queue: it processes all eligible invitations, not just one test.
-See [web setup](https://github.com/The-Dev-Desk/Identity/blob/main/web/README.md#local-https-for-invitation-testing).
+See [web setup](https://github.com/The-Dev-Desk/identity/blob/main/web/README.md#local-https-for-invitation-testing).
 
 ### 3. Configure the worker, then enable API invitations
 
@@ -170,7 +170,7 @@ An active worker may send queued emails immediately.
 
 ### 4. Configure the acceptance frontend
 
-`Worker:AcceptanceUri` must be a controlled HTTPS URL without credentials, query, or fragment. See [web setup](https://github.com/The-Dev-Desk/Identity/blob/main/web/README.md) for the SPA's acceptance route. The email places the invitation token in the URL **fragment**, not a query string.
+`Worker:AcceptanceUri` must be a controlled HTTPS URL without credentials, query, or fragment. See [web setup](https://github.com/The-Dev-Desk/identity/blob/main/web/README.md) for the SPA's acceptance route. The email places the invitation token in the URL **fragment**, not a query string.
 
 Your frontend must securely read the fragment, remove it from browser history, authenticate the invited user through Auth0, and send the token in the JSON body of `POST /v1/invitations/accept` with that user's access token. The provider-verified email must match the invitation; accepting an administrator invitation also requires MFA when enforcement is enabled. Do not put invitation links/tokens in logs, analytics, query strings, or referrers. Creation responses never return the secret.
 

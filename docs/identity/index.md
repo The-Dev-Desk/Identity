@@ -41,8 +41,8 @@ Identity supports registration, email verification, organizations, invitations,
 and memberships. Some workflows are optional or disabled by default. It is not
 an identity provider or a replacement for Auth0.
 
-The [repository](https://github.com/The-Dev-Desk/Identity) also contains the
-[architecture](https://github.com/The-Dev-Desk/Identity/blob/main/ARCHITECTURE.md),
-[frontend](https://github.com/The-Dev-Desk/Identity/blob/main/web/README.md),
-and [Terraform](https://github.com/The-Dev-Desk/Identity/blob/main/infra/terraform/README.md)
+The [repository](https://github.com/The-Dev-Desk/identity) also contains the
+[architecture](https://github.com/The-Dev-Desk/identity/blob/main/ARCHITECTURE.md),
+[frontend](https://github.com/The-Dev-Desk/identity/blob/main/web/README.md),
+and [Terraform](https://github.com/The-Dev-Desk/identity/blob/main/infra/terraform/README.md)
 guides.

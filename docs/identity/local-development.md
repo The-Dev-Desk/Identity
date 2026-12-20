@@ -7,7 +7,7 @@
 - Windows SQL Server LocalDB or another SQL Server instance for local development; Docker with Linux containers is required for integration tests and the container-based hosts.
 - An Auth0 tenant and a separate browser/native application to obtain end-user tokens.
 - For invitations or managed verification: a SendGrid account, an HTTPS frontend, and access to Azure Key Vault using managed identity or the explicitly enabled Development-only Azure CLI option.
-- For infrastructure checks: the Terraform CLI version pinned in [CI](https://github.com/The-Dev-Desk/Identity/blob/main/.github/workflows/ci.yml).
+- For infrastructure checks: the Terraform CLI version pinned in [CI](https://github.com/The-Dev-Desk/identity/blob/main/.github/workflows/ci.yml).
 
 ## Local setup
 
@@ -30,7 +30,7 @@ Two optional development hosts are provided. Both use a SQL Server container, no
 - In the Development AppHost profile, the worker runs in Development and reads
   its own .NET user secrets. Restart AppHost after changing its resource
   configuration; restart the worker after changing its user secrets.
-- **Compose:** [compose.yml](https://github.com/The-Dev-Desk/Identity/blob/main/compose.yml) models the same baseline. `docker compose up --build` requires `MSSQL_SA_PASSWORD` and `IDENTITY_MIGRATION_CONNECTION` from an untracked secret source. The migration connection uses server `database`, database `Identity`, and local migration credentials. API and database ports are bound to localhost; IAM and worker processing are off by default. The HTTP-only API container requires a separately configured TLS edge before using `/v1` routes.
+- **Compose:** [compose.yml](https://github.com/The-Dev-Desk/identity/blob/main/compose.yml) models the same baseline. `docker compose up --build` requires `MSSQL_SA_PASSWORD` and `IDENTITY_MIGRATION_CONNECTION` from an untracked secret source. The migration connection uses server `database`, database `Identity`, and local migration credentials. API and database ports are bound to localhost; IAM and worker processing are off by default. The HTTP-only API container requires a separately configured TLS edge before using `/v1` routes.
 
 For an existing development setup, the old `Auth` configuration keys and `AUTH_MIGRATION_*` variables have no automatic fallback: use the `Identity` keys and `IDENTITY_MIGRATION_*` variables documented below. Changing the database or Compose project name does not migrate existing data. Verify the target database and volume and preserve migration history and catalog seed IDs before changing them.
 
@@ -271,7 +271,7 @@ dotnet user-secrets set 'Iam:Auth0ClientSecret' (Read-Host -MaskInput 'Auth0 Man
 dotnet run --project .\src\Identity.Api\Identity.Api.csproj --launch-profile https
 ```
 
-Outside Development, require verified SQL TLS and a separate management listener. For example, configure `Health__ManagementPort=8081` and `ASPNETCORE_URLS=http://+:8080;http://+:8081` **behind a controlled TLS-terminating edge**. Restrict port 8081 to platform probes, configure only the actual trusted proxy networks, and do not expose it to clients. A management port alone is not authentication. `/health` readiness and `/alive` liveness are available only there; application routes are unavailable there. The [Terraform configuration](https://github.com/The-Dev-Desk/Identity/blob/main/infra/terraform/README.md) has not been verified live.
+Outside Development, require verified SQL TLS and a separate management listener. For example, configure `Health__ManagementPort=8081` and `ASPNETCORE_URLS=http://+:8080;http://+:8081` **behind a controlled TLS-terminating edge**. Restrict port 8081 to platform probes, configure only the actual trusted proxy networks, and do not expose it to clients. A management port alone is not authentication. `/health` readiness and `/alive` liveness are available only there; application routes are unavailable there. The [Terraform configuration](https://github.com/The-Dev-Desk/identity/blob/main/infra/terraform/README.md) has not been verified live.
 
 ## Configuration reference
 
@@ -378,7 +378,7 @@ The Action test command requires Node.js; CI uses Node 26. Additional checks use
 & .\infra\single-worker.test.ps1
 ```
 
-The worker checks create and clean up their own disposable containers and validate failure isolation, recovery, and restricted database identities. [CI](https://github.com/The-Dev-Desk/Identity/blob/main/.github/workflows/ci.yml) also builds Release artifacts, validates Terraform, and builds/scans container images. Successful local checks are not evidence that GitHub CI, Azure SQL, real providers, or production image scans have passed.
+The worker checks create and clean up their own disposable containers and validate failure isolation, recovery, and restricted database identities. [CI](https://github.com/The-Dev-Desk/identity/blob/main/.github/workflows/ci.yml) also builds Release artifacts, validates Terraform, and builds/scans container images. Successful local checks are not evidence that GitHub CI, Azure SQL, real providers, or production image scans have passed.
 
 To test the migration image against a disposable SQL Server, build it and run:
 

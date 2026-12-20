@@ -381,7 +381,7 @@ secrets: do not log them or enable email click tracking.
    that risk and protect and monitor it accordingly. Create an active dynamic
    template with `verification_url`
    in its HTML and plain-text versions. The sample
-   [verification template](https://github.com/The-Dev-Desk/Identity/blob/main/infra/sendgrid/verification-template.html) uses
+   [verification template](https://github.com/The-Dev-Desk/identity/blob/main/infra/sendgrid/verification-template.html) uses
    a placeholder logo: replace it with your own publicly accessible HTTPS logo
    and branding. Use `{{verification_url}}` in HTML and
    `{{{verification_url}}}` in plain text. The application disables click and
@@ -479,7 +479,7 @@ The local Development configuration sets `Iam:TenantMfaRequired` to `false` for 
 Outside that Development configuration, enforcement defaults to `true`. `Iam:TenantMfaClaimNamespace` and `Iam:TenantMfaAllowedClients` remain required in either mode: the latter restricts protected actions to allowed, non-delegated human clients. Disabling MFA does not disable bearer validation, verified-email checks, or tenant authorization. When enforcement is enabled, configure Auth0 as follows:
 
 1. Configure Auth0's hosted MFA policy to require MFA for administrators and users exercising delegated administrative permissions. Verify supported OTP or WebAuthn enrollment and login behavior with your tenant's plan and settings.
-2. Create a **Post Login Action** using [step-up-evidence.js](https://github.com/The-Dev-Desk/Identity/blob/main/infra/auth0/step-up-evidence.js).
+2. Create a **Post Login Action** using [step-up-evidence.js](https://github.com/The-Dev-Desk/identity/blob/main/infra/auth0/step-up-evidence.js).
 3. Add these Action secrets:
 
    | Action secret | Value |
