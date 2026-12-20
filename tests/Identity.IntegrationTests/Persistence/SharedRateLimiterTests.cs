@@ -80,7 +80,7 @@ public sealed class SharedRateLimitMigrationTests
         {
             await master.OpenAsync();
             await using var createDatabase = master.CreateCommand();
-            createDatabase.CommandText = "CREATE DATABASE [IdentityCaseSensitive];";
+            createDatabase.CommandText = $"CREATE DATABASE [IdentityCaseSensitive] COLLATE {expectedCollation};";
             await createDatabase.ExecuteNonQueryAsync();
         }
         connectionString.InitialCatalog = "IdentityCaseSensitive";

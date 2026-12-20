@@ -243,10 +243,10 @@ The storage and provider boundaries are also independent:
   deletion is external and cannot be rolled back if a later SQL step fails.
 - Image version IDs and content fingerprints provide useful evidence, and the
   worker's image verifier is read-only. It checks current namespaced blobs and
-  recorded versions against SQL and flags listed historical versions without a
-  SQL slot. It does not restore versions, verify unrecorded versions for
-  existing slots, inspect soft-deleted inventory or snapshots, or prevent a
-  stale writer from changing data after verification.
+  recorded versions against SQL and flags listed historical versions,
+  snapshots and soft-deleted items without a SQL slot. It does not restore
+  versions, verify unrecorded retained data for existing slots, inspect other
+  namespaces, or prevent a stale writer from changing data after verification.
 - The database hold lock protects normal hold changes only while its SQL
   session remains alive. It does not protect direct privileged changes,
   restore-time loss of registry state, or external systems that do not consult
