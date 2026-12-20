@@ -2,7 +2,7 @@
 
 ## Operations and deployment
 
-The [Terraform configuration](https://github.com/The-Dev-Desk/Identity/blob/main/infra/terraform/README.md) defines the proposed
+The [Terraform configuration](https://github.com/The-Dev-Desk/identity/blob/main/infra/terraform/README.md) defines the proposed
 Azure resources but has not been verified live. Do not apply it or import existing
 resources until its deployment behavior and plan have been reviewed.
 
@@ -297,7 +297,7 @@ An authorized operator should check Key Vault expiry metadata without
 retrieving or copying secret values. For versioned Container Apps secret
 references, update the reference and restart or deploy the affected revision,
 then verify it before revoking the old credential; see the
-[Terraform guide](https://github.com/The-Dev-Desk/Identity/blob/main/infra/terraform/README.md#azure-terraform). Verify expiry
+[Terraform guide](https://github.com/The-Dev-Desk/identity/blob/main/infra/terraform/README.md#azure-terraform). Verify expiry
 monitoring and establish reminders for your environment.
 
 ### Cost planning
@@ -683,4 +683,4 @@ Before protecting real data, verify:
 - Backup restoration, required keys, audit retention, operator procedures, and end-to-end alerts.
 - Controlled migrations, deployable images, image scans, and actual CI results.
 
-See [ARCHITECTURE.md](https://github.com/The-Dev-Desk/Identity/blob/main/ARCHITECTURE.md) for the full scope, deferred capabilities, and release gates.
+See [ARCHITECTURE.md](https://github.com/The-Dev-Desk/identity/blob/main/ARCHITECTURE.md) for the full scope, deferred capabilities, and release gates.

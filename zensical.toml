@@ -2,8 +2,8 @@
 site_name = "The Dev Desk"
 site_description = "Open-source developer resources from The Dev Desk"
 site_url = "https://docs.thedevdesk.com/"
-repo_url = "https://github.com/The-Dev-Desk/Identity/"
-repo_name = "The-Dev-Desk/Identity"
+repo_url = "https://github.com/The-Dev-Desk/identity/"
+repo_name = "The-Dev-Desk/identity"
 edit_uri = "edit/main/docs/"
 extra_css = ["assets/portal.css"]
 nav = [

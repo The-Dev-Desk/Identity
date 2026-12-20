@@ -12,7 +12,7 @@ Explore setup guides, API references, and operational documentation for
 open-source projects from The Dev Desk.
 
 [Explore Identity](identity/index.md){ .md-button .md-button--primary }
-[View on GitHub](https://github.com/The-Dev-Desk/Identity){ .md-button }
+[View on GitHub](https://github.com/The-Dev-Desk/identity){ .md-button }
 
 </div>
 
