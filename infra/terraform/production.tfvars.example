@@ -16,4 +16,11 @@ private_dns_zone_ids = {
   registry = "YOUR_LINKED_REGISTRY_PRIVATE_DNS_ZONE_RESOURCE_ID"
 }
 
+# Required: replace with the approved monthly estimate and accountable alert recipients.
+cost_budget = {
+  amount         = 0 # Replace with a positive amount in the subscription billing currency.
+  start_date     = "YYYY-MM-01T00:00:00Z" # First day of the current month or a future month.
+  contact_emails = ["YOUR_ALERT_RECIPIENT"]
+}
+
 # Production uses paid resources. Review the cost estimate and release gates.

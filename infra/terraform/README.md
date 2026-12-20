@@ -32,8 +32,14 @@ that none target the API before release and after routing changes. See
 Azure resources can incur charges even when the development database is
 paused. Container Apps, networking, registry, logs, storage, backup, alerts,
 and data transfer can be billable; provider quotas and pricing vary. Estimate
-costs for your region and configuration before provisioning. Set a budget and
-alerts, but do not treat them as a hard spending limit.
+costs for your region and configuration before provisioning. Production
+requires an explicit resource-group monthly budget and alert recipients.
+Terraform configures actual-cost alerts at 50%, 80%, and 100% of that budget,
+plus a 100% forecasted-cost alert. The amount must be set from a reviewed
+estimate in the subscription's billing currency; no budget amount is assumed
+by the module. These alerts are not a hard spending limit, may arrive after
+costs are incurred, and cover only the configured resource group. Separately
+budget shared resources and costs outside that group.
 Log Analytics retention is 30 days in development and 90 days in production.
 
 ## Configuration and prerequisites

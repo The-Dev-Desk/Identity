@@ -358,3 +358,29 @@ variable "security_alert" {
     error_message = "The alert requires application images, an existing action group resource ID, and a positive integer threshold."
   }
 }
+
+variable "cost_budget" {
+  description = "Required production monthly resource-group budget, start date, and alert recipients."
+  type = object({
+    amount          = number
+    start_date      = string
+    contact_emails  = set(string)
+  })
+  default = null
+
+  validation {
+    condition = var.cost_budget == null ? var.environment != "production" : (
+      var.cost_budget.amount > 0 &&
+      length(var.cost_budget.contact_emails) > 0 &&
+      alltrue([for email in var.cost_budget.contact_emails : can(regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$", email))]) &&
+      can(regex("^[0-9]{4}-(0[1-9]|1[0-2])-01T00:00:00Z$", var.cost_budget.start_date)) &&
+      try(
+        timecmp(var.cost_budget.start_date, "2017-06-01T00:00:00Z") >= 0 &&
+        formatdate("YYYY-MM", var.cost_budget.start_date) >= formatdate("YYYY-MM", timestamp()) &&
+        formatdate("YYYY-MM", var.cost_budget.start_date) <= formatdate("YYYY-MM", timeadd(timestamp(), "8784h")),
+        false
+      )
+    )
+    error_message = "Production requires a positive monthly budget, valid alert emails, and a first-of-month UTC start date within the next 12 months."
+  }
+}
