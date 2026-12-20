@@ -8,8 +8,10 @@ using Identity.Application.Features.Organizations.Sso;
 using Identity.Application.Identity;
 using Identity.Contracts.V1.Memberships;
 using Identity.Contracts.V1.Organizations;
+using Identity.Contracts.V1.Users;
 using Identity.Domain;
 using Identity.Infrastructure.Persistence.Entities;
+using Identity.Infrastructure.Persistence.Database;
 using Identity.Infrastructure.Persistence.Organizations.Sso;
 using Identity.Infrastructure.Security;
 using Microsoft.Data.SqlClient;
@@ -26,6 +28,146 @@ namespace Identity.IntegrationTests.Features.Organizations;
 [Collection(DatabaseCollection.Name)]
 public sealed class SsoSetupHttpTests(DatabaseFixture fixture) : HttpTestBase(fixture)
 {
+    private static Task<SsoConnection> SharedConnectionAsync(IdentityDbContext db, Guid organizationId) =>
+        (from binding in db.Set<OrganizationSsoConnection>().AsNoTracking()
+         join connection in db.Set<SsoConnection>().AsNoTracking() on binding.SsoConnectionId equals connection.Id
+         where binding.OrganizationId == organizationId
+         select connection).SingleAsync();
+
+    /// <summary>Sharing requires both organizations' authorization and preserves independent access.</summary>
+    /// <returns>A task representing the asynchronous operation.</returns>
+    [Fact]
+    public async Task SharedConnectionMaintainsSeparateOrganizationAccess()
+    {
+        using var key = RSA.Create(2048);
+        var provider = new SetupProvider { FoundId = "con_shared", Ready = true };
+        var ownerEmail = $"owner-{Guid.NewGuid():N}@example.invalid";
+        var identity = new FakeIdentityProvider { Connection = "test-connection", Email = ownerEmail };
+        using var factory = CreateFactory(key, identity, invitationKeys: new FakeInvitationKeys(),
+            enterpriseSsoEnabled: true, ssoSetupProvider: provider);
+        using var client = CreateClient(factory);
+        var token = Token(key, Guid.NewGuid().ToString("N"));
+        var outsiderToken = Token(key, Guid.NewGuid().ToString("N"));
+        using var firstResponse = await Send(client, token, "share-source", "Source org");
+        using var secondResponse = await Mutate(client, HttpMethod.Post, "/v1/organizations", token, null, null,
+            new Identity.Contracts.V1.Organizations.CreateOrganizationRequest("Target org"), "share-target");
+        identity.Email = $"outsider-{Guid.NewGuid():N}@example.invalid";
+        using var outsiderResponse = await Send(client, outsiderToken, "share-outsider", "Outsider org");
+        identity.Email = ownerEmail;
+        Assert.Equal(HttpStatusCode.Created, firstResponse.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, secondResponse.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, outsiderResponse.StatusCode);
+        var source = (await firstResponse.Content.ReadFromJsonAsync<CreateOrganizationResponse>())!;
+        var target = (await secondResponse.Content.ReadFromJsonAsync<Identity.Contracts.V1.Organizations.CreateOrganizationResponse>())!;
+        var outsider = (await outsiderResponse.Content.ReadFromJsonAsync<CreateOrganizationResponse>())!;
+        await using var db = CreateContext();
+        db.Add(new Membership { Id = Guid.NewGuid(), OrganizationId = target.OrganizationId,
+            UserId = outsider.UserId, RoleCode = RoleCodes.Admin, IsActive = true });
+        await db.SaveChangesAsync();
+        var sourcePath = $"/v1/organizations/{source.OrganizationId:D}/sso";
+        var targetPath = $"/v1/organizations/{target.OrganizationId:D}/sso";
+        using var setup = await Mutate(client, HttpMethod.Post, $"{sourcePath}/setup", token, source.OrganizationId, null, null);
+        Assert.Equal(HttpStatusCode.OK, setup.StatusCode);
+        using var activation = await Mutate(client, HttpMethod.Post, $"{sourcePath}/activate", token, source.OrganizationId, null, null);
+        Assert.Equal(HttpStatusCode.OK, activation.StatusCode);
+        using var denied = await Mutate(client, HttpMethod.Post, $"{targetPath}/attach", token, target.OrganizationId, null,
+            new AttachSsoRequest(Guid.NewGuid()));
+        Assert.True(denied.StatusCode == HttpStatusCode.NotFound, await denied.Content.ReadAsStringAsync());
+        using var deniedSource = await Mutate(client, HttpMethod.Post, $"{targetPath}/attach", outsiderToken, target.OrganizationId, null,
+            new AttachSsoRequest(source.OrganizationId));
+        Assert.Equal(HttpStatusCode.NotFound, deniedSource.StatusCode);
+        using var attach = await Mutate(client, HttpMethod.Post, $"{targetPath}/attach", token, target.OrganizationId, null,
+            new AttachSsoRequest(source.OrganizationId));
+        Assert.Equal(HttpStatusCode.OK, attach.StatusCode);
+        Assert.False((await attach.Content.ReadFromJsonAsync<SsoStatusResponse>())!.CanManageConnection);
+        using var forbiddenSetup = await Mutate(client, HttpMethod.Post, $"{targetPath}/setup", token, target.OrganizationId, null, null);
+        Assert.Equal(HttpStatusCode.Forbidden, forbiddenSetup.StatusCode);
+
+        var shared = await SharedConnectionAsync(db, source.OrganizationId);
+        Assert.Equal(shared.Id, (await SharedConnectionAsync(db, target.OrganizationId)).Id);
+        using var archiveBlocked = await Mutate(client, HttpMethod.Post, $"/v1/organizations/{source.OrganizationId:D}/archive",
+            token, source.OrganizationId, "\"0\"", null);
+        Assert.Equal(HttpStatusCode.Conflict, archiveBlocked.StatusCode);
+        var archiveBlockedInDatabase = await Assert.ThrowsAsync<SqlException>(() =>
+            db.Database.ExecuteSqlInterpolatedAsync($"UPDATE dbo.Organizations SET Status = N'archived' WHERE Id = {source.OrganizationId}"));
+        Assert.Equal(51214, archiveBlockedInDatabase.Number);
+        var deletionBlocked = await Assert.ThrowsAsync<SqlException>(() =>
+            db.Database.ExecuteSqlInterpolatedAsync($"DELETE dbo.OrganizationSsoConnections WHERE OrganizationId = {source.OrganizationId}"));
+        Assert.Equal(51214, deletionBlocked.Number);
+        var transferRequest = new TransferSsoManagementRequest(target.OrganizationId);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        provider.BeforeTicket = () => { entered.SetResult(); return release.Task; };
+        var issuance = Mutate(client, HttpMethod.Post, $"{sourcePath}/setup", token, source.OrganizationId, null, null);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            using var fencedTransfer = await Mutate(client, HttpMethod.Post, $"{sourcePath}/transfer-management", token,
+                source.OrganizationId, null, transferRequest);
+            Assert.Equal(HttpStatusCode.Conflict, fencedTransfer.StatusCode);
+            using var fencedSource = await client.GetAsync($"/v1/sso/{source.OrganizationId:D}");
+            using var fencedTarget = await client.GetAsync($"/v1/sso/{target.OrganizationId:D}");
+            Assert.Equal(HttpStatusCode.NotFound, fencedSource.StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, fencedTarget.StatusCode);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+        using var issued = await issuance;
+        Assert.Equal(HttpStatusCode.OK, issued.StatusCode);
+        provider.BeforeTicket = null;
+        using var waiting = await Mutate(client, HttpMethod.Post, $"{sourcePath}/transfer-management", token,
+            source.OrganizationId, null, transferRequest);
+        Assert.Equal(HttpStatusCode.Conflict, waiting.StatusCode);
+        Assert.Contains("sso-transfer-wait", await waiting.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        using var disabled = await Mutate(client, HttpMethod.Post, $"{sourcePath}/disable", token, source.OrganizationId, null, null);
+        Assert.Equal(HttpStatusCode.OK, disabled.StatusCode);
+        await db.Set<OrganizationSsoTicket>().Where(x => x.OrganizationId == source.OrganizationId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.CreatedAt, DateTimeOffset.UtcNow.AddDays(-8)));
+        using var transferred = await Mutate(client, HttpMethod.Post, $"{sourcePath}/transfer-management", token,
+            source.OrganizationId, null, transferRequest);
+        Assert.Equal(HttpStatusCode.OK, transferred.StatusCode);
+        Assert.False((await transferred.Content.ReadFromJsonAsync<SsoStatusResponse>())!.CanManageConnection);
+        using var targetStatus = await GetTenant(client, targetPath, "Bearer", token, target.OrganizationId);
+        Assert.True((await targetStatus.Content.ReadFromJsonAsync<SsoStatusResponse>())!.CanManageConnection);
+        using var formerManagerSetup = await Mutate(client, HttpMethod.Post, $"{sourcePath}/setup", token, source.OrganizationId, null, null);
+        Assert.Equal(HttpStatusCode.Conflict, formerManagerSetup.StatusCode);
+        identity.Connection = shared.ConnectionName;
+        using var both = await Get(client, "/v1/me", token);
+        Assert.Equal(HttpStatusCode.OK, both.StatusCode);
+        using var unboundAttempt = await Mutate(client, HttpMethod.Post, "/v1/organization-creation-attempt", token, null, null,
+            new Identity.Contracts.V1.Organizations.CreateOrganizationRequest("Unbound org"));
+        using var unboundCreation = await Mutate(client, HttpMethod.Post, "/v1/organizations", token, null, null,
+            new Identity.Contracts.V1.Organizations.CreateOrganizationRequest("Unbound org"), "unbound-org");
+        Assert.Equal(HttpStatusCode.Forbidden, unboundAttempt.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, unboundCreation.StatusCode);
+        using var sourceLogin = await client.GetAsync($"/v1/sso/{source.OrganizationId:D}");
+        using var targetLogin = await client.GetAsync($"/v1/sso/{target.OrganizationId:D}");
+        Assert.Equal(HttpStatusCode.NotFound, sourceLogin.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, targetLogin.StatusCode);
+        using var stillActive = await Get(client, "/v1/me", token);
+        Assert.Equal(HttpStatusCode.OK, stillActive.StatusCode);
+        foreach (var listPath in new[] { "/v1/me/organizations", "/v1/me/organizations?sort=name" })
+        {
+            using var list = await Get(client, listPath, token);
+            Assert.Equal(HttpStatusCode.OK, list.StatusCode);
+            var organizations = (await list.Content.ReadFromJsonAsync<CurrentUserOrganizationsResponse>())!.Items;
+            Assert.Single(organizations);
+            Assert.Equal(target.OrganizationId, organizations[0].Id);
+        }
+        using var deniedTenant = await GetTenant(client, $"/v1/organizations/{source.OrganizationId:D}", "Bearer", token, source.OrganizationId);
+        using var allowedTenant = await GetTenant(client, $"/v1/organizations/{target.OrganizationId:D}", "Bearer", token, target.OrganizationId);
+        Assert.Equal(HttpStatusCode.NotFound, deniedTenant.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, allowedTenant.StatusCode);
+        identity.Connection = "test-connection";
+        using var archived = await Mutate(client, HttpMethod.Post, $"/v1/organizations/{source.OrganizationId:D}/archive",
+            token, source.OrganizationId, "\"0\"", null);
+        Assert.Equal(HttpStatusCode.OK, archived.StatusCode);
+        using var remainingLogin = await client.GetAsync($"/v1/sso/{target.OrganizationId:D}");
+        Assert.Equal(HttpStatusCode.OK, remainingLogin.StatusCode);
+    }
+
     /// <summary>Only administrators can reserve and resume their own connection.</summary>
     /// <returns>A task representing the asynchronous operation.</returns>
     [Fact]
@@ -61,10 +203,11 @@ public sealed class SsoSetupHttpTests(DatabaseFixture fixture) : HttpTestBase(fi
         Assert.Equal("https://identity.example.invalid/setup?ticket=secret",
             (await first.Content.ReadFromJsonAsync<SsoSetupResponse>())?.Ticket);
         var binding = await db.Set<OrganizationSsoConnection>().AsNoTracking().SingleAsync(x => x.OrganizationId == owner.OrganizationId);
-        Assert.Equal(binding.ConnectionName, provider.Name);
+        var connection = await db.Set<SsoConnection>().AsNoTracking().SingleAsync(x => x.Id == binding.SsoConnectionId);
+        Assert.Equal(connection.ConnectionName, provider.Name);
         Assert.Equal("pending", binding.Status);
-        Assert.Null(binding.ConnectionId);
-        Assert.Null(binding.IssuanceOperationId);
+        Assert.Null(connection.ConnectionId);
+        Assert.Null(connection.IssuanceOperationId);
         var storedTicket = await db.Set<OrganizationSsoTicket>().AsNoTracking()
             .SingleAsync(x => x.OrganizationId == owner.OrganizationId);
         Assert.Equal(owner.UserId, storedTicket.ActorUserId);
@@ -80,8 +223,8 @@ public sealed class SsoSetupHttpTests(DatabaseFixture fixture) : HttpTestBase(fi
         using var retry = await Mutate(client, HttpMethod.Post, path, ownerToken, owner.OrganizationId, null, null);
         Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
         Assert.True(provider.ExistingTicket);
-        Assert.Equal("con_existing", (await db.Set<OrganizationSsoConnection>().AsNoTracking()
-            .SingleAsync(x => x.OrganizationId == owner.OrganizationId)).ConnectionId);
+        Assert.Equal("con_existing", (await db.Set<SsoConnection>().AsNoTracking()
+            .SingleAsync(x => x.Id == binding.SsoConnectionId)).ConnectionId);
         Assert.Equal(1, await db.Set<OrganizationSsoConnection>().CountAsync(x => x.OrganizationId == owner.OrganizationId));
         var audits = await db.AuditRecords.Where(x => x.OrganizationId == owner.OrganizationId &&
             x.Action.StartsWith("organization.sso_setup")).ToListAsync();
@@ -100,7 +243,7 @@ public sealed class SsoSetupHttpTests(DatabaseFixture fixture) : HttpTestBase(fi
         using var activeLogin = await client.GetAsync($"/v1/sso/{owner.OrganizationId:D}");
         Assert.Equal(HttpStatusCode.OK, activeLogin.StatusCode);
         Assert.True(activeLogin.Headers.CacheControl?.NoStore);
-        Assert.Equal(binding.ConnectionName, (await activeLogin.Content.ReadFromJsonAsync<SsoLoginResponse>())?.Connection);
+        Assert.Equal(connection.ConnectionName, (await activeLogin.Content.ReadFromJsonAsync<SsoLoginResponse>())?.Connection);
         provider.FailRevocation = true;
         using var pendingRevocation = await Mutate(client, HttpMethod.Post, $"/v1/organizations/{owner.OrganizationId:D}/sso/disable",
             ownerToken, owner.OrganizationId, null, null);
@@ -155,8 +298,7 @@ public sealed class SsoSetupHttpTests(DatabaseFixture fixture) : HttpTestBase(fi
         using var limited = await Mutate(client, HttpMethod.Post, $"{path}/setup", token, owner.OrganizationId, null, null);
         Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
         await using var db = CreateContext();
-        Assert.Null((await db.Set<OrganizationSsoConnection>().AsNoTracking()
-            .SingleAsync(x => x.OrganizationId == owner.OrganizationId)).IssuanceOperationId);
+        Assert.Null((await SharedConnectionAsync(db, owner.OrganizationId)).IssuanceOperationId);
         if (active)
         {
             using var login = await client.GetAsync($"/v1/sso/{owner.OrganizationId:D}");
@@ -188,8 +330,7 @@ public sealed class SsoSetupHttpTests(DatabaseFixture fixture) : HttpTestBase(fi
         Assert.Equal(HttpStatusCode.ServiceUnavailable, failed.StatusCode);
 
         await using var db = CreateContext();
-        var binding = await db.Set<OrganizationSsoConnection>().AsNoTracking()
-            .SingleAsync(x => x.OrganizationId == owner.OrganizationId);
+        var binding = await SharedConnectionAsync(db, owner.OrganizationId);
         Assert.NotNull(binding.IssuanceOperationId);
         Assert.Equal(binding.IssuanceOperationId, provider.OperationId);
         Assert.False(await db.Set<OrganizationSsoTicket>().AnyAsync(x => x.OrganizationId == owner.OrganizationId));
@@ -213,8 +354,7 @@ public sealed class SsoSetupHttpTests(DatabaseFixture fixture) : HttpTestBase(fi
         await Assert.ThrowsAsync<InvalidOperationException>(() => store.TrackIssuedTicketAsync(
             new(otherId, owner.OrganizationId, owner.UserId, "ssp_test", protectedTicket), CancellationToken.None));
         Assert.False(await db.Set<OrganizationSsoTicket>().AsNoTracking().AnyAsync(x => x.Id == otherId));
-        Assert.Equal(binding.IssuanceOperationId, (await db.Set<OrganizationSsoConnection>().AsNoTracking()
-            .SingleAsync(x => x.OrganizationId == owner.OrganizationId)).IssuanceOperationId);
+        Assert.Equal(binding.IssuanceOperationId, (await SharedConnectionAsync(db, owner.OrganizationId)).IssuanceOperationId);
 
         await using var restrictedDb = CreateContext();
         await restrictedDb.Database.OpenConnectionAsync();
@@ -224,8 +364,7 @@ public sealed class SsoSetupHttpTests(DatabaseFixture fixture) : HttpTestBase(fi
             var restrictedStore = new SsoSetupStore(restrictedDb, TimeProvider.System);
             await restrictedStore.QueueUnreturnedTicketAsync(new(otherId, owner.OrganizationId, owner.UserId, "ssp_test", protectedTicket),
                 CancellationToken.None);
-            Assert.Equal(binding.IssuanceOperationId, (await db.Set<OrganizationSsoConnection>().AsNoTracking()
-                .SingleAsync(x => x.OrganizationId == owner.OrganizationId)).IssuanceOperationId);
+            Assert.Equal(binding.IssuanceOperationId, (await SharedConnectionAsync(db, owner.OrganizationId)).IssuanceOperationId);
 
             var issuanceId = binding.IssuanceOperationId.Value;
             var returnedTicket = await new SsoTicketProtector(new FakeInvitationKeys()).ProtectAsync(
@@ -233,8 +372,7 @@ public sealed class SsoSetupHttpTests(DatabaseFixture fixture) : HttpTestBase(fi
                 CancellationToken.None);
             await restrictedStore.QueueUnreturnedTicketAsync(new(issuanceId, owner.OrganizationId, owner.UserId, "ssp_test", returnedTicket),
                 CancellationToken.None);
-            Assert.Null((await db.Set<OrganizationSsoConnection>().AsNoTracking()
-                .SingleAsync(x => x.OrganizationId == owner.OrganizationId)).IssuanceOperationId);
+            Assert.Null((await SharedConnectionAsync(db, owner.OrganizationId)).IssuanceOperationId);
             Assert.NotNull((await db.Set<OrganizationSsoTicket>().AsNoTracking().SingleAsync(x => x.Id == issuanceId)).RevocationRequiredAt);
         }
         finally
@@ -273,8 +411,7 @@ public sealed class SsoSetupHttpTests(DatabaseFixture fixture) : HttpTestBase(fi
         using var completed = await first;
         Assert.Equal(HttpStatusCode.OK, completed.StatusCode);
         await using var db = CreateContext();
-        Assert.Null((await db.Set<OrganizationSsoConnection>().AsNoTracking()
-            .SingleAsync(x => x.OrganizationId == owner.OrganizationId)).IssuanceOperationId);
+        Assert.Null((await SharedConnectionAsync(db, owner.OrganizationId)).IssuanceOperationId);
     }
 
     /// <summary>Recovery revokes a tracked ticket after its issuer loses organization access.</summary>
@@ -442,7 +579,8 @@ public sealed class SsoSetupHttpTests(DatabaseFixture fixture) : HttpTestBase(fi
         foreach (var id in new[] { abandonedId, releasedId })
         {
             var protectedTicket = await protector.ProtectAsync(owner.OrganizationId, owner.UserId, id, uri, CancellationToken.None);
-            await markerDb.Set<OrganizationSsoConnection>().Where(x => x.OrganizationId == owner.OrganizationId)
+            var sharedId = (await markerDb.Set<OrganizationSsoConnection>().SingleAsync(x => x.OrganizationId == owner.OrganizationId)).SsoConnectionId;
+            await markerDb.Set<SsoConnection>().Where(x => x.Id == sharedId)
                 .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.IssuanceOperationId, id));
             await store.TrackIssuedTicketAsync(new(id, owner.OrganizationId, owner.UserId, "ssp_test", protectedTicket),
                 CancellationToken.None);

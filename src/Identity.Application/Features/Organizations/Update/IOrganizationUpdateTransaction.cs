@@ -19,6 +19,12 @@ public interface IOrganizationUpdateTransaction : IAsyncDisposable
     /// <returns>The locked organization's current state.</returns>
     Task<OrganizationUpdateState> ReadAsync(Guid organizationId, CancellationToken cancellationToken);
 
+    /// <summary>Checks whether active organizations depend on this organization's SSO administration.</summary>
+    /// <param name="organizationId">The organization identifier.</param>
+    /// <param name="cancellationToken">A token for cancelling the operation.</param>
+    /// <returns>Whether management must be transferred before archival.</returns>
+    Task<bool> ManagesSharedSsoAsync(Guid organizationId, CancellationToken cancellationToken);
+
     /// <summary>Persists the update and audit atomically.</summary>
     /// <param name="state">The locked organization state.</param>
     /// <param name="actorUserId">The locked actor's user identifier.</param>

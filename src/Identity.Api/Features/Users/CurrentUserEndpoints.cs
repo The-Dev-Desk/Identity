@@ -129,7 +129,7 @@ internal static class CurrentUserEndpoints
                 return InvalidPagination();
 
             var sorted = await store.SearchOrganizationsAsync(context.User.FindFirst("iss")!.Value, context.User.FindFirst("sub")!.Value,
-                search, position, size, cancellationToken);
+                search, position, size, cancellationToken, context.Items[EnterpriseIdentityGuardMiddleware.ConnectionItemKey] as string);
             return sorted is null ? NotFound() : Results.Ok(new CurrentUserOrganizationsResponse(
                 [.. sorted.Items.Select(organization => organization.ToResponse())], AlphabeticalPagination.Encode("organizations", search, sorted.Next)));
         }
@@ -138,7 +138,7 @@ internal static class CurrentUserEndpoints
             return InvalidPagination();
 
         var result = await store.FindOrganizationsAsync(context.User.FindFirst("iss")!.Value, context.User.FindFirst("sub")!.Value,
-            after, pageSize, cancellationToken);
+            after, pageSize, cancellationToken, context.Items[EnterpriseIdentityGuardMiddleware.ConnectionItemKey] as string);
 
         if (result is null)
             return NotFound();
@@ -165,6 +165,9 @@ internal static class CurrentUserEndpoints
         context.Response.Headers.CacheControl = "no-store";
         if (!CursorPagination.TryParse(context, out var after, out var pageSize))
             return InvalidPagination();
+
+        if (context.Items.ContainsKey(EnterpriseIdentityGuardMiddleware.ConnectionItemKey))
+            return Results.Ok(new ArchivedOrganizationsResponse([], null));
 
         var result = await store.ListAsync(context.User.FindFirst("iss")!.Value, context.User.FindFirst("sub")!.Value, after, pageSize, cancellationToken);
         return result is null ? NotFound() : Results.Ok(new ArchivedOrganizationsResponse(

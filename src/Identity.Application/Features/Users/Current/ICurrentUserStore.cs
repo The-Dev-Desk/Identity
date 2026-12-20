@@ -33,9 +33,10 @@ public interface ICurrentUserStore
     /// <param name="after">The continuation identifier, if any.</param>
     /// <param name="pageSize">The maximum number of organizations.</param>
     /// <param name="cancellationToken">A token for cancelling the operation.</param>
+    /// <param name="connectionName">The validated enterprise connection, or null for a database identity.</param>
     /// <returns>The organization page, or <see langword="null"/> if the user is inaccessible.</returns>
     Task<TenantPage<CurrentUserOrganizationDetails>?> FindOrganizationsAsync(string issuer, string subject, Guid? after,
-        int pageSize, CancellationToken cancellationToken);
+        int pageSize, CancellationToken cancellationToken, string? connectionName = null);
 
     /// <summary>Finds accessible organizations ordered by name and identifier.</summary>
     /// <param name="issuer">The identity provider issuer.</param>
@@ -44,7 +45,8 @@ public interface ICurrentUserStore
     /// <param name="after">The continuation position, if any.</param>
     /// <param name="pageSize">The maximum number of organizations.</param>
     /// <param name="cancellationToken">A token for cancelling the operation.</param>
+    /// <param name="connectionName">The validated enterprise connection, or null for a database identity.</param>
     /// <returns>The organization page, or <see langword="null"/> if the user is inaccessible.</returns>
     Task<AlphabeticalPage<CurrentUserOrganizationDetails>?> SearchOrganizationsAsync(string issuer, string subject, string search,
-        AlphabeticalCursor? after, int pageSize, CancellationToken cancellationToken);
+        AlphabeticalCursor? after, int pageSize, CancellationToken cancellationToken, string? connectionName = null);
 }

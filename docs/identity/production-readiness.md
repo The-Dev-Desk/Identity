@@ -174,6 +174,9 @@ Follow the detailed [SSO rollout guidance](auth0.md#sso-rollout-prerequisites).
   validate an operational recovery procedure. The issuance fence fails closed,
   but cannot reconstruct or revoke a ticket whose response was lost. Do not
   clear an unresolved fence without investigation.
+- [ ] Live-test shared-connection management transfer, its waiting period,
+  archival protection, and recovery after disabling a managing binding. Verify
+  the provider's ticket and assistant-session lifetime assumptions first.
 
 ### Networking and traffic protection
 

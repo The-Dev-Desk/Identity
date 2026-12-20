@@ -11,6 +11,9 @@ namespace Identity.Api.Middleware;
 /// <param name="next">The next middleware delegate.</param>
 internal sealed class EnterpriseIdentityGuardMiddleware(RequestDelegate next)
 {
+    /// <summary>The request item containing the validated enterprise connection name.</summary>
+    public const string ConnectionItemKey = "Identity.EnterpriseConnection";
+
     /// <summary>Validates an authenticated enterprise identity before continuing the request.</summary>
     /// <param name="context">The current request context.</param>
     /// <param name="access">The source of registered identity and connection bindings.</param>
@@ -65,6 +68,21 @@ internal sealed class EnterpriseIdentityGuardMiddleware(RequestDelegate next)
                 await Deny(context);
                 return;
             }
+            if (context.Request.RouteValues.TryGetValue("organizationId", out var routeValue) &&
+                Guid.TryParse(routeValue?.ToString(), out var routeOrganization) &&
+                await access.FindActiveConnectionAsync(issuer, subject, profile.Connection, context.RequestAborted, routeOrganization) is null)
+            {
+                await ApiProblems.Inaccessible().ExecuteAsync(context);
+                return;
+            }
+            var tenantHeader = context.Request.Headers["X-Tenant-Id"];
+            if (tenantHeader.Count == 1 && Guid.TryParse(tenantHeader[0], out var tenantId) &&
+                await access.FindActiveConnectionAsync(issuer, subject, profile.Connection, context.RequestAborted, tenantId) is null)
+            {
+                await ApiProblems.Inaccessible().ExecuteAsync(context);
+                return;
+            }
+            context.Items[ConnectionItemKey] = profile.Connection;
         }
         catch (IdentityProviderUnavailableException)
         {

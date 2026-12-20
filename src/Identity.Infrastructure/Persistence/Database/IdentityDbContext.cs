@@ -47,6 +47,7 @@ internal sealed class IdentityDbContext(DbContextOptions<IdentityDbContext> opti
         modelBuilder.ApplyConfiguration(new PermissionConfiguration());
         modelBuilder.ApplyConfiguration(new RolePermissionConfiguration());
         modelBuilder.ApplyConfiguration(new OrganizationConfiguration());
+        modelBuilder.ApplyConfiguration(new SsoConnectionConfiguration());
         modelBuilder.ApplyConfiguration(new OrganizationSsoConnectionConfiguration());
         modelBuilder.ApplyConfiguration(new OrganizationSsoTicketConfiguration());
         modelBuilder.ApplyConfiguration(new MembershipConfiguration());

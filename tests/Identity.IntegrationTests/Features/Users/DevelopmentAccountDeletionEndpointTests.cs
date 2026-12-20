@@ -178,11 +178,11 @@ public sealed class DevelopmentAccountDeletionEndpointTests
 
         /// <inheritdoc />
         public Task<TenantPage<CurrentUserOrganizationDetails>?> FindOrganizationsAsync(string issuer, string subject, Guid? after,
-            int pageSize, CancellationToken cancellationToken) => throw new NotSupportedException();
+            int pageSize, CancellationToken cancellationToken, string? connectionName = null) => throw new NotSupportedException();
 
         /// <inheritdoc />
         public Task<AlphabeticalPage<CurrentUserOrganizationDetails>?> SearchOrganizationsAsync(string issuer, string subject, string search,
-            AlphabeticalCursor? after, int pageSize, CancellationToken cancellationToken) => throw new NotSupportedException();
+            AlphabeticalCursor? after, int pageSize, CancellationToken cancellationToken, string? connectionName = null) => throw new NotSupportedException();
     }
 
     private sealed class TestAuthentication(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
