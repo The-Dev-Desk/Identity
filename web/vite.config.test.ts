@@ -44,6 +44,15 @@ it('allows the test runner to start without development certificates', () => {
   expect(result.server?.https).toBeUndefined()
 })
 
+it('routes Billing separately to the verified local HTTPS API', () => {
+  const result = config({ command: 'serve', mode: 'test', isSsrBuild: false, isPreview: false })
+  const billing = result.server.proxy['^/billing-api/v1(?:/|$)']
+  expect(billing.target).toBe('https://localhost:7228')
+  expect(billing.rewrite('/billing-api/v1/billing-accounts/example?startingAfter=cursor'))
+    .toBe('/v1/billing-accounts/example?startingAfter=cursor')
+  expect(result.server.proxy['/v1'].target).toBe('https://localhost:7225')
+})
+
 it('allows the configured local hostname for the hot-reload connection', () => {
   vi.stubEnv('LOCAL_HTTPS_HOST', 'identity-dev.example.com')
   const result = config({ command: 'serve', mode: 'test', isSsrBuild: false, isPreview: false })

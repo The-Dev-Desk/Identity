@@ -76,10 +76,18 @@ function policyGroup(path: string, method: string): string | undefined {
 }
 
 export function createApi(getToken: () => Promise<string>): ApiRequest {
+  return createServiceApi(getToken, 'identity')
+}
+
+export function createBillingApi(getToken: () => Promise<string>): ApiRequest {
+  return createServiceApi(getToken, 'billing')
+}
+
+function createServiceApi(getToken: () => Promise<string>, service: 'identity' | 'billing'): ApiRequest {
   const limits = new Map<string, ApiError>()
   return async <T>(path: string, options: RequestOptions = {}): Promise<T> => {
     const method = options.method ?? 'GET'
-    const group = policyGroup(path, method)
+    const group = service === 'identity' ? policyGroup(path, method) : undefined
     const localGroup = `${method}:${path}`
     for (const key of [group, localGroup]) {
       if (!key) continue
@@ -99,7 +107,8 @@ export function createApi(getToken: () => Promise<string>): ApiRequest {
       if (!Number.isSafeInteger(options.expectedVersion) || options.expectedVersion < 0) throw new Error('Invalid resource version')
       headers.set('If-Match', `"${options.expectedVersion}"`)
     }
-    const response = await fetch(`/v1${path}`, {
+    const prefix = service === 'identity' ? '/v1' : '/billing-api/v1'
+    const response = await fetch(`${prefix}${path}`, {
       method: options.method ?? 'GET',
       headers,
       body: body ? (binaryBody ? body : JSON.stringify(body)) : undefined,
