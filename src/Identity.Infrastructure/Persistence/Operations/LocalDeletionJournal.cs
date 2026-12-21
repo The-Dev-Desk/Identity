@@ -37,7 +37,7 @@ internal sealed class LocalDeletionJournal : IDeletionJournal
     public void Begin(Guid operationId, string kind, Guid resourceId)
     {
         ValidateDeletionKind(kind);
-        Append(new JournalEvent(operationId, kind, resourceId, "pending"));
+        Append(new JournalEvent(operationId, kind, resourceId, "pending", TracksProviderAttempts: kind == "user"));
     }
 
     /// <summary>Marks an existing deletion intent committed after its database transaction commits.</summary>
@@ -91,6 +91,9 @@ internal sealed class LocalDeletionJournal : IDeletionJournal
             throw new InvalidOperationException("The provider deletion request is not recorded.");
         Append(new JournalEvent(attemptId, "provider", operationId, "committed"));
     }
+
+    /// <inheritdoc />
+    public void ResolveProviderAttempt(Guid attemptId, Guid operationId) => CompleteProviderAttempt(attemptId, operationId);
 
     private LocalDeletionOperation[] ReadAll()
     {
@@ -228,7 +231,8 @@ internal sealed class LocalDeletionJournal : IDeletionJournal
             Validate(entry);
             if (entry.Phase == "pending")
             {
-                if (!operations.TryAdd(entry.OperationId, new(entry.OperationId, entry.Kind, entry.ResourceId, entry.Phase)))
+                if (!operations.TryAdd(entry.OperationId, new(entry.OperationId, entry.Kind, entry.ResourceId, entry.Phase,
+                    entry.TracksProviderAttempts)))
                     throw new InvalidDataException("The deletion journal contains a duplicate intent.");
             }
             else if (!operations.TryGetValue(entry.OperationId, out var existing) || existing.Phase != "pending" ||
@@ -257,7 +261,7 @@ internal sealed class LocalDeletionJournal : IDeletionJournal
             throw new ArgumentException("The deletion kind is invalid.", nameof(kind));
     }
 
-    private sealed record JournalEvent(Guid OperationId, string Kind, Guid ResourceId, string Phase);
+    private sealed record JournalEvent(Guid OperationId, string Kind, Guid ResourceId, string Phase, bool TracksProviderAttempts = false);
 }
 
 /// <summary>A development deletion operation and its durable journal state.</summary>
@@ -265,4 +269,5 @@ internal sealed class LocalDeletionJournal : IDeletionJournal
 /// <param name="Kind">The resource kind.</param>
 /// <param name="ResourceId">The resource identifier.</param>
 /// <param name="Phase">The pending, committed, or cancelled state.</param>
-internal sealed record LocalDeletionOperation(Guid OperationId, string Kind, Guid ResourceId, string Phase);
+/// <param name="TracksProviderAttempts">Whether the original intent requires recorded provider attempts.</param>
+internal sealed record LocalDeletionOperation(Guid OperationId, string Kind, Guid ResourceId, string Phase, bool TracksProviderAttempts = false);

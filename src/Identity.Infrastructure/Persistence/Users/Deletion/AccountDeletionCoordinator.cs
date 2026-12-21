@@ -111,6 +111,8 @@ internal sealed class AccountDeletionCoordinator(
             return;
         }
 
+        if (!operation.TracksProviderAttempts)
+            throw new InvalidOperationException("The pending account deletion predates provider request tracking and requires investigation.");
         if (!request.Completed)
         {
             if (provider is null)
@@ -129,6 +131,7 @@ internal sealed class AccountDeletionCoordinator(
                 await DevelopmentDeletionHoldGuard.EnsureDeletionHeldAsync(holdGuard, journal, generation, cancellationToken);
                 var attemptId = Guid.NewGuid();
                 journal.BeginProviderAttempt(attemptId, operationId);
+                await DevelopmentDeletionHoldGuard.EnsureDeletionHeldAsync(holdGuard, journal, generation, cancellationToken);
                 try
                 {
                     await provider.DeleteIdentityAsync(identity.Issuer, identity.Subject, cancellationToken);

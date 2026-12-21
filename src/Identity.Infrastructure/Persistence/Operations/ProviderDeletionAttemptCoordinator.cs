@@ -9,10 +9,11 @@ public sealed class ProviderDeletionAttemptCoordinator
 {
     private readonly IDeletionJournal journal;
     private readonly DeletionRecoveryGenerationCoordinator recovery;
+    private readonly DevelopmentDeletionEnrollment? localEnrollment;
 
     /// <summary>Creates a coordinator using a restricted operator connection and protected evidence.</summary>
     /// <param name="operatorConnectionString">The deletion-recovery operator SQL connection.</param>
-    /// <param name="containers">The independent deletion and control evidence containers.</param>
+    /// <param name="containers">The independent deletion, control, and provider-response evidence containers.</param>
     /// <param name="minimumRetentionDays">The minimum locked evidence retention.</param>
     public ProviderDeletionAttemptCoordinator(string operatorConnectionString, DeletionEvidenceContainers containers,
         int minimumRetentionDays)
@@ -25,28 +26,61 @@ public sealed class ProviderDeletionAttemptCoordinator
     /// <param name="operatorConnectionString">The deletion-recovery operator SQL connection.</param>
     /// <param name="journal">The independent deletion evidence.</param>
     /// <param name="skipValidation">Whether to skip TLS validation in isolated tests.</param>
-    internal ProviderDeletionAttemptCoordinator(string operatorConnectionString, IDeletionJournal journal, bool skipValidation)
+    /// <param name="localEnrollment">The exclusive enrollment for a local Development journal, when used.</param>
+    internal ProviderDeletionAttemptCoordinator(string operatorConnectionString, IDeletionJournal journal, bool skipValidation,
+        DevelopmentDeletionEnrollment? localEnrollment = null)
     {
         ArgumentNullException.ThrowIfNull(journal);
         this.journal = journal;
+        this.localEnrollment = localEnrollment;
         recovery = new DeletionRecoveryGenerationCoordinator(operatorConnectionString, journal, skipValidation);
+    }
+
+    /// <summary>Creates a local Development coordinator while an exclusive enrollment is held.</summary>
+    /// <param name="operatorConnectionString">The loopback deletion-recovery operator SQL connection.</param>
+    /// <param name="enrollment">The active exclusive Development enrollment.</param>
+    /// <returns>The coordinator for the enrolled local journal.</returns>
+    public static ProviderDeletionAttemptCoordinator CreateForDevelopment(
+        string operatorConnectionString, DevelopmentDeletionEnrollment enrollment)
+    {
+        ArgumentNullException.ThrowIfNull(enrollment);
+        if (!enrollment.IsEnrolled || !enrollment.HasExclusiveHostLock)
+            throw new InvalidOperationException("Local provider request recovery requires exclusive Development enrollment.");
+        return new ProviderDeletionAttemptCoordinator(DevelopmentDeletionRuntime.ValidateLocalConnection(operatorConnectionString),
+            new LocalDeletionJournal(enrollment.JournalPath), skipValidation: true, localEnrollment: enrollment);
     }
 
     /// <summary>Lists requests that might still be in flight, without exposing provider identities.</summary>
     /// <param name="cancellationToken">A token for cancelling the operation.</param>
     /// <returns>The unresolved account operation and attempt identifiers.</returns>
-    public async Task<IReadOnlyList<PendingProviderDeletionAttempt>> ListPendingAsync(CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<PendingProviderDeletionAttempt>> ListPendingAsync(CancellationToken cancellationToken) =>
+        (await ReadPendingInventoryAsync(cancellationToken)).Attempts;
+
+    /// <summary>Lists pending account deletions created before provider request tracking was recorded.</summary>
+    /// <param name="cancellationToken">A token for cancelling the operation.</param>
+    /// <returns>The account operation identifiers requiring manual investigation.</returns>
+    public async Task<IReadOnlyList<Guid>> ListUntrackedPendingAsync(CancellationToken cancellationToken) =>
+        (await ReadPendingInventoryAsync(cancellationToken)).Untracked;
+
+    private async Task<(IReadOnlyList<PendingProviderDeletionAttempt> Attempts, IReadOnlyList<Guid> Untracked)>
+        ReadPendingInventoryAsync(CancellationToken cancellationToken)
     {
+        EnsureLocalEnrollment();
         using var coordination = await journal.AcquireLockAsync(cancellationToken);
         await using var connection = await recovery.OpenOperatorConnectionAsync(cancellationToken);
         await DeletionRecoveryGenerationCoordinator.AcquireBarrierAsync(connection, cancellationToken);
         await AssertOperatorAccessAsync(connection, cancellationToken);
         var generation = journal.GetRecoveryGeneration();
         await DevelopmentDeletionHoldGuard.EnsureRecoveryHeldAsync(connection, journal, generation, cancellationToken);
-        var attempts = journal.ReadProviderAttempts().Where(attempt => attempt.IsPending)
+        var evidence = journal.ReadForProviderResolution();
+        var attempts = evidence.Attempts.Where(attempt => attempt.IsPending)
             .Select(attempt => new PendingProviderDeletionAttempt(attempt.OperationId, attempt.AttemptId)).ToArray();
+        var untracked = evidence.Operations.Where(operation =>
+                operation.Kind == "user" && operation.Phase == "pending" && !operation.TracksProviderAttempts)
+            .Select(operation => operation.OperationId).ToArray();
         await DevelopmentDeletionHoldGuard.EnsureRecoveryHeldAsync(connection, journal, generation, cancellationToken);
-        return attempts;
+        EnsureLocalEnrollment();
+        return (attempts, untracked);
     }
 
     /// <summary>Records an operator's independently verified attestation that a request cannot still complete.</summary>
@@ -62,13 +96,14 @@ public sealed class ProviderDeletionAttemptCoordinator
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
         if (Encoding.Unicode.GetByteCount(reason) > 2000)
             throw new ArgumentException("The audit reason exceeds 1000 UTF-16 code units.", nameof(reason));
+        EnsureLocalEnrollment();
         using var coordination = await journal.AcquireLockAsync(cancellationToken);
         await using var connection = await recovery.OpenOperatorConnectionAsync(cancellationToken);
         await DeletionRecoveryGenerationCoordinator.AcquireBarrierAsync(connection, cancellationToken);
         await AssertOperatorAccessAsync(connection, cancellationToken);
         var generation = journal.GetRecoveryGeneration();
         await DevelopmentDeletionHoldGuard.EnsureRecoveryHeldAsync(connection, journal, generation, cancellationToken);
-        if (!journal.ReadProviderAttempts().Any(attempt =>
+        if (!journal.ReadForProviderResolution().Attempts.Any(attempt =>
                 attempt.AttemptId == attemptId && attempt.OperationId == operationId && attempt.IsPending))
             throw new InvalidOperationException("The unresolved provider deletion request is not recorded.");
 
@@ -81,8 +116,16 @@ public sealed class ProviderDeletionAttemptCoordinator
         command.Parameters.Add("@Reason", SqlDbType.NVarChar, -1).Value = reason;
         await command.ExecuteNonQueryAsync(cancellationToken);
         await DevelopmentDeletionHoldGuard.EnsureRecoveryHeldAsync(connection, journal, generation, cancellationToken);
-        journal.CompleteProviderAttempt(attemptId, operationId);
+        EnsureLocalEnrollment();
+        journal.ResolveProviderAttempt(attemptId, operationId);
         await DevelopmentDeletionHoldGuard.EnsureRecoveryHeldAsync(connection, journal, generation, cancellationToken);
+        EnsureLocalEnrollment();
+    }
+
+    private void EnsureLocalEnrollment()
+    {
+        if (localEnrollment is not null && !localEnrollment.HasExclusiveHostLock)
+            throw new InvalidOperationException("The exclusive Development enrollment is no longer held.");
     }
 
     private static async Task AssertOperatorAccessAsync(SqlConnection connection, CancellationToken cancellationToken)

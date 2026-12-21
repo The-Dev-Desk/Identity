@@ -45,6 +45,11 @@ internal interface IDeletionJournal
     /// <returns>The attempts and their durable outcomes.</returns>
     IReadOnlyList<ProviderDeletionAttempt> ReadProviderAttempts();
 
+    /// <summary>Reads operation and request evidence for a restricted operator's investigation.</summary>
+    /// <returns>Operations and attempts, with unverified completions treated as unresolved.</returns>
+    (IReadOnlyList<LocalDeletionOperation> Operations, IReadOnlyList<ProviderDeletionAttempt> Attempts)
+        ReadForProviderResolution() => (Read(), ReadProviderAttempts());
+
     /// <summary>Records an uncertain provider request before it is sent.</summary>
     /// <param name="attemptId">The unique request attempt identifier.</param>
     /// <param name="operationId">The pending account deletion operation.</param>
@@ -54,6 +59,11 @@ internal interface IDeletionJournal
     /// <param name="attemptId">The request attempt identifier.</param>
     /// <param name="operationId">The pending account deletion operation.</param>
     void CompleteProviderAttempt(Guid attemptId, Guid operationId);
+
+    /// <summary>Records an operator's independently verified resolution of an uncertain request.</summary>
+    /// <param name="attemptId">The request attempt identifier.</param>
+    /// <param name="operationId">The pending account deletion operation.</param>
+    void ResolveProviderAttempt(Guid attemptId, Guid operationId);
 }
 
 /// <summary>Describes a provider request whose outcome is tracked independently of SQL backups.</summary>

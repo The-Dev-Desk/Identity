@@ -82,13 +82,15 @@ if (args is ["--prepare-deletion-restore"] or ["--synchronize-deletion-recovery-
     return;
 }
 
-if (args.Length > 0 && args[0] is ("--list-uncertain-provider-deletions" or "--resolve-uncertain-provider-deletion"))
+if (args.Length > 0 && args[0] is ("--list-uncertain-provider-deletions" or "--resolve-uncertain-provider-deletion"
+    or "--list-uncertain-local-provider-deletions" or "--resolve-uncertain-local-provider-deletion"))
 {
-    var resolve = args[0] == "--resolve-uncertain-provider-deletion";
+    var local = args[0].Contains("-local-", StringComparison.Ordinal);
+    var resolve = args[0] is "--resolve-uncertain-provider-deletion" or "--resolve-uncertain-local-provider-deletion";
     if (args.Length != (resolve ? 3 : 1))
         throw new ArgumentException(resolve
-            ? "Usage: --resolve-uncertain-provider-deletion <operation-id> <attempt-id>"
-            : "Usage: --list-uncertain-provider-deletions");
+            ? $"Usage: {args[0]} <operation-id> <attempt-id>"
+            : $"Usage: {args[0]}");
     var operationId = Guid.Empty;
     var attemptId = Guid.Empty;
     if (resolve && (!Guid.TryParse(args[1], out operationId) || operationId == Guid.Empty ||
@@ -98,12 +100,26 @@ if (args.Length > 0 && args[0] is ("--list-uncertain-provider-deletions" or "--r
     var connection = recovery.Configuration.GetConnectionString("DeletionRecoveryOperator");
     if (string.IsNullOrWhiteSpace(connection))
         throw new InvalidOperationException("ConnectionStrings:DeletionRecoveryOperator is required.");
-    var containers = DeletionEvidenceStorageClient.CreateForOperator(recovery.Configuration, out var retentionDays);
-    var coordinator = new ProviderDeletionAttemptCoordinator(connection, containers, retentionDays);
+    using var localEnrollment = local ? DevelopmentDeletionEnrollment.OpenExclusiveHost(recovery.Environment.IsDevelopment()) : null;
+    ProviderDeletionAttemptCoordinator coordinator;
+    if (local)
+    {
+        var enabledValue = recovery.Configuration["DeletionEvidence:Enabled"];
+        if (enabledValue is not null && (!bool.TryParse(enabledValue, out var enabled) || enabled))
+            throw new InvalidOperationException("Local request recovery requires Blob evidence to be disabled.");
+        coordinator = ProviderDeletionAttemptCoordinator.CreateForDevelopment(connection, localEnrollment!);
+    }
+    else
+    {
+        var containers = DeletionEvidenceStorageClient.CreateForOperator(recovery.Configuration, out var retentionDays);
+        coordinator = new ProviderDeletionAttemptCoordinator(connection, containers, retentionDays);
+    }
     if (!resolve)
     {
         foreach (var attempt in await coordinator.ListPendingAsync(CancellationToken.None))
             Console.WriteLine($"Operation: {attempt.OperationId:N} Attempt: {attempt.AttemptId:N}");
+        foreach (var operation in await coordinator.ListUntrackedPendingAsync(CancellationToken.None))
+            Console.WriteLine($"Operation: {operation:N} predates provider request tracking; manual investigation required.");
         return;
     }
     Console.Error.WriteLine("Only resolve after independently confirming every possible matching request can no longer execute. A timeout is not confirmation.");

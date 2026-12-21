@@ -185,7 +185,9 @@ public sealed class AccountDeletionCoordinatorTests(DatabaseFixture fixture)
             await container.CreateAsync();
             var control = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control");
             await control.CreateAsync();
-            var journal = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
+            var responses = new BlobContainerClient(azurite.GetConnectionString(), "deletion-provider-responses");
+            await responses.CreateAsync();
+            var journal = new BlobDeletionJournal(new(container, control, responses), 365, skipPolicyValidation: true);
             journal.InitializeCoordinationLock();
             await using var database = await IsolatedDatabase.CreateAsync(fixture);
             var db = database.Context;
@@ -263,7 +265,9 @@ public sealed class AccountDeletionCoordinatorTests(DatabaseFixture fixture)
             await container.CreateAsync();
             var control = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control");
             await control.CreateAsync();
-            var journal = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
+            var responses = new BlobContainerClient(azurite.GetConnectionString(), "deletion-provider-responses");
+            await responses.CreateAsync();
+            var journal = new BlobDeletionJournal(new(container, control, responses), 365, skipPolicyValidation: true);
             journal.InitializeCoordinationLock();
             await using var database = await IsolatedDatabase.CreateAsync(fixture);
             var db = database.Context;
@@ -314,7 +318,9 @@ public sealed class AccountDeletionCoordinatorTests(DatabaseFixture fixture)
             await container.CreateAsync();
             var control = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control");
             await control.CreateAsync();
-            var journal = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
+            var responses = new BlobContainerClient(azurite.GetConnectionString(), "deletion-provider-responses");
+            await responses.CreateAsync();
+            var journal = new BlobDeletionJournal(new(container, control, responses), 365, skipPolicyValidation: true);
             journal.InitializeCoordinationLock();
             await using var original = await IsolatedDatabase.CreateAsync(fixture);
             await using var restored = await IsolatedDatabase.CreateAsync(fixture);
@@ -564,6 +570,103 @@ public sealed class AccountDeletionCoordinatorTests(DatabaseFixture fixture)
             Assert.Equal("committed", Assert.Single(new LocalDeletionJournal(path).Read()).Phase);
         }
         finally { DeleteJournal(path); }
+    }
+
+    /// <summary>Blocks and reports pending deletions created before provider attempts were tracked.</summary>
+    [Fact]
+    public async Task LegacyPendingAccountCannotDispatchProviderDeletion()
+    {
+        var path = NewJournal();
+        try
+        {
+            await using var database = await IsolatedDatabase.CreateAsync(fixture);
+            var db = database.Context;
+            var (_, organization, _, _) = await SeedOwnerAsync(db);
+            var (user, issuer, subject) = await SeedMemberAsync(db, organization);
+            var provider = new FakeProvider();
+            var operation = Guid.NewGuid();
+            var coordinator = Create(db, provider, path);
+            await coordinator.PrepareAsync(operation, user, issuer, subject, "test", CancellationToken.None);
+            var current = await File.ReadAllTextAsync(path);
+            Assert.Contains(",\"TracksProviderAttempts\":true", current);
+            await File.WriteAllTextAsync(path, current.Replace(",\"TracksProviderAttempts\":true", "", StringComparison.Ordinal));
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                coordinator.RetryAsync(operation, user, "test", CancellationToken.None));
+            Assert.Contains("predates", error.Message);
+            Assert.Empty(provider.Calls);
+            var operatorCoordinator = new ProviderDeletionAttemptCoordinator(db.Database.GetConnectionString()!,
+                new LocalDeletionJournal(path), skipValidation: true);
+            Assert.Equal(operation, Assert.Single(await operatorCoordinator.ListUntrackedPendingAsync(CancellationToken.None)));
+        }
+        finally { DeleteJournal(path); }
+    }
+
+    /// <summary>Recovers uncertain local requests only while the Development enrollment is exclusively held.</summary>
+    [Fact]
+    public async Task LocalProviderResolutionRequiresExclusiveEnrollment()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"IdentityProviderResolution_{Guid.NewGuid():N}");
+        try
+        {
+            DevelopmentDeletionEnrollment.Initialize(root, isDevelopment: true);
+            await using var database = await IsolatedDatabase.CreateAsync(fixture);
+            var db = database.Context;
+            using var enrollment = DevelopmentDeletionEnrollment.OpenExclusiveHost(root, isDevelopment: true);
+            var (_, organization, _, _) = await SeedOwnerAsync(db);
+            var (user, issuer, subject) = await SeedMemberAsync(db, organization);
+            var provider = new FakeProvider { FailOnCall = 1 };
+            var operation = Guid.NewGuid();
+            var coordinator = Create(db, provider, enrollment.JournalPath);
+            await coordinator.PrepareAsync(operation, user, issuer, subject, "test", CancellationToken.None);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                coordinator.RetryAsync(operation, user, "test", CancellationToken.None));
+
+            var local = ProviderDeletionAttemptCoordinator.CreateForDevelopment(db.Database.GetConnectionString()!, enrollment);
+            var attempt = Assert.Single(await local.ListPendingAsync(CancellationToken.None));
+            await local.ResolveAsync(operation, attempt.AttemptId, "verified terminal", CancellationToken.None);
+            Assert.Empty(await local.ListPendingAsync(CancellationToken.None));
+            enrollment.Dispose();
+            await Assert.ThrowsAsync<InvalidOperationException>(() => local.ListPendingAsync(CancellationToken.None));
+            Assert.Throws<InvalidOperationException>(() =>
+                ProviderDeletionAttemptCoordinator.CreateForDevelopment(db.Database.GetConnectionString()!, enrollment));
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
+    /// <summary>Does not dispatch a provider request when recovery evidence changes during attempt recording.</summary>
+    [Fact]
+    public async Task GenerationChangeDuringAttemptRecordingPreventsProviderCall()
+    {
+        var path = NewJournal();
+        try
+        {
+            await using var database = await IsolatedDatabase.CreateAsync(fixture);
+            var db = database.Context;
+            var (_, organization, _, _) = await SeedOwnerAsync(db);
+            var (user, issuer, subject) = await SeedMemberAsync(db, organization);
+            var provider = new FakeProvider();
+            var operation = Guid.NewGuid();
+            await Create(db, provider, path).PrepareAsync(operation, user, issuer, subject, "test", CancellationToken.None);
+            var local = new LocalDeletionJournal(path);
+            var coordinator = new AccountDeletionCoordinator(db, db, db, provider, path,
+                evidenceJournal: new GenerationChangingAttemptJournal(local));
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                coordinator.RetryAsync(operation, user, "test", CancellationToken.None));
+
+            Assert.Empty(provider.Calls);
+            Assert.True(Assert.Single(local.ReadProviderAttempts()).IsPending);
+        }
+        finally
+        {
+            DeleteJournal(path);
+            File.Delete(path + ".generation");
+        }
     }
 
     /// <summary>A cancelled in-flight provider call remains uncertain and cannot be retried automatically.</summary>
@@ -1021,6 +1124,27 @@ public sealed class AccountDeletionCoordinatorTests(DatabaseFixture fixture)
         public IReadOnlyList<ProviderDeletionAttempt> ReadProviderAttempts() => inner.ReadProviderAttempts();
         public void BeginProviderAttempt(Guid attemptId, Guid operationId) => inner.BeginProviderAttempt(attemptId, operationId);
         public void CompleteProviderAttempt(Guid attemptId, Guid operationId) => throw new IOException("Evidence unavailable.");
+        public void ResolveProviderAttempt(Guid attemptId, Guid operationId) => throw new IOException("Evidence unavailable.");
+    }
+
+    private sealed class GenerationChangingAttemptJournal(IDeletionJournal inner) : IDeletionJournal
+    {
+        public void EnsureReady() => inner.EnsureReady();
+        public long GetRecoveryGeneration() => inner.GetRecoveryGeneration();
+        public long AdvanceRecoveryGeneration() => inner.AdvanceRecoveryGeneration();
+        public Task<IDisposable> AcquireLockAsync(CancellationToken cancellationToken) => inner.AcquireLockAsync(cancellationToken);
+        public IReadOnlyList<LocalDeletionOperation> Read() => inner.Read();
+        public void Begin(Guid operationId, string kind, Guid resourceId) => inner.Begin(operationId, kind, resourceId);
+        public void Commit(Guid operationId, string kind, Guid resourceId) => inner.Commit(operationId, kind, resourceId);
+        public void Cancel(Guid operationId, string kind, Guid resourceId) => inner.Cancel(operationId, kind, resourceId);
+        public IReadOnlyList<ProviderDeletionAttempt> ReadProviderAttempts() => inner.ReadProviderAttempts();
+        public void BeginProviderAttempt(Guid attemptId, Guid operationId)
+        {
+            inner.BeginProviderAttempt(attemptId, operationId);
+            inner.AdvanceRecoveryGeneration();
+        }
+        public void CompleteProviderAttempt(Guid attemptId, Guid operationId) => inner.CompleteProviderAttempt(attemptId, operationId);
+        public void ResolveProviderAttempt(Guid attemptId, Guid operationId) => inner.ResolveProviderAttempt(attemptId, operationId);
     }
 
     private sealed class FakeProvider : IIdentityDeletionProvider
