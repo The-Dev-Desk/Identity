@@ -1,4 +1,7 @@
+using Azure.Core;
+using Azure.Core.Pipeline;
 using Azure.Storage.Blobs;
+using Identity.Infrastructure.Images;
 using Identity.Infrastructure.Persistence.Auditing;
 using Identity.Infrastructure.Persistence.Database;
 using Identity.Infrastructure.Persistence.Operations;
@@ -73,6 +76,60 @@ public sealed class OrganizationDeletionCoordinatorTests(DatabaseFixture fixture
             Assert.Empty(journal.Read());
             Assert.Single(journal.ReadHolds());
             Assert.True(await db.Organizations.AnyAsync(x => x.Id == organization));
+        }
+        finally { DeleteJournal(path); }
+    }
+
+    /// <summary>Stops organization deletion when external evidence changes during image cleanup.</summary>
+    /// <param name="placeHold">Whether to place a hold instead of advancing the recovery generation.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ChangedExternalEvidenceStopsOrganizationPurge(bool placeHold)
+    {
+        var path = NewJournal();
+        await using var azurite = new AzuriteBuilder(
+            "mcr.microsoft.com/azure-storage/azurite:3.38.0@sha256:c26024d62bf4a5b88a40968afd217234c00e1fc9a4790dc6105d1ca7979f6eec")
+            .WithCommand("--disableTelemetry")
+            .Build();
+        try
+        {
+            await azurite.StartAsync();
+            var container = new BlobContainerClient(azurite.GetConnectionString(), "deletion-evidence");
+            await container.CreateAsync();
+            var control = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control");
+            await control.CreateAsync();
+            var journal = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
+            await using var database = await IsolatedDatabase.CreateAsync(fixture);
+            var db = database.Context;
+            var (organization, _) = await SeedAsync(db);
+            var callbackCount = 0;
+            var options = new BlobClientOptions();
+            options.AddPolicy(new AfterImageClearPolicy(() =>
+            {
+                callbackCount++;
+                if (placeHold)
+                    journal.PlaceHold(Guid.NewGuid(), "organization", organization);
+                else
+                    journal.AdvanceRecoveryGeneration();
+            }), HttpPipelinePosition.PerCall);
+            var images = new BlobContainerClient(azurite.GetConnectionString(), "images", options);
+            await images.CreateAsync();
+            var imageCleanup = new OrganizationImagePurge(
+                new SqlImagePurgeStore(db, ImageOwnerKind.Organization), new ImageBlobStore(images));
+            var operation = Guid.NewGuid();
+            var coordinator = new OrganizationDeletionCoordinator(
+                db, TimeProvider.System, path, imageCleanup: imageCleanup, evidenceJournal: journal);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                coordinator.DeleteAsync(operation, organization, 1, CancellationToken.None));
+
+            Assert.Equal(1, callbackCount);
+            Assert.Equal("pending", Assert.Single(journal.Read()).Phase);
+            Assert.True(await db.Organizations.AnyAsync(x => x.Id == organization));
+            Assert.True(await db.Memberships.AnyAsync(x => x.OrganizationId == organization));
+            Assert.False(await db.Set<Identity.Infrastructure.Persistence.Entities.OrganizationDeletionMarker>()
+                .AnyAsync(x => x.OperationId == operation));
         }
         finally { DeleteJournal(path); }
     }
@@ -422,6 +479,18 @@ public sealed class OrganizationDeletionCoordinatorTests(DatabaseFixture fixture
         {
             cancellation.Cancel();
             return DateTimeOffset.UtcNow;
+        }
+    }
+
+    private sealed class AfterImageClearPolicy(Action callback) : HttpPipelineSynchronousPolicy
+    {
+        public override void OnReceivedResponse(HttpMessage message)
+        {
+            if (message.Request.Method == RequestMethod.Put &&
+                message.Request.Headers.TryGetValue("x-ms-lease-id", out _) &&
+                message.Request.Headers.TryGetValue("x-ms-blob-type", out _) &&
+                message.Response.Status is >= 200 and < 300)
+                callback();
         }
     }
 

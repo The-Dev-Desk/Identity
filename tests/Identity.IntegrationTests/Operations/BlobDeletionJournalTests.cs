@@ -68,19 +68,19 @@ public sealed class BlobDeletionJournalTests
         Assert.Throws<InvalidDataException>(() => journal.Begin(operation, "user", Guid.NewGuid()));
     }
 
-    /// <summary>Refuses an evidence container without a configured immutability policy.</summary>
-    [Fact]
-    public async Task MissingImmutabilityPolicyFailsClosed()
+    /// <summary>Refuses either evidence container when its immutability policy is missing despite an active legal hold.</summary>
+    /// <param name="missingOnControl">Whether the control container lacks the policy.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MissingImmutabilityPolicyFailsClosed(bool missingOnControl)
     {
-        await using var azurite = new AzuriteBuilder(AzuriteImage).Build();
-        await azurite.StartAsync();
-        var container = new BlobContainerClient(azurite.GetConnectionString(), "deletion-evidence");
-        await container.CreateAsync();
-        var control = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control");
-        await control.CreateAsync();
-        var journal = new BlobDeletionJournal(new(container, control), 365);
+        var deletions = new LegalHoldContainer("deletion-evidence") { HasImmutabilityPolicy = missingOnControl };
+        var control = new LegalHoldContainer("deletion-control") { HasLegalHold = true, HasImmutabilityPolicy = !missingOnControl };
+        var journal = new BlobDeletionJournal(new(deletions, control), 365);
 
-        Assert.Throws<InvalidOperationException>(() => journal.Read());
+        var error = Assert.Throws<InvalidOperationException>(journal.EnsureReady);
+        Assert.Contains("no immutability policy", error.Message);
     }
 
     /// <summary>Keeps holds active until a release has been separately requested and confirmed.</summary>
@@ -139,12 +139,13 @@ public sealed class BlobDeletionJournalTests
     {
         public override Uri Uri { get; } = new($"https://example.invalid/{name}");
         public bool? HasLegalHold { get; set; }
+        public bool? HasImmutabilityPolicy { get; set; } = true;
 
         public override Response<BlobContainerProperties> GetProperties(
             BlobRequestConditions? conditions = null, CancellationToken cancellationToken = default) =>
             Response.FromValue(BlobsModelFactory.BlobContainerProperties(default, default,
                 leaseStatus: null, leaseState: null, leaseDuration: null, publicAccess: null,
-                hasImmutabilityPolicy: true, hasLegalHold: HasLegalHold, metadata: new Dictionary<string, string>()),
+                hasImmutabilityPolicy: HasImmutabilityPolicy, hasLegalHold: HasLegalHold, metadata: new Dictionary<string, string>()),
                 new TestResponse());
 
         public override BlobClient GetBlobClient(string blobName) => new RetentionProbe();
