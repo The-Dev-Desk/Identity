@@ -51,7 +51,10 @@ storage and operator recovery behavior in the isolated rehearsal.
 1. Run `--prepare-deletion-restore`. It appends a new generation to the immutable
    external evidence and synchronizes SQL while holding the recovery barrier. The
    command waits for in-flight deletion operations to release the barrier; do not
-   continue if it fails.
+   continue if it fails. Preparation refuses to advance while any account or
+   organization deletion evidence remains pending. Investigate and reconcile
+   pending operations using the approved recovery procedure; do not cancel
+   evidence merely to make preparation succeed.
 2. Stop or scale every API and worker revision to zero. Keep them stopped through
    restore and reconciliation. Do not rely on a local process lock to coordinate
    hosts running on separate machines.
