@@ -418,13 +418,13 @@ public sealed class AccountDeletionCoordinatorTests(DatabaseFixture fixture)
         finally { DeleteJournal(path); }
     }
 
-    /// <summary>Retries every linked provider identity after a partial failure and leaves the guard closed until local completion.</summary>
+    /// <summary>Blocks retries after an uncertain provider response until an operator records a verified resolution.</summary>
     /// <param name="unavailable">Whether the provider reports unavailability instead of another failure.</param>
     /// <returns>A task representing the asynchronous operation.</returns>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task PartialProviderFailureIsRetryableAfterRestart(bool unavailable)
+    public async Task PartialProviderFailureRequiresResolutionAfterRestart(bool unavailable)
     {
         var path = NewJournal();
         try
@@ -458,6 +458,69 @@ public sealed class AccountDeletionCoordinatorTests(DatabaseFixture fixture)
             await Assert.ThrowsAsync<InvalidOperationException>(() => guard.EnsureSafeAsync(CancellationToken.None));
 
             var restarted = Create(db, provider, path);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                restarted.RetryAsync(operation, user, "test", CancellationToken.None));
+            Assert.Equal(2, provider.Calls.Count);
+            var journal = new LocalDeletionJournal(path);
+            var recovery = new DeletionRecoveryGenerationCoordinator(db.Database.GetConnectionString()!, journal, skipValidation: true);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => recovery.PrepareRestoreAsync(CancellationToken.None));
+            var operatorCoordinator = new ProviderDeletionAttemptCoordinator(db.Database.GetConnectionString()!, journal, skipValidation: true);
+            var attempt = Assert.Single(await operatorCoordinator.ListPendingAsync(CancellationToken.None));
+            Assert.Equal(operation, attempt.OperationId);
+            await db.Database.ExecuteSqlRawAsync("""
+                CREATE USER provider_resolution_operator_test WITHOUT LOGIN;
+                CREATE USER provider_resolution_runtime_test WITHOUT LOGIN;
+                ALTER ROLE DeletionRecoveryOperator ADD MEMBER provider_resolution_operator_test;
+                ALTER ROLE AccountDeletionRuntime ADD MEMBER provider_resolution_runtime_test;
+                """);
+            foreach (var (sqlUser, allowed) in new[]
+                { ("provider_resolution_operator_test", true), ("provider_resolution_runtime_test", false) })
+            {
+                var connectionString = new SqlConnectionStringBuilder(db.Database.GetConnectionString()) { Pooling = false };
+                await using var restricted = new SqlConnection(connectionString.ConnectionString);
+                await restricted.OpenAsync();
+                await using var command = restricted.CreateCommand();
+                command.CommandText = $"EXECUTE AS USER = '{sqlUser}'";
+                await command.ExecuteNonQueryAsync();
+                if (allowed)
+                {
+                    command.CommandText = "EXEC dbo.usp_AcquireDeletionRecoveryBarrier";
+                    Assert.Equal(true, await command.ExecuteScalarAsync());
+                }
+                command.CommandText = "EXEC dbo.usp_AssertProviderDeletionResolutionAccess";
+                if (allowed)
+                    Assert.Equal(true, await command.ExecuteScalarAsync());
+                else
+                    Assert.Equal(229, (await Assert.ThrowsAsync<SqlException>(() => command.ExecuteScalarAsync())).Number);
+                command.CommandText = "EXEC dbo.usp_RecordProviderDeletionResolution @OperationId, @AttemptId, @Reason";
+                command.Parameters.AddWithValue("@OperationId", operation);
+                command.Parameters.AddWithValue("@AttemptId", Guid.NewGuid());
+                command.Parameters.AddWithValue("@Reason", "verified terminal");
+                if (allowed)
+                    await command.ExecuteNonQueryAsync();
+                else
+                    Assert.Equal(229, (await Assert.ThrowsAsync<SqlException>(() => command.ExecuteNonQueryAsync())).Number);
+            }
+            await Assert.ThrowsAsync<ArgumentException>(() =>
+                operatorCoordinator.ResolveAsync(operation, attempt.AttemptId, " ", CancellationToken.None));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                operatorCoordinator.ResolveAsync(operation, Guid.NewGuid(), "verified terminal", CancellationToken.None));
+            await db.Database.ExecuteSqlRawAsync("UPDATE dbo.DeletionRecoveryState SET Generation = 1 WHERE Id = 1");
+            await Assert.ThrowsAsync<SqlException>(() =>
+                operatorCoordinator.ResolveAsync(operation, attempt.AttemptId, "verified terminal", CancellationToken.None));
+            Assert.Single(journal.ReadProviderAttempts(), item => item.IsPending);
+            await db.Database.ExecuteSqlRawAsync("UPDATE dbo.DeletionRecoveryState SET Generation = 0 WHERE Id = 1");
+            var failingCoordinator = new ProviderDeletionAttemptCoordinator(db.Database.GetConnectionString()!,
+                new FailingProviderResolutionJournal(journal), skipValidation: true);
+            await Assert.ThrowsAsync<IOException>(() =>
+                failingCoordinator.ResolveAsync(operation, attempt.AttemptId, "verified terminal", CancellationToken.None));
+            Assert.Single(await operatorCoordinator.ListPendingAsync(CancellationToken.None));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                restarted.RetryAsync(operation, user, "test", CancellationToken.None));
+            await operatorCoordinator.ResolveAsync(operation, attempt.AttemptId, "verified terminal", CancellationToken.None);
+            Assert.Empty(await operatorCoordinator.ListPendingAsync(CancellationToken.None));
+            Assert.Equal(2, await db.AuditRecords.CountAsync(record =>
+                record.Action == "provider.deletion.resolution_attested" && record.TargetId == attempt.AttemptId.ToString()));
             await restarted.RetryAsync(operation, user, "test", CancellationToken.None);
             Assert.Empty(provider.Existing);
             Assert.Equal(4, provider.Calls.Count);
@@ -503,7 +566,41 @@ public sealed class AccountDeletionCoordinatorTests(DatabaseFixture fixture)
         finally { DeleteJournal(path); }
     }
 
-    /// <summary>A bounded batch advances past failed requests and retries them after the cursor wraps.</summary>
+    /// <summary>A cancelled in-flight provider call remains uncertain and cannot be retried automatically.</summary>
+    [Fact]
+    public async Task CancelledInFlightProviderRequestRequiresResolution()
+    {
+        var path = NewJournal();
+        try
+        {
+            await using var database = await IsolatedDatabase.CreateAsync(fixture);
+            var db = database.Context;
+            var (_, organization, _, _) = await SeedOwnerAsync(db);
+            var (user, issuer, subject) = await SeedMemberAsync(db, organization);
+            using var cancelled = new CancellationTokenSource();
+            var provider = new FakeProvider
+            {
+                OnDeleteWithCancellation = token =>
+                {
+                    cancelled.Cancel();
+                    token.ThrowIfCancellationRequested();
+                    return Task.CompletedTask;
+                }
+            };
+            var operation = Guid.NewGuid();
+            var coordinator = Create(db, provider, path);
+            await coordinator.PrepareAsync(operation, user, issuer, subject, "test", CancellationToken.None);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                coordinator.RetryAsync(operation, user, "test", cancelled.Token));
+            Assert.True(Assert.Single(new LocalDeletionJournal(path).ReadProviderAttempts()).IsPending);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                Create(db, provider, path).RetryAsync(operation, user, "test", CancellationToken.None));
+            Assert.Single(provider.Calls);
+        }
+        finally { DeleteJournal(path); }
+    }
+
+    /// <summary>A bounded batch advances past failed requests without retrying an uncertain request until resolution.</summary>
     /// <param name="unavailable">Whether the provider reports unavailability instead of another failure.</param>
     /// <returns>A task representing the asynchronous operation.</returns>
     [Theory]
@@ -536,6 +633,13 @@ public sealed class AccountDeletionCoordinatorTests(DatabaseFixture fixture)
             Assert.Equal(0, second.Failed);
             Assert.Null(second.NextCursor);
             var retry = await processor.ProcessBatchAsync(null, 2, TimeSpan.FromSeconds(10), CancellationToken.None);
+            Assert.Equal(1, retry.Attempted);
+            Assert.Equal(1, retry.Failed);
+            var journal = new LocalDeletionJournal(path);
+            var operatorCoordinator = new ProviderDeletionAttemptCoordinator(db.Database.GetConnectionString()!, journal, skipValidation: true);
+            var attempt = Assert.Single(await operatorCoordinator.ListPendingAsync(CancellationToken.None));
+            await operatorCoordinator.ResolveAsync(attempt.OperationId, attempt.AttemptId, "verified terminal", CancellationToken.None);
+            retry = await processor.ProcessBatchAsync(null, 2, TimeSpan.FromSeconds(10), CancellationToken.None);
             Assert.Equal(1, retry.Attempted);
             Assert.Equal(0, retry.Failed);
             Assert.Empty(provider.Existing);
@@ -902,6 +1006,21 @@ public sealed class AccountDeletionCoordinatorTests(DatabaseFixture fixture)
         db.ExternalIdentities.Add(new ExternalIdentity { Id = Guid.NewGuid(), UserId = user, Issuer = issuer, Subject = subject });
         await db.SaveChangesAsync();
         return (user, issuer, subject);
+    }
+
+    private sealed class FailingProviderResolutionJournal(IDeletionJournal inner) : IDeletionJournal
+    {
+        public void EnsureReady() => inner.EnsureReady();
+        public long GetRecoveryGeneration() => inner.GetRecoveryGeneration();
+        public long AdvanceRecoveryGeneration() => inner.AdvanceRecoveryGeneration();
+        public Task<IDisposable> AcquireLockAsync(CancellationToken cancellationToken) => inner.AcquireLockAsync(cancellationToken);
+        public IReadOnlyList<LocalDeletionOperation> Read() => inner.Read();
+        public void Begin(Guid operationId, string kind, Guid resourceId) => inner.Begin(operationId, kind, resourceId);
+        public void Commit(Guid operationId, string kind, Guid resourceId) => inner.Commit(operationId, kind, resourceId);
+        public void Cancel(Guid operationId, string kind, Guid resourceId) => inner.Cancel(operationId, kind, resourceId);
+        public IReadOnlyList<ProviderDeletionAttempt> ReadProviderAttempts() => inner.ReadProviderAttempts();
+        public void BeginProviderAttempt(Guid attemptId, Guid operationId) => inner.BeginProviderAttempt(attemptId, operationId);
+        public void CompleteProviderAttempt(Guid attemptId, Guid operationId) => throw new IOException("Evidence unavailable.");
     }
 
     private sealed class FakeProvider : IIdentityDeletionProvider

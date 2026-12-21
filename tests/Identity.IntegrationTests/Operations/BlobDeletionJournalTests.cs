@@ -69,6 +69,60 @@ public sealed class BlobDeletionJournalTests
         Assert.Throws<InvalidDataException>(() => journal.Begin(operation, "user", Guid.NewGuid()));
     }
 
+    /// <summary>Shares unresolved provider request evidence across clients and blocks unsafe parent transitions.</summary>
+    [Fact]
+    public async Task ProviderAttemptsBlockParentUntilResolved()
+    {
+        await using var azurite = new AzuriteBuilder(AzuriteImage).Build();
+        await azurite.StartAsync();
+        var container = new BlobContainerClient(azurite.GetConnectionString(), "deletion-evidence");
+        await container.CreateAsync();
+        var control = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control");
+        await control.CreateAsync();
+        var first = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
+        var second = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
+        first.InitializeCoordinationLock();
+        var operation = Guid.NewGuid();
+        var user = Guid.NewGuid();
+        var attempt = Guid.NewGuid();
+        using (await first.AcquireLockAsync(CancellationToken.None))
+        {
+            Assert.Throws<InvalidOperationException>(() => first.BeginProviderAttempt(attempt, operation));
+            first.Begin(operation, "user", user);
+            first.BeginProviderAttempt(attempt, operation);
+        }
+        using (await second.AcquireLockAsync(CancellationToken.None))
+        {
+            Assert.True(Assert.Single(second.ReadProviderAttempts()).IsPending);
+            Assert.Throws<InvalidOperationException>(() => second.BeginProviderAttempt(Guid.NewGuid(), operation));
+            Assert.Throws<InvalidOperationException>(() => second.Commit(operation, "user", user));
+            Assert.Throws<InvalidOperationException>(() => second.Cancel(operation, "user", user));
+            second.CompleteProviderAttempt(attempt, operation);
+            Assert.Throws<InvalidOperationException>(() => second.Cancel(operation, "user", user));
+            second.Commit(operation, "user", user);
+        }
+        using (await first.AcquireLockAsync(CancellationToken.None))
+        {
+            Assert.False(Assert.Single(first.ReadProviderAttempts()).IsPending);
+            Assert.Equal("committed", Assert.Single(first.Read()).Phase);
+        }
+    }
+
+    /// <summary>Rejects orphaned, cancelled, conflicting, and concurrently pending provider attempts.</summary>
+    [Fact]
+    public void InvalidProviderAttemptRelationshipsFailClosed()
+    {
+        var operation = Guid.NewGuid();
+        var attempt = new LocalDeletionOperation(Guid.NewGuid(), "provider", operation, "pending");
+        Assert.Throws<InvalidDataException>(() => ProviderDeletionAttemptEvidence.Validate([attempt]));
+        var parent = new LocalDeletionOperation(operation, "user", Guid.NewGuid(), "pending");
+        Assert.Throws<InvalidDataException>(() => ProviderDeletionAttemptEvidence.Validate([parent with { Phase = "cancelled" }, attempt]));
+        Assert.Throws<InvalidDataException>(() => ProviderDeletionAttemptEvidence.Validate([parent, attempt with { Phase = "cancelled" }]));
+        Assert.Throws<InvalidDataException>(() => ProviderDeletionAttemptEvidence.Validate([parent with { Phase = "committed" }, attempt]));
+        Assert.Throws<InvalidDataException>(() => ProviderDeletionAttemptEvidence.Validate(
+            [parent, attempt, attempt with { OperationId = Guid.NewGuid() }]));
+    }
+
     /// <summary>Serializes independent journal instances until the holder releases its shared lock.</summary>
     [Fact]
     public async Task SharedLockSerializesJournalInstances()
