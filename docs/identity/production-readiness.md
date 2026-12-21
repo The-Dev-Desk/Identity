@@ -325,8 +325,11 @@ For example, after independently verifying the subscription and target:
 az storage container legal-hold set --resource-group <resource-group> --account-name <storage-account> --container-name deletion-control --tags identitycontrol
 ```
 
-Wait at least 35 seconds for policy activation; verify the hold and configure
-independent alerts for its removal. Do not clear it while any host is running
+Wait at least 35 seconds for policy activation and verify the hold. When
+`operations_alert` is configured, Terraform also creates a resource-group
+activity-log alert for attempts to clear any container legal hold, including
+failed attempts; verify event matching and delivery in the target environment.
+Do not clear the control hold while any host is running
 or a hold is active or unreconciled. Clearing and eventual cleanup require a
 separately reviewed procedure and legal/privacy approval. Then initialize and
 verify both retention policies with

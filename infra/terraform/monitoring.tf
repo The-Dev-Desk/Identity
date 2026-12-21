@@ -1,3 +1,22 @@
+resource "azurerm_monitor_activity_log_alert" "evidence_legal_hold" {
+  count               = var.deletion_evidence_enabled && var.operations_alert != null ? 1 : 0
+  name                = "${local.resource_prefix}-evidence-legal-hold"
+  resource_group_name = var.resource_group_name
+  location            = "global"
+  scopes              = ["/subscriptions/${var.subscription_id}/resourceGroups/${var.resource_group_name}"]
+  description         = "A container legal hold was cleared or a clear was attempted in the resource group."
+  enabled             = true
+
+  criteria {
+    category       = "Administrative"
+    operation_name = "Microsoft.Storage/storageAccounts/blobServices/containers/clearLegalHold/action"
+  }
+
+  action {
+    action_group_id = var.operations_alert.action_group_id
+  }
+}
+
 resource "azurerm_monitor_scheduled_query_rules_alert_v2" "security_failures" {
   count                   = local.deploy_apps && var.security_alert != null ? 1 : 0
   name                    = "${local.resource_prefix}-security-failures"

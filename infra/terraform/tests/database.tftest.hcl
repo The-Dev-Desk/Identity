@@ -198,7 +198,8 @@ run "deletion_evidence_is_disabled_by_default" {
       length(azurerm_role_assignment.deletion_evidence_operator) == 0 &&
       length(azurerm_role_assignment.deletion_control_api) == 0 &&
       length(azurerm_role_assignment.deletion_control_worker) == 0 &&
-      length(azurerm_role_assignment.deletion_control_operator) == 0
+      length(azurerm_role_assignment.deletion_control_operator) == 0 &&
+      length(azurerm_monitor_activity_log_alert.evidence_legal_hold) == 0
     )
     error_message = "Deletion evidence must not add storage or permissions unless explicitly enabled."
   }
@@ -258,6 +259,13 @@ run "deletion_evidence_uses_locked_storage_and_operator_access" {
     worker = {
       database_secret_name    = "worker-db"
       database_secret_version = "33333333333333333333333333333333"
+      monitoring_enabled      = true
+    }
+    operations_alert = {
+      action_group_id       = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.Insights/actionGroups/example-ops"
+      health_window_minutes = 15
+      backlog_age_seconds   = 300
+      failure_threshold     = 1
     }
     development_registry = {
       server                  = "ghcr.io"
@@ -293,6 +301,12 @@ run "deletion_evidence_uses_locked_storage_and_operator_access" {
       azurerm_role_assignment.deletion_control_operator[0].scope == azurerm_storage_container.deletion_control[0].id &&
       azurerm_role_assignment.deletion_control_operator[0].role_definition_name == "Storage Blob Data Contributor" &&
       azurerm_role_assignment.deletion_control_operator[0].principal_id == var.deletion_evidence_operator_object_id &&
+      length(azurerm_monitor_activity_log_alert.evidence_legal_hold) == 1 &&
+      azurerm_monitor_activity_log_alert.evidence_legal_hold[0].enabled &&
+      contains(azurerm_monitor_activity_log_alert.evidence_legal_hold[0].scopes, "/subscriptions/${var.subscription_id}/resourceGroups/${var.resource_group_name}") &&
+      azurerm_monitor_activity_log_alert.evidence_legal_hold[0].criteria[0].category == "Administrative" &&
+      azurerm_monitor_activity_log_alert.evidence_legal_hold[0].criteria[0].operation_name == "Microsoft.Storage/storageAccounts/blobServices/containers/clearLegalHold/action" &&
+      azurerm_monitor_activity_log_alert.evidence_legal_hold[0].action[0].action_group_id == var.operations_alert.action_group_id &&
       azurerm_role_assignment.deletion_evidence_api[0].scope == azurerm_storage_container.deletion_evidence[0].id &&
       azurerm_role_assignment.deletion_evidence_worker[0].scope == azurerm_storage_container.deletion_evidence[0].id &&
       azurerm_role_assignment.deletion_evidence_operator[0].scope == azurerm_storage_container.deletion_evidence[0].id &&
@@ -597,6 +611,7 @@ run "worker_operations_alerts_cover_health_backlog_and_delivery_failures" {
       length(azurerm_monitor_scheduled_query_rules_alert_v2.worker_health) == 1 &&
       azurerm_monitor_scheduled_query_rules_alert_v2.worker_health[0].window_duration == "PT15M" &&
       strcontains(azurerm_monitor_scheduled_query_rules_alert_v2.worker_health[0].criteria[0].query, "Queue ") &&
+      length(azurerm_monitor_activity_log_alert.evidence_legal_hold) == 0 &&
       length(azurerm_monitor_scheduled_query_rules_alert_v2.worker_backlog) == 1 &&
       strcontains(azurerm_monitor_scheduled_query_rules_alert_v2.worker_backlog[0].criteria[0].query, "OldestDueSeconds >= 300") &&
       length(azurerm_monitor_scheduled_query_rules_alert_v2.worker_failures) == 1 &&
