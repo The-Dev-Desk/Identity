@@ -11,6 +11,10 @@ organization deletion acquire the SQL recovery barrier and verify their configur
 generation before making changes. The barrier serializes generation updates with
 in-flight deletion operations. A host configured with an older generation fails
 closed rather than resuming deletion after recovery.
+Development deletion also rechecks external hold evidence and the recovery
+generation between its SQL, image, and provider steps. A check cannot cancel or
+fence an external request already sent; the coordinated shutdown and recovery
+rehearsal are still required.
 
 The operator commands `--prepare-deletion-restore` and
 `--synchronize-deletion-recovery-generation` read
@@ -56,6 +60,14 @@ starting evidence-enabled hosts.
 8. Verify sign-in, authorization, deletion state, Blob state, and audit evidence.
    Record measured recovery time and data-loss window; the documented RTO/RPO remain
    targets until a rehearsal demonstrates them.
+
+If preparation fails, its external generation may already have advanced even
+though SQL was not updated. Do not retry the restore or restart hosts. Stop all
+hosts, account for in-flight external requests, and verify that the operator
+connection targets the intended SQL database and current evidence containers.
+Run `--synchronize-deletion-recovery-generation`, then rerun
+`--prepare-deletion-restore` before proceeding. If synchronization fails, stop
+and investigate; never roll back or replace the external generation history.
 
 Do not perform a restore while application hosts are active. The generation fence
 protects deletion operations, while the maintenance window and stopped revisions

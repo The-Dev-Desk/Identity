@@ -1,3 +1,5 @@
+using Azure;
+using Azure.Core;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
 using Identity.Infrastructure.Persistence.Operations;
@@ -18,6 +20,23 @@ public sealed class BlobDeletionJournalTests
     {
         var container = new BlobContainerClient("UseDevelopmentStorage=true", "deletion-evidence");
         Assert.Throws<ArgumentException>(() => new DeletionEvidenceContainers(container, container));
+    }
+
+    /// <summary>Fails closed when indefinite control-evidence protection is missing or removed.</summary>
+    [Fact]
+    public void ControlEvidenceRequiresActiveLegalHold()
+    {
+        var deletions = new LegalHoldContainer("deletion-evidence") { HasLegalHold = false };
+        var control = new LegalHoldContainer("deletion-control") { HasLegalHold = false };
+        var journal = new BlobDeletionJournal(new(deletions, control), 120);
+        Assert.Throws<InvalidOperationException>(journal.EnsureReady);
+        control.HasLegalHold = true;
+        journal.EnsureReady();
+
+        control.HasLegalHold = false;
+        Assert.Throws<InvalidOperationException>(journal.EnsureReady);
+        control.HasLegalHold = null;
+        Assert.Throws<InvalidOperationException>(journal.EnsureReady);
     }
 
     /// <summary>Records create-only transitions and rejects missing, conflicting, or changed operations.</summary>
@@ -49,19 +68,19 @@ public sealed class BlobDeletionJournalTests
         Assert.Throws<InvalidDataException>(() => journal.Begin(operation, "user", Guid.NewGuid()));
     }
 
-    /// <summary>Refuses an evidence container without a configured immutability policy.</summary>
-    [Fact]
-    public async Task MissingImmutabilityPolicyFailsClosed()
+    /// <summary>Refuses either evidence container when its immutability policy is missing despite an active legal hold.</summary>
+    /// <param name="missingOnControl">Whether the control container lacks the policy.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MissingImmutabilityPolicyFailsClosed(bool missingOnControl)
     {
-        await using var azurite = new AzuriteBuilder(AzuriteImage).Build();
-        await azurite.StartAsync();
-        var container = new BlobContainerClient(azurite.GetConnectionString(), "deletion-evidence");
-        await container.CreateAsync();
-        var control = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control");
-        await control.CreateAsync();
-        var journal = new BlobDeletionJournal(new(container, control), 365);
+        var deletions = new LegalHoldContainer("deletion-evidence") { HasImmutabilityPolicy = missingOnControl };
+        var control = new LegalHoldContainer("deletion-control") { HasLegalHold = true, HasImmutabilityPolicy = !missingOnControl };
+        var journal = new BlobDeletionJournal(new(deletions, control), 365);
 
-        Assert.Throws<InvalidOperationException>(() => journal.Read());
+        var error = Assert.Throws<InvalidOperationException>(journal.EnsureReady);
+        Assert.Contains("no immutability policy", error.Message);
     }
 
     /// <summary>Keeps holds active until a release has been separately requested and confirmed.</summary>
@@ -114,5 +133,53 @@ public sealed class BlobDeletionJournalTests
         Assert.Empty(container.GetBlobs(BlobTraits.None, BlobStates.None, "control/recovery-generation/", CancellationToken.None));
         Assert.Equal(2, control.GetBlobs(
             BlobTraits.None, BlobStates.None, "control/recovery-generation/", CancellationToken.None).Count());
+    }
+
+    private sealed class LegalHoldContainer(string name) : BlobContainerClient
+    {
+        public override Uri Uri { get; } = new($"https://example.invalid/{name}");
+        public bool? HasLegalHold { get; set; }
+        public bool? HasImmutabilityPolicy { get; set; } = true;
+
+        public override Response<BlobContainerProperties> GetProperties(
+            BlobRequestConditions? conditions = null, CancellationToken cancellationToken = default) =>
+            Response.FromValue(BlobsModelFactory.BlobContainerProperties(default, default,
+                leaseStatus: null, leaseState: null, leaseDuration: null, publicAccess: null,
+                hasImmutabilityPolicy: HasImmutabilityPolicy, hasLegalHold: HasLegalHold, metadata: new Dictionary<string, string>()),
+                new TestResponse());
+
+        public override BlobClient GetBlobClient(string blobName) => new RetentionProbe();
+    }
+
+    private sealed class RetentionProbe : BlobClient
+    {
+        public override Response<BlobContentInfo> Upload(
+            BinaryData content, BlobUploadOptions options, CancellationToken cancellationToken = default) =>
+            throw new RequestFailedException(409, "Existing probe", "BlobAlreadyExists", null);
+
+        public override Response<BlobProperties> GetProperties(
+            BlobRequestConditions? conditions = null, CancellationToken cancellationToken = default)
+        {
+            var created = DateTimeOffset.UtcNow;
+            return Response.FromValue(BlobsModelFactory.BlobProperties(createdOn: created,
+                immutabilityPolicy: new BlobImmutabilityPolicy
+                {
+                    ExpiresOn = created.AddDays(365),
+                    PolicyMode = BlobImmutabilityPolicyMode.Locked
+                }), new TestResponse());
+        }
+    }
+
+    private sealed class TestResponse : Response
+    {
+        public override int Status => 200;
+        public override string ReasonPhrase => "OK";
+        public override Stream? ContentStream { get; set; }
+        public override string ClientRequestId { get; set; } = "";
+        public override void Dispose() { }
+        protected override bool ContainsHeader(string name) => false;
+        protected override IEnumerable<HttpHeader> EnumerateHeaders() => [];
+        protected override bool TryGetHeader(string name, out string value) { value = ""; return false; }
+        protected override bool TryGetHeaderValues(string name, out IEnumerable<string> values) { values = []; return false; }
     }
 }

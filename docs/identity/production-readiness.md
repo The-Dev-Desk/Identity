@@ -293,7 +293,10 @@ resources when enabled. API and worker identities can write deletion evidence
 but can only read hold and recovery-generation evidence. Check for inherited
 roles that grant broader access; scoped Terraform assignments alone cannot
 prove isolation. When enabled, hosts validate both locked policies and the
-configured retention at startup. No infrastructure has been applied.
+configured retention at startup and require an active container-level Azure
+legal hold on control evidence for every evidence operation. This conservative
+hold also retains released-hold and recovery-generation evidence until a
+reviewed cleanup mechanism exists. No infrastructure has been applied.
 
 The one-shot Worker commands `--place-audit-hold`, `--release-audit-hold`, and
 `--reconcile-audit-holds` use the operator's Azure CLI login for Blob and a
@@ -314,8 +317,23 @@ connection with verified TLS, and set `DeletionEvidence__Enabled`,
 `DeletionEvidence__ControlContainerName`, and
 `DeletionEvidence__MinimumRetentionDays` in the operator's local environment.
 Use `az login` for the same Entra principal. After provisioning and before
-starting evidence-enabled hosts, initialize and verify both retention policies
-with `dotnet run --project src/Identity.Worker -- --initialize-deletion-evidence`.
+starting evidence-enabled hosts, an appropriately authorized storage operator
+must set a container-level Azure legal hold on the configured control container.
+For example, after independently verifying the subscription and target:
+
+```text
+az storage container legal-hold set --resource-group <resource-group> --account-name <storage-account> --container-name deletion-control --tags identitycontrol
+```
+
+Wait at least 35 seconds for policy activation and verify the hold. When
+`operations_alert` is configured, Terraform also creates a resource-group
+activity-log alert for attempts to clear any container legal hold, including
+failed attempts; verify event matching and delivery in the target environment.
+Do not clear the control hold while any host is running
+or a hold is active or unreconciled. Clearing and eventual cleanup require a
+separately reviewed procedure and legal/privacy approval. Then initialize and
+verify both retention policies with
+`dotnet run --project src/Identity.Worker -- --initialize-deletion-evidence`.
 Repeat initialization if the configured minimum changes. Supply the audit
 reason interactively for hold operations. For example:
 
