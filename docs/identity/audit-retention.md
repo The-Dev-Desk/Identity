@@ -11,15 +11,51 @@ registered hold, regardless of scope. It is not scheduled or run by the worker.
 The coordinated Development-only organization and account deletion paths block
 on any active registered hold. They hold a dedicated SQL session lock during
 their normal image and provider operations, so registered hold changes wait for
-the operation to finish. This is a conservative development safeguard, not a
-production legal-hold guarantee: session loss or database restore can remove the
-lock or lose a hold while an external request is in flight. Direct SQL, external
-systems and backups do not consult the registry. Continue independent legal-hold
-procedures; do not run cleanup or deletion if a hold might be unregistered or
-the registry may be stale. Production account and organization deletion remain
-unimplemented. A hold can stop the development worker or prevent pending-operation
-recovery; resolve and release it through the approved operator process before
-restarting the worker.
+the operation to finish. They also check a recovery generation retained outside
+SQL backups, which fences stale deletion hosts after the documented restore
+procedure. This remains a Development safeguard, not a production legal-hold
+guarantee. Direct SQL and external systems do not consult the registry. Continue
+independent legal-hold procedures; do not run cleanup or deletion if a hold might
+be unregistered or the registry may be stale. Production account and organization
+deletion remain disabled. A hold can stop the development worker or prevent
+pending-operation recovery; resolve and release it through the approved operator
+process before restarting the worker.
+
+## MVP policy baseline
+
+These are conservative operating defaults, not a claim of legal compliance.
+Obtain privacy/legal review before applying them to customer production data.
+
+- Keep the configurable 12-calendar-month audit-event default. Cleanup stays
+  manual and approval-based; do not schedule it for the MVP.
+- An active legal hold has no automatic expiry. It blocks audit cleanup and
+  covered deletion. Only an authorized, audited release ends the hold.
+- This rule is not yet a durable restore guarantee: the SQL hold row has no
+  expiry, but the external Blob evidence retention is finite (120–2,555 days).
+  An active hold that outlives that window may lack independent evidence after
+  a database restore. Do not rely on the current Development mechanism for
+  production hold recovery until the active-hold evidence lifetime is solved
+  and tested.
+- Keep released hold metadata for 12 months after release, then make it
+  eligible for cleanup only after independently reconciling the hold registry
+  and evidence. This metadata cleanup is not implemented.
+- Keep organization-deletion markers and provider-event receipts for at least
+  120 days after completed deletion: the 90-day backup-deletion target plus a
+  30-day restore/reconciliation buffer. New organization-deletion markers have a
+  database-generated UTC completion time; older markers remain undated and must
+  not be assigned an inferred age. Do not remove records until every
+  restorable backup containing the deleted state has expired and restore
+  reconciliation has completed. Cleanup for these records is not implemented.
+- Keep immutable generation, deletion, and hold evidence at least as long as
+  any SQL backup remains restorable; the configured minimum is 120 days and must
+  be extended if backup retention is longer.
+- A legal hold overrides normal retention and backup expiry for the covered
+  records. Reconcile held data after restoration before resuming cleanup.
+
+Keep the 24-hour RTO and one-hour RPO as MVP targets, with Azure SQL's current
+seven-day point-in-time recovery window. These targets are unproven until a
+SQL/Blob/provider restore rehearsal succeeds. Do not extend backup retention or
+add recovery services without reviewing their cost first.
 
 ## Operator procedure
 
@@ -105,18 +141,24 @@ cleanup policy and their identifiers may be linkable to people. These stores
 need separate retention and legal review; this procedure does not clean them.
 Cleanup does not erase backups or other stores.
 
-## Required integration contract for other deletion
+## Remaining production deletion and retention scope
 
-Before any other deletion is enabled, implement and independently review a
-fail-closed protocol across *all* deletion paths and stores. It must serialize
-hold placement and release with each affected deletion through completion,
-including external side effects; SQL procedures use the transaction-owned
-exclusive application lock `Identity.AuditRetention` as a starting point, not
-as a complete distributed protocol. Missing, stale, unavailable, ambiguous,
-or unreconciled hold state must block deletion. Define how global, organization,
-and user holds apply to actor, subject, target, tenant, provider records, images
-and backups, including records without resolvable identifiers. Consult all
-active overlapping holds, protect placement/release races, preserve runtime
-append-only audit permissions and trigger protections, and test rollback,
-concurrency, restore and recovery. Independently protect and reconcile hold
-and deletion evidence.
+The Development-only account and organization coordinators described above
+consult SQL and immutable Blob hold evidence while their SQL session lock is
+held. They do not make the SQL registry authoritative across database restore,
+fence stale hosts, or protect unrelated cleanup of hold history, organization
+deletion markers, or provider receipts. They are not a production deletion
+protocol.
+
+Before enabling production deletion or automated cleanup of those retained
+stores, implement and independently review a fail-closed protocol across all
+affected paths and stores. It must serialize hold placement and release with
+each deletion through completion, including external side effects; the SQL
+application lock is a starting point, not a complete distributed protocol.
+Missing, stale, unavailable, ambiguous, or unreconciled hold state must block
+deletion. Define how global, organization, and user holds apply to actor,
+subject, target, tenant, provider records, images, and backups, including
+records without resolvable identifiers. Consult all active overlapping holds,
+protect placement/release races, preserve runtime append-only audit permissions
+and trigger protections, and test rollback, concurrency, restore, and recovery.
+Independently protect and reconcile hold and deletion evidence.

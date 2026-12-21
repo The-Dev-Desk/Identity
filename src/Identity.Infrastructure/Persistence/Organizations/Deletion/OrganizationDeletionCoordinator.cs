@@ -12,11 +12,17 @@ namespace Identity.Infrastructure.Persistence.Organizations.Deletion;
 /// <param name="journalPath">The absolute path of an already initialized journal outside database backups.</param>
 /// <param name="accountDb">An optional independent account recovery context for shared verification.</param>
 /// <param name="imageCleanup">The image cleanup operation when image storage is enabled.</param>
+/// <param name="evidenceJournal">An alternate external evidence journal, when configured.</param>
+/// <param name="recoveryGeneration">The generation configured for this host.</param>
 internal sealed class OrganizationDeletionCoordinator(IdentityDbContext db, TimeProvider timeProvider, string journalPath,
-    IdentityDbContext? accountDb = null, OrganizationImagePurge? imageCleanup = null)
+    IdentityDbContext? accountDb = null, OrganizationImagePurge? imageCleanup = null, IDeletionJournal? evidenceJournal = null,
+    long recoveryGeneration = 0)
 {
-    private readonly LocalDeletionJournal journal = new(journalPath);
+    private readonly IDeletionJournal journal = evidenceJournal ?? new LocalDeletionJournal(journalPath);
     private readonly OrganizationDeletionStore store = new(db, timeProvider);
+    private readonly long generation = recoveryGeneration >= 0
+        ? recoveryGeneration
+        : throw new ArgumentOutOfRangeException(nameof(recoveryGeneration));
 
     /// <summary>Records an intent, purges the organization, and records the confirmed commit.</summary>
     /// <param name="operationId">A unique, durable operation identifier.</param>
@@ -56,7 +62,9 @@ internal sealed class OrganizationDeletionCoordinator(IdentityDbContext db, Time
     internal async Task<bool> IsPurgeSafeAsync(CancellationToken cancellationToken)
     {
         EnsureIndependent();
-        using var coordination = await DevelopmentDeletionJournalLock.AcquireAsync(journalPath, cancellationToken);
+        using var coordination = await journal.AcquireLockAsync(cancellationToken);
+        await using var holdGuard = await DevelopmentDeletionHoldGuard.AcquireAsync(
+            db, cancellationToken, journal, generation);
         return await IsPurgeSafeLockedAsync(cancellationToken);
     }
 
@@ -74,9 +82,10 @@ internal sealed class OrganizationDeletionCoordinator(IdentityDbContext db, Time
         if (accountDb is null || imageCleanup is null)
             throw new InvalidOperationException("Image purge replay requires shared recovery and image cleanup.");
         EnsureIndependent();
-        using var coordination = await DevelopmentDeletionJournalLock.AcquireAsync(journalPath, cancellationToken);
-        await using var holdGuard = await DevelopmentDeletionHoldGuard.AcquireAsync(db, cancellationToken);
-        await new DevelopmentDeletionRecoveryGuard(db, accountDb, journalPath)
+        using var coordination = await journal.AcquireLockAsync(cancellationToken);
+        await using var holdGuard = await DevelopmentDeletionHoldGuard.AcquireAsync(
+            db, cancellationToken, journal, generation);
+        await new DevelopmentDeletionRecoveryGuard(db, accountDb, journalPath, journal, generation)
             .EnsureSafeForOrganizationImageReplayLockedAsync(operationId, cancellationToken);
         var operation = journal.Read().Single(x => x.OperationId == operationId);
         if (operation.ResourceId != organizationId)
@@ -98,9 +107,9 @@ internal sealed class OrganizationDeletionCoordinator(IdentityDbContext db, Time
             throw new ArgumentException("Operation and organization identifiers must be nonempty.");
         EnsureIndependent();
         cancellationToken.ThrowIfCancellationRequested();
-        using var coordination = allowBlockedPending
-            ? await DevelopmentDeletionJournalLock.AcquireAsync(journalPath, cancellationToken) : Lock();
-        await using var holdGuard = await DevelopmentDeletionHoldGuard.AcquireAsync(db, cancellationToken);
+        using var coordination = await journal.AcquireLockAsync(cancellationToken);
+        await using var holdGuard = await DevelopmentDeletionHoldGuard.AcquireAsync(
+            db, cancellationToken, journal, generation);
         if (allowBlockedPending)
         {
             if (!await IsPurgeSafeLockedAsync(cancellationToken))
@@ -145,7 +154,9 @@ internal sealed class OrganizationDeletionCoordinator(IdentityDbContext db, Time
     {
         EnsureIndependent();
         cancellationToken.ThrowIfCancellationRequested();
-        using var coordination = Lock();
+        using var coordination = await journal.AcquireLockAsync(cancellationToken);
+        await using var holdGuard = await DevelopmentDeletionHoldGuard.AcquireAsync(
+            db, cancellationToken, journal, generation);
         await EnsureSafeCoreAsync(cancellationToken);
     }
 
@@ -153,7 +164,8 @@ internal sealed class OrganizationDeletionCoordinator(IdentityDbContext db, Time
     {
         if (accountDb is not null)
         {
-            await new DevelopmentDeletionRecoveryGuard(db, accountDb, journalPath).EnsureSafeLockedAsync(cancellationToken);
+            await new DevelopmentDeletionRecoveryGuard(db, accountDb, journalPath, journal, generation)
+                .EnsureSafeLockedAsync(cancellationToken);
             return;
         }
 
@@ -169,7 +181,7 @@ internal sealed class OrganizationDeletionCoordinator(IdentityDbContext db, Time
             await EnsureSafeCoreAsync(cancellationToken);
             return true;
         }
-        return await new DevelopmentDeletionRecoveryGuard(db, accountDb, journalPath)
+        return await new DevelopmentDeletionRecoveryGuard(db, accountDb, journalPath, journal, generation)
             .IsOrganizationPurgeSafeLockedAsync(cancellationToken);
     }
 
@@ -178,8 +190,6 @@ internal sealed class OrganizationDeletionCoordinator(IdentityDbContext db, Time
         if (db.Database.CurrentTransaction is not null || Transaction.Current is not null)
             throw new InvalidOperationException("Deletion coordination requires an independent database transaction.");
     }
-
-    private FileStream Lock() => new(journalPath + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
 
 }
 

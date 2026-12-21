@@ -139,6 +139,8 @@ public sealed class ProductionHealthTests
             builder.UseSetting("Iam:TenantMfaClaimNamespace", "https://claims.example.invalid/auth/");
             builder.UseSetting("Iam:TenantMfaAllowedClients:0", "client");
             builder.UseSetting("Images:Enabled", "false");
+            builder.UseSetting("Iam:EnterpriseSsoEnabled", "false");
+            builder.UseSetting("Iam:EnterpriseSsoSetupEnabled", "false");
             if (iamEnabled) builder.UseSetting("Iam:TrustedProxyNetworks:0", "10.2.0.0/16");
             builder.UseSetting("ConnectionStrings:Identity", "Server=127.0.0.1,1;Database=identity;User ID=test;Connect Timeout=1;Encrypt=True;TrustServerCertificate=False");
             if (port is not null) builder.UseSetting("Health:ManagementPort", port);

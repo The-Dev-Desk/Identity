@@ -2,7 +2,8 @@ locals {
   deliver_invitations = local.deploy_apps && var.invitation_delivery != null
   manage_worker       = local.deploy_apps && var.worker != null
   worker_active = var.worker == null ? false : (
-    var.invitation_delivery != null || var.worker.maintenance_enabled || var.worker.monitoring_enabled || var.worker.provider_logs != null
+    var.invitation_delivery != null || var.worker.maintenance_enabled ||
+    var.worker.monitoring_enabled || var.worker.provider_logs != null
   )
   worker_secret_names = merge(
     var.worker == null ? {} : { database = var.worker.database_secret_name },
@@ -106,7 +107,14 @@ resource "azurerm_container_app" "worker" {
           },
           var.worker.provider_logs == null ? {} : (var.worker.provider_logs.management_issuer == null ? {} : {
             Worker__Auth0ManagementIssuer = var.worker.provider_logs.management_issuer
-          })
+          }),
+          var.deletion_evidence_enabled ? {
+            DeletionEvidence__Enabled                 = "true"
+            DeletionEvidence__ServiceUri              = "https://${azurerm_storage_account.images[0].name}.blob.core.windows.net/"
+            DeletionEvidence__ContainerName           = "deletion-evidence"
+            DeletionEvidence__ManagedIdentityClientId = azurerm_user_assigned_identity.runtime["worker"].client_id
+            DeletionEvidence__MinimumRetentionDays    = tostring(var.deletion_evidence_retention_days)
+          } : {}
         )
         content {
           name  = env.key

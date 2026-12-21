@@ -180,6 +180,168 @@ run "image_blob_recovery_requires_storage" {
   expect_failures = [var.image_blob_point_in_time_restore_enabled]
 }
 
+run "deletion_evidence_is_disabled_by_default" {
+  command = plan
+
+  variables {
+    environment = "production"
+  }
+
+  assert {
+    condition = (
+      length(azurerm_storage_container.deletion_evidence) == 0 &&
+      length(azurerm_storage_container_immutability_policy.deletion_evidence) == 0 &&
+      length(azurerm_role_assignment.deletion_evidence_api) == 0 &&
+      length(azurerm_role_assignment.deletion_evidence_worker) == 0 &&
+      length(azurerm_role_assignment.deletion_evidence_operator) == 0
+    )
+    error_message = "Deletion evidence must not add storage or permissions unless explicitly enabled."
+  }
+}
+
+run "deletion_evidence_requires_complete_setup" {
+  command = plan
+
+  variables {
+    environment                      = "development"
+    deletion_evidence_enabled        = true
+    image_storage_enabled            = true
+    deletion_evidence_retention_days = 365
+  }
+
+  expect_failures = [var.deletion_evidence_enabled]
+}
+
+run "deletion_evidence_uses_locked_storage_and_operator_access" {
+  command = plan
+
+  variables {
+    environment                          = "development"
+    image_storage_enabled                = true
+    deletion_evidence_enabled            = true
+    deletion_evidence_retention_days     = 365
+    deletion_evidence_operator_object_id = "00000000-0000-0000-0000-000000000099"
+    iam = {
+      issuer                  = "https://example.auth0.com/"
+      audience                = "example-api"
+      auth0_client_id         = "example-client"
+      mfa_claim_namespace     = "https://example.invalid/claims/"
+      allowed_client_ids      = ["example-client"]
+      trusted_proxy_network   = "10.0.0.0/8"
+      mfa_required            = true
+      database_secret_name    = "api-db"
+      database_secret_version = "11111111111111111111111111111111"
+      auth0_secret_name       = "api-auth"
+      auth0_secret_version    = "22222222222222222222222222222222"
+    }
+    worker = {
+      database_secret_name    = "worker-db"
+      database_secret_version = "33333333333333333333333333333333"
+    }
+    development_registry = {
+      server                  = "ghcr.io"
+      username                = "example"
+      password_secret_name    = "registry-password"
+      password_secret_version = "44444444444444444444444444444444"
+    }
+    app_images = {
+      api       = "ghcr.io/example/api@sha256:${join("", [for _ in range(64) : "a"])}"
+      web       = "ghcr.io/example/web@sha256:${join("", [for _ in range(64) : "b"])}"
+      worker    = "ghcr.io/example/worker@sha256:${join("", [for _ in range(64) : "c"])}"
+      migration = "ghcr.io/example/migration@sha256:${join("", [for _ in range(64) : "d"])}"
+    }
+  }
+
+  assert {
+    condition = (
+      azurerm_storage_container.deletion_evidence[0].name == "deletion-evidence" &&
+      azurerm_storage_container.deletion_evidence[0].container_access_type == "private" &&
+      azurerm_storage_container_immutability_policy.deletion_evidence[0].locked &&
+      azurerm_storage_container_immutability_policy.deletion_evidence[0].immutability_period_in_days == 365 &&
+      azurerm_storage_container_immutability_policy.deletion_evidence[0].protected_append_writes_enabled &&
+      azurerm_role_assignment.deletion_evidence_api[0].scope == azurerm_storage_container.deletion_evidence[0].id &&
+      azurerm_role_assignment.deletion_evidence_worker[0].scope == azurerm_storage_container.deletion_evidence[0].id &&
+      azurerm_role_assignment.deletion_evidence_operator[0].scope == azurerm_storage_container.deletion_evidence[0].id &&
+      azurerm_role_assignment.deletion_evidence_operator[0].principal_id == var.deletion_evidence_operator_object_id
+    )
+    error_message = "Deletion evidence must use private, append-protected locked storage with narrowly scoped runtime access."
+  }
+}
+
+run "deletion_evidence_requires_image_storage" {
+  command = plan
+
+  variables {
+    environment                      = "production"
+    deletion_evidence_enabled        = true
+    deletion_evidence_retention_days = 365
+  }
+
+  expect_failures = [var.deletion_evidence_enabled]
+}
+
+run "deletion_evidence_requires_explicit_retention" {
+  command = plan
+
+  variables {
+    environment                          = "development"
+    image_storage_enabled                = true
+    deletion_evidence_enabled            = true
+    deletion_evidence_operator_object_id = "00000000-0000-0000-0000-000000000099"
+    iam = {
+      issuer                  = "https://example.auth0.com/"
+      audience                = "example-api"
+      auth0_client_id         = "example-client"
+      mfa_claim_namespace     = "https://example.invalid/claims/"
+      allowed_client_ids      = ["example-client"]
+      trusted_proxy_network   = "10.0.0.0/8"
+      mfa_required            = true
+      database_secret_name    = "api-db"
+      database_secret_version = "11111111111111111111111111111111"
+      auth0_secret_name       = "api-auth"
+      auth0_secret_version    = "22222222222222222222222222222222"
+    }
+    worker = {
+      database_secret_name    = "worker-db"
+      database_secret_version = "33333333333333333333333333333333"
+    }
+    development_registry = {
+      server                  = "ghcr.io"
+      username                = "example"
+      password_secret_name    = "registry-password"
+      password_secret_version = "44444444444444444444444444444444"
+    }
+    app_images = {
+      api       = "ghcr.io/example/api@sha256:${join("", [for _ in range(64) : "a"])}"
+      web       = "ghcr.io/example/web@sha256:${join("", [for _ in range(64) : "b"])}"
+      worker    = "ghcr.io/example/worker@sha256:${join("", [for _ in range(64) : "c"])}"
+      migration = "ghcr.io/example/migration@sha256:${join("", [for _ in range(64) : "d"])}"
+    }
+  }
+
+  expect_failures = [var.deletion_evidence_retention_days]
+}
+
+run "production_deletion_evidence_rejects_90_day_retention" {
+  command = plan
+
+  variables {
+    environment                      = "production"
+    deletion_evidence_retention_days = 90
+  }
+
+  expect_failures = [var.deletion_evidence_retention_days]
+}
+
+run "production_deletion_evidence_accepts_120_day_retention" {
+  command = plan
+
+  variables {
+    environment                      = "production"
+    deletion_evidence_retention_days = 120
+  }
+}
+
 run "production_image_storage_requires_blob_dns" {
   command = plan
 
@@ -353,6 +515,78 @@ run "development_does_not_create_a_cost_budget" {
     condition     = length(azurerm_consumption_budget_resource_group.monthly) == 0
     error_message = "Development must not create production resource-group budget alerts."
   }
+}
+
+run "worker_operations_alerts_cover_health_backlog_and_delivery_failures" {
+  command = plan
+
+  variables {
+    environment = "development"
+    app_images = {
+      api       = "ghcr.io/example/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      web       = "ghcr.io/example/web@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      worker    = "ghcr.io/example/worker@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      migration = "ghcr.io/example/migration@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+    development_registry = {
+      server                  = "ghcr.io"
+      username                = "example"
+      password_secret_name    = "registry-password"
+      password_secret_version = "00000000000000000000000000000000"
+    }
+    worker = {
+      database_secret_name    = "worker-database"
+      database_secret_version = "33333333333333333333333333333333"
+      monitoring_enabled      = true
+    }
+    operations_alert = {
+      action_group_id       = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.Insights/actionGroups/example-ops"
+      health_window_minutes = 15
+      backlog_age_seconds   = 300
+      failure_threshold     = 1
+    }
+  }
+
+  assert {
+    condition = (
+      length(azurerm_monitor_scheduled_query_rules_alert_v2.worker_health) == 1 &&
+      azurerm_monitor_scheduled_query_rules_alert_v2.worker_health[0].window_duration == "PT15M" &&
+      strcontains(azurerm_monitor_scheduled_query_rules_alert_v2.worker_health[0].criteria[0].query, "Queue ") &&
+      length(azurerm_monitor_scheduled_query_rules_alert_v2.worker_backlog) == 1 &&
+      strcontains(azurerm_monitor_scheduled_query_rules_alert_v2.worker_backlog[0].criteria[0].query, "OldestDueSeconds >= 300") &&
+      length(azurerm_monitor_scheduled_query_rules_alert_v2.worker_failures) == 1 &&
+      strcontains(azurerm_monitor_scheduled_query_rules_alert_v2.worker_failures[0].criteria[0].query, "Invitation delivery ended with outcome DeadLettered") &&
+      strcontains(azurerm_monitor_scheduled_query_rules_alert_v2.worker_failures[0].criteria[0].query, "Provider log retrieval failed") &&
+      alltrue([
+        for alert in [
+          azurerm_monitor_scheduled_query_rules_alert_v2.worker_health[0],
+          azurerm_monitor_scheduled_query_rules_alert_v2.worker_backlog[0],
+          azurerm_monitor_scheduled_query_rules_alert_v2.worker_failures[0]
+        ] : contains(alert.action[0].action_groups, var.operations_alert.action_group_id)
+      ])
+    )
+    error_message = "Worker health, backlog, delivery, and provider failures must alert through the configured action group and explicit thresholds."
+  }
+}
+
+run "production_worker_requires_operations_alert_configuration" {
+  command = plan
+
+  variables {
+    environment = "production"
+    app_images = {
+      api       = "example.azurecr.io/identity-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      web       = "example.azurecr.io/identity-web@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      worker    = "example.azurecr.io/identity-worker@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      migration = "example.azurecr.io/identity-migration@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+    worker = {
+      database_secret_name    = "worker-database"
+      database_secret_version = "33333333333333333333333333333333"
+    }
+  }
+
+  expect_failures = [var.operations_alert]
 }
 
 run "reject_unknown_environment" {
@@ -710,6 +944,17 @@ run "production_apps_use_private_registry" {
     migration = {
       connection_secret_name    = "migration-database"
       connection_secret_version = "55555555555555555555555555555555"
+    }
+    worker = {
+      database_secret_name    = "worker-database"
+      database_secret_version = "33333333333333333333333333333333"
+      monitoring_enabled      = true
+    }
+    operations_alert = {
+      action_group_id       = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.Insights/actionGroups/example-ops"
+      health_window_minutes = 15
+      backlog_age_seconds   = 300
+      failure_threshold     = 1
     }
   }
 

@@ -13,7 +13,7 @@ internal static class OrganizationDeletionReconciler
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A task completed after all evidence is validated and pending completions are recorded.</returns>
     internal static async Task EnsureSafeAsync(
-        LocalDeletionJournal journal,
+        IDeletionJournal journal,
         IReadOnlyList<(Guid OperationId, Guid OrganizationId)> markers,
         IReadOnlyList<(Guid OperationId, Guid OrganizationId, long Version)> intents,
         Func<Guid, Guid, CancellationToken, Task<OrganizationDeletionVerification>> verify,

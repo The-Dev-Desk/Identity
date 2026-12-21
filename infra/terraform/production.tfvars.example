@@ -16,6 +16,15 @@ private_dns_zone_ids = {
   registry = "YOUR_LINKED_REGISTRY_PRIVATE_DNS_ZONE_RESOURCE_ID"
 }
 
+# When configuring a production worker, uncomment this object and replace every
+# placeholder with an existing action group and thresholds agreed by operators.
+# operations_alert = {
+#   action_group_id       = "YOUR_EXISTING_AZURE_MONITOR_ACTION_GROUP_RESOURCE_ID"
+#   health_window_minutes = 0 # Choose a 5-120 minute interval longer than worker monitoring's interval.
+#   backlog_age_seconds   = 0 # Choose the queue age that requires operator action.
+#   failure_threshold     = 0 # Choose a positive integer count.
+# }
+
 # Required: replace with the approved monthly estimate and accountable alert recipients.
 cost_budget = {
   amount         = 0 # Replace with a positive amount in the subscription billing currency.

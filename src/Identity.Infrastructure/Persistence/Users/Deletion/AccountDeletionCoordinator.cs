@@ -21,18 +21,25 @@ namespace Identity.Infrastructure.Persistence.Users.Deletion;
 /// <param name="provider">The provider adapter, which treats missing identities as deleted.</param>
 /// <param name="journalPath">The canonical, initialized journal path outside database backups.</param>
 /// <param name="imageCleanup">The image cleanup operation when image storage is enabled.</param>
+/// <param name="evidenceJournal">An alternate external evidence journal, when configured.</param>
+/// <param name="recoveryGeneration">The generation configured for this host.</param>
 internal sealed class AccountDeletionCoordinator(
     IdentityDbContext mutationDb,
     IdentityDbContext accountReadDb,
     IdentityDbContext organizationReadDb,
     IIdentityDeletionProvider? provider,
     string journalPath,
-    ImagePurge? imageCleanup = null)
+    ImagePurge? imageCleanup = null,
+    IDeletionJournal? evidenceJournal = null,
+    long recoveryGeneration = 0)
 {
-    private readonly LocalDeletionJournal journal = new(journalPath);
+    private readonly IDeletionJournal journal = evidenceJournal ?? new LocalDeletionJournal(journalPath);
     private readonly AccountDeletionStore mutation = new(mutationDb);
     private readonly AccountDeletionStore accounts = new(accountReadDb);
     private readonly OrganizationDeletionStore organizations = new(organizationReadDb, TimeProvider.System);
+    private readonly long generation = recoveryGeneration >= 0
+        ? recoveryGeneration
+        : throw new ArgumentOutOfRangeException(nameof(recoveryGeneration));
 
     /// <summary>Writes an intent and atomically checks the authenticated identity and blocks the requested user.</summary>
     /// <param name="operationId">The operation identifier.</param>
@@ -53,8 +60,9 @@ internal sealed class AccountDeletionCoordinator(
             throw new ArgumentException("Identity identifiers are too long.");
         EnsureIndependent();
         cancellationToken.ThrowIfCancellationRequested();
-        using var coordination = await DevelopmentDeletionJournalLock.AcquireAsync(journalPath, cancellationToken);
-        await using var holdGuard = await DevelopmentDeletionHoldGuard.AcquireAsync(mutationDb, cancellationToken);
+        using var coordination = await journal.AcquireLockAsync(cancellationToken);
+        await using var holdGuard = await DevelopmentDeletionHoldGuard.AcquireAsync(
+            mutationDb, cancellationToken, journal, generation);
         var (operations, requests) = await ReadEvidenceAsync(cancellationToken);
         if (operations.TryGetValue(operationId, out var existing))
         {
@@ -87,8 +95,9 @@ internal sealed class AccountDeletionCoordinator(
         ValidateCorrelation(correlationId);
         EnsureIndependent();
         cancellationToken.ThrowIfCancellationRequested();
-        using var coordination = await DevelopmentDeletionJournalLock.AcquireAsync(journalPath, cancellationToken);
-        await using var holdGuard = await DevelopmentDeletionHoldGuard.AcquireAsync(mutationDb, cancellationToken);
+        using var coordination = await journal.AcquireLockAsync(cancellationToken);
+        await using var holdGuard = await DevelopmentDeletionHoldGuard.AcquireAsync(
+            mutationDb, cancellationToken, journal, generation);
         var (operations, requests) = await ReadEvidenceAsync(cancellationToken);
         if (!operations.TryGetValue(operationId, out var operation) || operation.Kind != "user" ||
             operation.ResourceId != userId || operation.Phase == "cancelled")
@@ -155,7 +164,7 @@ internal sealed class AccountDeletionCoordinator(
             throw new ArgumentOutOfRangeException(nameof(limit));
         EnsureIndependent();
         cancellationToken.ThrowIfCancellationRequested();
-        using var coordination = await DevelopmentDeletionJournalLock.AcquireAsync(journalPath, cancellationToken);
+        using var coordination = await journal.AcquireLockAsync(cancellationToken);
         var (operations, requests) = await ReadEvidenceAsync(cancellationToken);
         return requests
             .Where(x => operations[x.OperationId].Phase == "pending" &&

@@ -20,7 +20,7 @@ public sealed class DatabaseTests(DatabaseFixture fixture)
 {
     private static readonly string[] ExpectedTables =
     [
-        "AccountDeletionIdentityLinks", "AccountDeletionRequests", "AuditLegalHolds", "AuditOrganizations", "AuditRecords", "AuditRetentionPolicy", "ExternalIdentities", "IdempotencyRecords", "Invitations", "Memberships",
+        "AccountDeletionIdentityLinks", "AccountDeletionRequests", "AuditLegalHolds", "AuditOrganizations", "AuditRecords", "AuditRetentionPolicy", "DeletionRecoveryState", "ExternalIdentities", "IdempotencyRecords", "Invitations", "Memberships",
         "OrganizationDeletionMarkers", "OrganizationImagePurgeIntents", "OrganizationImageSlots", "OrganizationSsoConnections", "OrganizationSsoTickets", "Organizations", "OutboxSecrets", "Permissions", "ProviderEventReceipts", "ProviderIngestionCheckpoints",
         "RolePermissions", "Roles", "SharedRateLimitBuckets", "UserImageSlots", "Users", "__EFMigrationsHistory"
     ];
@@ -152,7 +152,8 @@ public sealed class DatabaseTests(DatabaseFixture fixture)
             const string baseline = "20261215101903_UniqueNormalizedEmails";
             var migrator = db.GetService<IMigrator>();
             await migrator.MigrateAsync(baseline);
-            var script = migrator.GenerateScript(baseline);
+            const string ssoTarget = "20261217022815_SsoIssuanceFence";
+            var script = migrator.GenerateScript(baseline, ssoTarget);
             await db.Database.OpenConnectionAsync();
             foreach (var batch in Regex.Split(script, @"(?im)^[ \t]*GO[ \t]*\r?$"))
             {
@@ -160,6 +161,8 @@ public sealed class DatabaseTests(DatabaseFixture fixture)
                     await db.Database.ExecuteSqlRawAsync(batch);
             }
 
+            Assert.Contains(ssoTarget, await db.Database.GetAppliedMigrationsAsync());
+            await migrator.MigrateAsync();
             Assert.Empty(await db.Database.GetPendingMigrationsAsync());
         }
         finally
@@ -288,21 +291,21 @@ public sealed class DatabaseTests(DatabaseFixture fixture)
         [
             ("SELECT name AS [Value] FROM sys.procedures WHERE schema_id = SCHEMA_ID(N'dbo')",
             [
-                "usp_AcquireDevelopmentDeletionHoldGuard", "usp_AddMembership", "usp_ChangeMembershipRole", "usp_CheckImageAccess", "usp_CheckOrganizationImagePurge", "usp_CheckUserImagePurge", "usp_CleanupAudit", "usp_CompleteAccountDeletion", "usp_CompleteAccountDeletionChecked", "usp_CompleteImage", "usp_CompleteOrganizationImagePurge", "usp_CompleteUserImagePurge", "usp_CreateOrganization", "usp_CreateStandaloneUser", "usp_CreateUserAndMembership",
+                "usp_AcquireAuditHoldBarrier", "usp_AcquireDeletionRecoveryBarrier", "usp_AcquireDevelopmentDeletionHoldGuard", "usp_AddMembership", "usp_AssertDeletionRecoveryGeneration", "usp_ChangeMembershipRole", "usp_CheckImageAccess", "usp_CheckOrganizationImagePurge", "usp_CheckUserImagePurge", "usp_CleanupAudit", "usp_CompleteAccountDeletion", "usp_CompleteAccountDeletionChecked", "usp_CompleteImage", "usp_CompleteOrganizationImagePurge", "usp_CompleteUserImagePurge", "usp_CreateOrganization", "usp_CreateStandaloneUser", "usp_CreateUserAndMembership",
                 "usp_CreateUserAndOrganization", "usp_DeleteArchivedOrganization", "usp_DeleteExpiredSsoTickets", "usp_GetAuditHealth", "usp_GetProviderCheckpointHealth", "usp_HasSlotUserImagePurge", "usp_ImageRecoverySlotExists", "usp_ListAccountDeletionRequests", "usp_ListImageRecoveryEvidence", "usp_ListOrganizationDeletionCandidates", "usp_ListOrganizationDeletionMarkers", "usp_ListOrganizationImagePurgeIntents", "usp_ListPendingImages", "usp_LockCore",
-                "usp_PlaceAuditLegalHold", "usp_PrepareAccountDeletion", "usp_PrepareAccountDeletionForUser", "usp_ReadPendingImage", "usp_ReconcileProviderReceipts", "usp_ReleaseAuditLegalHold", "usp_RemoveMembership", "usp_ReplayFailedInvitationDelivery",
-                "usp_ReplayProviderLogs", "usp_ReserveOrganizationImagePurge", "usp_ReserveSharedRateLimit", "usp_RestoreOrganization", "usp_SetAuditRetentionPolicy", "usp_StageOrganizationImage", "usp_StageUserImage", "usp_TransferOwnership", "usp_UpdateCurrentUserDisplayName", "usp_UpdateOrganization",
+                "usp_PlaceAuditLegalHold", "usp_PlaceAuditLegalHoldCoordinated", "usp_PrepareAccountDeletion", "usp_PrepareAccountDeletionForUser", "usp_ReadPendingImage", "usp_ReconcileProviderReceipts", "usp_ReleaseAuditLegalHold", "usp_ReleaseAuditLegalHoldCoordinated", "usp_RemoveMembership", "usp_ReplayFailedInvitationDelivery",
+                "usp_ReplayProviderLogs", "usp_ReserveOrganizationImagePurge", "usp_ReserveSharedRateLimit", "usp_RestoreOrganization", "usp_SetAuditRetentionPolicy", "usp_SetDeletionRecoveryGeneration", "usp_StageOrganizationImage", "usp_StageUserImage", "usp_TransferOwnership", "usp_UpdateCurrentUserDisplayName", "usp_UpdateOrganization",
                 "usp_ValidateMemberRole", "usp_VerifyAccountDeletion", "usp_VerifyOrganizationDeletion"
             ]),
             ("SELECT name AS [Value] FROM sys.objects WHERE type = 'TR' AND schema_id = SCHEMA_ID(N'dbo')",
             ["TR_AccountDeletionRequests_IdentityLinks", "TR_AuditRecords_AppendOnly", "TR_OrganizationSsoConnections_ProtectIssuance", "TR_Organizations_AuditKey", "TR_Permissions_Protect", "TR_RolePermissions_Protect", "TR_Roles_Protect"]),
             ("SELECT name AS [Value] FROM sys.database_principals WHERE type = 'R' AND is_fixed_role = 0 AND principal_id > 4",
-            ["AccountDeletionRecoveryRuntime", "AccountDeletionRuntime", "ApiRuntime", "AuditCleanupOperator", "CoreRuntime", "ImageRecoveryEvidenceReader", "OrganizationDeletionRecoveryRuntime", "OrganizationDeletionRuntime", "ProviderLogRuntime", "WorkerRuntime"]),
+            ["AccountDeletionRecoveryRuntime", "AccountDeletionRuntime", "ApiRuntime", "AuditCleanupOperator", "AuditHoldOperator", "CoreRuntime", "DeletionRecoveryOperator", "ImageRecoveryEvidenceReader", "OrganizationDeletionRecoveryRuntime", "OrganizationDeletionRuntime", "ProviderLogRuntime", "WorkerRuntime"]),
             ("SELECT name AS [Value] FROM sys.table_types WHERE schema_id = SCHEMA_ID(N'dbo')",
             ["ProviderEventIds"]),
             ("SELECT name AS [Value] FROM sys.check_constraints WHERE schema_id = SCHEMA_ID(N'dbo')",
             [
-                "CK_AuditLegalHolds_Release", "CK_AuditLegalHolds_Scope", "CK_AuditRecords_AfterJson", "CK_AuditRecords_BeforeJson", "CK_AuditRetentionPolicy_Range", "CK_AuditRetentionPolicy_Singleton", "CK_ExternalIdentities_Issuer",
+                "CK_AuditLegalHolds_Release", "CK_AuditLegalHolds_Scope", "CK_AuditRecords_AfterJson", "CK_AuditRecords_BeforeJson", "CK_AuditRetentionPolicy_Range", "CK_AuditRetentionPolicy_Singleton", "CK_DeletionRecoveryState_Generation", "CK_DeletionRecoveryState_Singleton", "CK_ExternalIdentities_Issuer",
                 "CK_ExternalIdentities_Subject", "CK_IdempotencyRecords_Key", "CK_IdempotencyRecords_Operation",
                 "CK_IdempotencyRecords_PrincipalHash", "CK_IdempotencyRecords_RequestHash", "CK_IdempotencyRecords_ResponseJson",
                 "CK_Invitations_Acceptance", "CK_Invitations_NormalizedEmail", "CK_Invitations_Role", "CK_Invitations_Status",
@@ -316,7 +319,7 @@ public sealed class DatabaseTests(DatabaseFixture fixture)
             ]),
             ("SELECT name AS [Value] FROM sys.default_constraints WHERE schema_id = SCHEMA_ID(N'dbo')",
             [
-                "DF_AccountDeletionRequests_Completed", "DF_AuditRetentionPolicy_PolicyEverChanged", "DF_Invitations_Version", "DF_Memberships_Version", "DF_OrganizationImageSlots_HasImage", "DF_OrganizationSsoConnections_Version", "DF_Organizations_InvariantRevision", "DF_Organizations_Version",
+                "DF_AccountDeletionRequests_Completed", "DF_AuditRetentionPolicy_PolicyEverChanged", "DF_Invitations_Version", "DF_Memberships_Version", "DF_OrganizationDeletionMarkers_CompletedAt", "DF_OrganizationImageSlots_HasImage", "DF_OrganizationSsoConnections_Version", "DF_Organizations_InvariantRevision", "DF_Organizations_Version",
                 "DF_OutboxSecrets_DeliveryAttempts", "DF_OutboxSecrets_DeliveryAvailableAt", "DF_OutboxSecrets_DeliveryStatus",
                 "DF_ProviderIngestionCheckpoints_Version", "DF_UserImageSlots_HasImage", "DF_Users_InvariantRevision"
             ])
@@ -788,7 +791,7 @@ public sealed class DatabaseTests(DatabaseFixture fixture)
     {
         await using var context = fixture.CreateContext();
         Assert.Empty(await context.Database.GetPendingMigrationsAsync());
-        Assert.Equal(32, (await context.Database.GetAppliedMigrationsAsync()).Count());
+        Assert.Equal(37, (await context.Database.GetAppliedMigrationsAsync()).Count());
         Assert.False(context.Database.HasPendingModelChanges());
 
         var expected = new Dictionary<string, string[]>(StringComparer.Ordinal)

@@ -680,7 +680,7 @@ public sealed class DevelopmentDeletionRecoveryGuardTests(DatabaseFixture fixtur
             var journal = new LocalDeletionJournal(enrollment.JournalPath);
             journal.Begin(Guid.NewGuid(), "user", Guid.NewGuid());
             var runtime = new DevelopmentDeletionRuntime(connection, connection, connection, enrollment);
-            Assert.True(runtime.HasPendingAccounts());
+            Assert.True(await runtime.HasPendingAccountsAsync(CancellationToken.None));
             await Assert.ThrowsAsync<InvalidOperationException>(() => runtime.EnsureSafeAsync(CancellationToken.None));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 runtime.PurgeBatchAsync(connection, 10, TimeProvider.System, CancellationToken.None));

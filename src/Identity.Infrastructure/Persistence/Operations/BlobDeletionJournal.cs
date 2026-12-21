@@ -1,0 +1,453 @@
+using System.Text.Json;
+using Azure;
+using Azure.Storage.Blobs;
+using Azure.Storage.Blobs.Models;
+
+namespace Identity.Infrastructure.Persistence.Operations;
+
+/// <summary>Stores deletion events as immutable, create-only blobs in a protected container.</summary>
+/// <remarks>
+/// The container must have a locked time-based immutability policy with protected append writes enabled.
+/// Callers must also hold the SQL deletion/hold barrier while changing evidence.
+/// </remarks>
+internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvidence
+{
+    private const string Prefix = "v1/";
+    private const string HoldPrefix = "holds/";
+    private const string GenerationPrefix = "control/recovery-generation/";
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private readonly BlobContainerClient container;
+    private readonly int minimumRetentionDays;
+    private readonly bool skipPolicyValidation;
+    private readonly object readinessLock = new();
+    private bool policyVerified;
+
+    /// <summary>Creates a journal that verifies a locked Blob immutability policy before use.</summary>
+    /// <param name="container">The dedicated private evidence container.</param>
+    /// <param name="minimumRetentionDays">The minimum locked retention period required for every evidence event.</param>
+    internal BlobDeletionJournal(BlobContainerClient container, int minimumRetentionDays)
+        : this(container, minimumRetentionDays, false) { }
+
+    internal BlobDeletionJournal(BlobContainerClient container, int minimumRetentionDays, bool skipPolicyValidation)
+    {
+        ArgumentNullException.ThrowIfNull(container);
+        if (minimumRetentionDays is < 120 or > 2555)
+            throw new ArgumentOutOfRangeException(nameof(minimumRetentionDays));
+        this.container = container;
+        this.minimumRetentionDays = minimumRetentionDays;
+        this.skipPolicyValidation = skipPolicyValidation;
+    }
+
+    /// <inheritdoc />
+    public void EnsureReady()
+    {
+        if (policyVerified || skipPolicyValidation)
+            return;
+
+        lock (readinessLock)
+        {
+            if (policyVerified)
+                return;
+            if (container.GetProperties().Value.HasImmutabilityPolicy != true)
+                throw new InvalidOperationException("The deletion evidence container has no immutability policy.");
+
+            var probe = container.GetBlobClient($"_system/retention-check-{minimumRetentionDays}.json");
+            try
+            {
+                probe.Upload(BinaryData.FromString("{}"), new BlobUploadOptions
+                {
+                    Conditions = new BlobRequestConditions { IfNoneMatch = ETag.All }
+                });
+            }
+            catch (RequestFailedException exception) when (
+                (exception.Status == 409 && exception.ErrorCode == "BlobAlreadyExists") ||
+                (exception.Status == 412 && exception.ErrorCode == "ConditionNotMet"))
+            {
+            }
+
+            var properties = probe.GetProperties().Value;
+            var policy = properties.ImmutabilityPolicy;
+            if (policy?.PolicyMode != BlobImmutabilityPolicyMode.Locked || policy.ExpiresOn is not { } expiresOn ||
+                expiresOn - properties.CreatedOn < TimeSpan.FromDays(minimumRetentionDays))
+                throw new InvalidOperationException("Deletion evidence requires a locked Blob immutability policy with the configured retention.");
+            policyVerified = true;
+        }
+    }
+
+    /// <inheritdoc />
+    public long GetRecoveryGeneration()
+    {
+        EnsureReady();
+        var generation = 0L;
+        foreach (var item in container.GetBlobs(BlobTraits.None, BlobStates.None, GenerationPrefix, CancellationToken.None)
+                     .OrderBy(item => item.Name, StringComparer.Ordinal))
+        {
+            var expected = checked(generation + 1);
+            var name = item.Name[GenerationPrefix.Length..];
+            if (!name.EndsWith(".json", StringComparison.Ordinal) ||
+                !long.TryParse(name.AsSpan(0, name.Length - ".json".Length), System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture, out var namedGeneration) ||
+                namedGeneration != expected)
+                throw new InvalidDataException("The protected recovery generation history is invalid.");
+            var entry = ReadGenerationEvent(item.Name);
+            if (entry.Generation != namedGeneration)
+                throw new InvalidDataException("The protected recovery generation event does not match its name.");
+            generation = namedGeneration;
+        }
+        return generation;
+    }
+
+    /// <inheritdoc />
+    public long AdvanceRecoveryGeneration()
+    {
+        var next = checked(GetRecoveryGeneration() + 1);
+        var blob = container.GetBlobClient(GenerationEventName(next));
+        var content = BinaryData.FromObjectAsJson(new RecoveryGenerationEvent(next), JsonOptions);
+        try
+        {
+            blob.Upload(content, new BlobUploadOptions
+            {
+                Conditions = new BlobRequestConditions { IfNoneMatch = ETag.All }
+            });
+        }
+        catch (RequestFailedException exception) when (
+            (exception.Status == 409 && exception.ErrorCode == "BlobAlreadyExists") ||
+            (exception.Status == 412 && exception.ErrorCode == "ConditionNotMet"))
+        {
+            throw new InvalidDataException("The recovery generation changed concurrently; retry under the recovery barrier.", exception);
+        }
+        return next;
+    }
+
+    /// <inheritdoc />
+    public Task<IDisposable> AcquireLockAsync(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult<IDisposable>(NoopLock.Instance);
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<LocalDeletionOperation> Read()
+    {
+        EnsureReady();
+        var operations = new Dictionary<Guid, LocalDeletionOperation>();
+        var blobs = container.GetBlobs(BlobTraits.None, BlobStates.None, Prefix, CancellationToken.None)
+            .OrderBy(item => item.Name.EndsWith("/pending.json", StringComparison.Ordinal) ? 0 : 1)
+            .ThenBy(item => item.Name, StringComparer.Ordinal);
+        foreach (var item in blobs)
+        {
+            var entry = ReadEvent(item.Name);
+            Validate(entry);
+            var expectedName = EventName(entry.OperationId, entry.Phase);
+            if (!string.Equals(item.Name, expectedName, StringComparison.Ordinal))
+                throw new InvalidDataException("Deletion evidence event name does not match its content.");
+
+            if (entry.Phase == "pending")
+            {
+                if (!operations.TryAdd(entry.OperationId,
+                    new(entry.OperationId, entry.Kind, entry.ResourceId, entry.Phase)))
+                    throw new InvalidDataException("Deletion evidence contains a duplicate intent.");
+                continue;
+            }
+
+            if (!operations.TryGetValue(entry.OperationId, out var existing) ||
+                existing.Phase != "pending" || existing.Kind != entry.Kind || existing.ResourceId != entry.ResourceId)
+                throw new InvalidDataException("Deletion evidence contains an invalid completion.");
+            operations[entry.OperationId] = existing with { Phase = entry.Phase };
+        }
+
+        return operations.Values.ToArray();
+    }
+
+    /// <inheritdoc />
+    public void Begin(Guid operationId, string kind, Guid resourceId) =>
+        WriteOnce(new(operationId, kind, resourceId, "pending"));
+
+    /// <inheritdoc />
+    public void Commit(Guid operationId, string kind, Guid resourceId) =>
+        WriteOnce(new(operationId, kind, resourceId, "committed"));
+
+    /// <inheritdoc />
+    public void Cancel(Guid operationId, string kind, Guid resourceId) =>
+        WriteOnce(new(operationId, kind, resourceId, "cancelled"));
+
+    /// <inheritdoc />
+    public IReadOnlyList<DeletionHoldEvidence> ReadHolds()
+    {
+        EnsureReady();
+        var holds = new Dictionary<Guid, DeletionHoldEvidence>();
+        var blobs = container.GetBlobs(BlobTraits.None, BlobStates.None, HoldPrefix, CancellationToken.None)
+            .OrderBy(item => HoldEventOrder(item.Name))
+            .ThenBy(item => item.Name, StringComparer.Ordinal);
+        foreach (var item in blobs)
+        {
+            var entry = ReadHoldEvent(item.Name);
+            Validate(entry);
+            if (!string.Equals(item.Name, HoldEventName(entry.HoldId, entry.Phase), StringComparison.Ordinal))
+                throw new InvalidDataException("Legal-hold evidence event name does not match its content.");
+            ApplyHoldEvent(holds, entry);
+        }
+        return holds.Values.OrderBy(hold => hold.HoldId).ToArray();
+    }
+
+    /// <inheritdoc />
+    public void PlaceHold(Guid holdId, string scope, Guid? subjectId) =>
+        WriteHoldOnce(new(holdId, scope, subjectId, "placed", DateTimeOffset.UtcNow));
+
+    /// <inheritdoc />
+    public void RequestHoldRelease(Guid holdId)
+    {
+        var hold = ReadHold(holdId);
+        if (hold.ReleaseRequestedAt is not null)
+            return;
+        WriteHoldOnce(new(holdId, hold.Scope, hold.SubjectId, "release-requested", DateTimeOffset.UtcNow));
+    }
+
+    /// <inheritdoc />
+    public void ConfirmHoldReleased(Guid holdId)
+    {
+        var hold = ReadHold(holdId);
+        if (hold.ReleasedAt is not null)
+            return;
+        if (hold.ReleaseRequestedAt is null)
+            throw new InvalidDataException("A legal hold cannot be released before a release request is recorded.");
+        WriteHoldOnce(new(holdId, hold.Scope, hold.SubjectId, "released", DateTimeOffset.UtcNow));
+    }
+
+    private void WriteOnce(DeletionEvent entry)
+    {
+        EnsureReady();
+        Validate(entry);
+        var existing = ReadOperation(entry.OperationId);
+        if (existing is not null)
+        {
+            if (existing.Kind != entry.Kind || existing.ResourceId != entry.ResourceId)
+                throw new InvalidDataException("A deletion evidence operation cannot change its target.");
+            if (existing.Phase == entry.Phase)
+                return;
+            if (existing.Phase != "pending" || entry.Phase == "pending")
+                throw new InvalidDataException("A completed deletion evidence operation cannot change.");
+        }
+        else if (entry.Phase != "pending")
+        {
+            throw new InvalidDataException("Deletion evidence must be recorded before completion.");
+        }
+
+        var blob = container.GetBlobClient(EventName(entry.OperationId, entry.Phase));
+        var content = BinaryData.FromObjectAsJson(entry, JsonOptions);
+        try
+        {
+            blob.Upload(content, new BlobUploadOptions
+            {
+                Conditions = new BlobRequestConditions { IfNoneMatch = ETag.All }
+            });
+        }
+        catch (RequestFailedException exception) when (
+            (exception.Status == 409 && exception.ErrorCode == "BlobAlreadyExists") ||
+            (exception.Status == 412 && exception.ErrorCode == "ConditionNotMet"))
+        {
+            var existingContent = blob.DownloadContent().Value.Content.ToString();
+            if (!string.Equals(existingContent, content.ToString(), StringComparison.Ordinal))
+                throw new InvalidDataException("Deletion evidence event already exists with different content.", exception);
+        }
+    }
+
+    private LocalDeletionOperation? ReadOperation(Guid operationId)
+    {
+        var operations = new Dictionary<Guid, LocalDeletionOperation>();
+        var prefix = $"{Prefix}{operationId:N}/";
+        var blobs = container.GetBlobs(BlobTraits.None, BlobStates.None, prefix, CancellationToken.None)
+            .OrderBy(item => item.Name.EndsWith("/pending.json", StringComparison.Ordinal) ? 0 : 1)
+            .ThenBy(item => item.Name, StringComparer.Ordinal);
+        foreach (var item in blobs)
+        {
+            var entry = ReadEvent(item.Name);
+            Validate(entry);
+            if (!string.Equals(item.Name, EventName(entry.OperationId, entry.Phase), StringComparison.Ordinal) ||
+                entry.OperationId != operationId)
+                throw new InvalidDataException("Deletion evidence event name does not match its content.");
+
+            if (entry.Phase == "pending")
+            {
+                if (!operations.TryAdd(entry.OperationId,
+                    new(entry.OperationId, entry.Kind, entry.ResourceId, entry.Phase)))
+                    throw new InvalidDataException("Deletion evidence contains a duplicate intent.");
+                continue;
+            }
+
+            if (!operations.TryGetValue(entry.OperationId, out var existing) ||
+                existing.Phase != "pending" || existing.Kind != entry.Kind || existing.ResourceId != entry.ResourceId)
+                throw new InvalidDataException("Deletion evidence contains an invalid completion.");
+            operations[entry.OperationId] = existing with { Phase = entry.Phase };
+        }
+        return operations.GetValueOrDefault(operationId);
+    }
+
+    private DeletionHoldEvidence ReadHold(Guid holdId)
+    {
+        if (holdId == Guid.Empty)
+            throw new ArgumentException("The hold identifier must be nonempty.", nameof(holdId));
+        return ReadHolds().SingleOrDefault(hold => hold.HoldId == holdId)
+            ?? throw new InvalidDataException("The legal hold is not present in external evidence.");
+    }
+
+    private void WriteHoldOnce(HoldEvent entry)
+    {
+        EnsureReady();
+        Validate(entry);
+        var existing = ReadHolds().SingleOrDefault(hold => hold.HoldId == entry.HoldId);
+        if (existing is not null)
+        {
+            if (existing.Scope != entry.Scope || existing.SubjectId != entry.SubjectId)
+                throw new InvalidDataException("A legal hold cannot change its scope or subject.");
+            var allowed = entry.Phase switch
+            {
+                "placed" => true,
+                "release-requested" => existing.ReleaseRequestedAt is null && existing.ReleasedAt is null,
+                "released" => existing.ReleaseRequestedAt is not null && existing.ReleasedAt is null,
+                _ => false
+            };
+            if (!allowed)
+            {
+                if (entry.Phase == "placed" ||
+                    (entry.Phase == "release-requested" && existing.ReleaseRequestedAt is not null) ||
+                    (entry.Phase == "released" && existing.ReleasedAt is not null))
+                    return;
+                throw new InvalidDataException("The legal-hold evidence transition is invalid.");
+            }
+        }
+        else if (entry.Phase != "placed")
+        {
+            throw new InvalidDataException("Legal-hold evidence must be placed before release.");
+        }
+
+        var blob = container.GetBlobClient(HoldEventName(entry.HoldId, entry.Phase));
+        var content = BinaryData.FromObjectAsJson(entry, JsonOptions);
+        try
+        {
+            blob.Upload(content, new BlobUploadOptions
+            {
+                Conditions = new BlobRequestConditions { IfNoneMatch = ETag.All }
+            });
+        }
+        catch (RequestFailedException exception) when (
+            (exception.Status == 409 && exception.ErrorCode == "BlobAlreadyExists") ||
+            (exception.Status == 412 && exception.ErrorCode == "ConditionNotMet"))
+        {
+            var stored = ReadHoldEvent(HoldEventName(entry.HoldId, entry.Phase));
+            if (stored.HoldId != entry.HoldId || stored.Scope != entry.Scope || stored.SubjectId != entry.SubjectId ||
+                stored.Phase != entry.Phase)
+                throw new InvalidDataException("Legal-hold evidence event already exists with different content.", exception);
+        }
+    }
+
+    private HoldEvent ReadHoldEvent(string name)
+    {
+        var json = container.GetBlobClient(name).DownloadContent().Value.Content.ToString();
+        try
+        {
+            return JsonSerializer.Deserialize<HoldEvent>(json, JsonOptions)
+                ?? throw new InvalidDataException("Legal-hold evidence contains an empty event.");
+        }
+        catch (JsonException exception)
+        {
+            throw new InvalidDataException("Legal-hold evidence contains an invalid event.", exception);
+        }
+    }
+
+    private RecoveryGenerationEvent ReadGenerationEvent(string name)
+    {
+        var json = container.GetBlobClient(name).DownloadContent().Value.Content.ToString();
+        try
+        {
+            return JsonSerializer.Deserialize<RecoveryGenerationEvent>(json, JsonOptions)
+                ?? throw new InvalidDataException("The protected recovery generation event is empty.");
+        }
+        catch (JsonException exception)
+        {
+            throw new InvalidDataException("The protected recovery generation event is invalid.", exception);
+        }
+    }
+
+    private static void ApplyHoldEvent(IDictionary<Guid, DeletionHoldEvidence> holds, HoldEvent entry)
+    {
+        if (entry.Phase == "placed")
+        {
+            if (!holds.TryAdd(entry.HoldId,
+                    new(entry.HoldId, entry.Scope, entry.SubjectId, entry.OccurredAt, null, null)))
+                throw new InvalidDataException("Legal-hold evidence contains a duplicate placement.");
+            return;
+        }
+        if (!holds.TryGetValue(entry.HoldId, out var existing) || existing.Scope != entry.Scope ||
+            existing.SubjectId != entry.SubjectId)
+            throw new InvalidDataException("Legal-hold evidence contains a change without a matching placement.");
+        if (entry.Phase == "release-requested" && existing.ReleaseRequestedAt is null && existing.ReleasedAt is null)
+        {
+            holds[entry.HoldId] = existing with { ReleaseRequestedAt = entry.OccurredAt };
+            return;
+        }
+        if (entry.Phase == "released" && existing.ReleaseRequestedAt is not null && existing.ReleasedAt is null)
+        {
+            holds[entry.HoldId] = existing with { ReleasedAt = entry.OccurredAt };
+            return;
+        }
+        throw new InvalidDataException("Legal-hold evidence contains an invalid transition.");
+    }
+
+    private static int HoldEventOrder(string name) =>
+        name.EndsWith("/placed.json", StringComparison.Ordinal) ? 0 :
+        name.EndsWith("/release-requested.json", StringComparison.Ordinal) ? 1 :
+        name.EndsWith("/released.json", StringComparison.Ordinal) ? 2 : 3;
+
+    private DeletionEvent ReadEvent(string name)
+    {
+        var json = container.GetBlobClient(name).DownloadContent().Value.Content.ToString();
+        try
+        {
+            return JsonSerializer.Deserialize<DeletionEvent>(json, JsonOptions)
+                ?? throw new InvalidDataException("Deletion evidence contains an empty event.");
+        }
+        catch (JsonException exception)
+        {
+            throw new InvalidDataException("Deletion evidence contains an invalid event.", exception);
+        }
+    }
+
+    private static string EventName(Guid operationId, string phase) =>
+        $"{Prefix}{operationId:N}/{phase}.json";
+
+    private static string HoldEventName(Guid holdId, string phase) =>
+        $"{HoldPrefix}{holdId:N}/{phase}.json";
+
+    private static string GenerationEventName(long generation) =>
+        $"{GenerationPrefix}{generation:D20}.json";
+
+    private static void Validate(DeletionEvent entry)
+    {
+        if (entry.OperationId == Guid.Empty || entry.ResourceId == Guid.Empty ||
+            entry.Kind is not ("user" or "organization") ||
+            entry.Phase is not ("pending" or "committed" or "cancelled"))
+            throw new InvalidDataException("Deletion evidence contains invalid operation data.");
+    }
+
+    private static void Validate(HoldEvent entry)
+    {
+        var validSubject = entry.Scope == "global"
+            ? entry.SubjectId is null
+            : entry.Scope is "organization" or "user" && entry.SubjectId is { } subject && subject != Guid.Empty;
+        if (entry.HoldId == Guid.Empty || entry.Phase is not ("placed" or "release-requested" or "released") ||
+            entry.Scope is not ("global" or "organization" or "user") || !validSubject ||
+            entry.OccurredAt == default)
+            throw new InvalidDataException("Legal-hold evidence contains invalid hold data.");
+    }
+
+    private sealed record DeletionEvent(Guid OperationId, string Kind, Guid ResourceId, string Phase);
+    private sealed record HoldEvent(Guid HoldId, string Scope, Guid? SubjectId, string Phase, DateTimeOffset OccurredAt);
+    private sealed record RecoveryGenerationEvent(long Generation);
+
+    private sealed class NoopLock : IDisposable
+    {
+        internal static NoopLock Instance { get; } = new();
+        public void Dispose() { }
+    }
+}

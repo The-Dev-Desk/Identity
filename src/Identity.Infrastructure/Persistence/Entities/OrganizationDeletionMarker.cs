@@ -8,4 +8,7 @@ internal sealed class OrganizationDeletionMarker
 
     /// <summary>Gets or sets the deleted organization's retained audit key.</summary>
     public Guid OrganizationId { get; set; }
+
+    /// <summary>Gets or sets when the organization deletion transaction completed, or null for legacy markers.</summary>
+    public DateTimeOffset? CompletedAt { get; set; }
 }
