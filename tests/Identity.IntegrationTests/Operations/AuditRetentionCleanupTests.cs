@@ -1,10 +1,14 @@
 using System.Data;
+using Azure;
+using Azure.Storage.Blobs;
 using Identity.Infrastructure.Persistence.Database;
 using Identity.Infrastructure.Persistence.Entities;
+using Identity.Infrastructure.Persistence.Operations;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
+using Testcontainers.Azurite;
 using Xunit;
 
 namespace Identity.IntegrationTests.Operations;
@@ -14,6 +18,78 @@ namespace Identity.IntegrationTests.Operations;
 [Collection(DatabaseCollection.Name)]
 public sealed class AuditRetentionCleanupTests(DatabaseFixture fixture)
 {
+    private const string AzuriteImage =
+        "mcr.microsoft.com/azure-storage/azurite:3.38.0@sha256:c26024d62bf4a5b88a40968afd217234c00e1fc9a4790dc6105d1ca7979f6eec";
+
+    /// <summary>Blocks cleanup on independent holds and stale recovery state, then deletes only after coordination succeeds.</summary>
+    [Fact]
+    public async Task CoordinatedCleanupRequiresCurrentHoldEvidenceAndRecoveryGeneration()
+    {
+        await using var db = await CreateDatabaseAsync();
+        await using var azurite = new AzuriteBuilder(AzuriteImage).WithCommand("--disableTelemetry").Build();
+        try
+        {
+            await AddOperatorsAsync(db);
+            await azurite.StartAsync();
+            var container = new BlobContainerClient(azurite.GetConnectionString(), "deletion-evidence");
+            await container.CreateAsync();
+            var control = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control");
+            await control.CreateAsync();
+            var journal = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
+            journal.InitializeCoordinationLock();
+            var coordinator = new AuditCleanupCoordinator(db.Database.GetConnectionString()!, journal, skipValidation: true);
+            var expired = await AddAuditAsync(db, DateTimeOffset.UtcNow.AddYears(-3));
+            var hold = Guid.NewGuid();
+            journal.PlaceHold(hold, "global", null);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() => coordinator.RunAsync(1, "approved", CancellationToken.None));
+            Assert.True(await db.AuditRecords.AnyAsync(record => record.Id == expired));
+            journal.RequestHoldRelease(hold);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => coordinator.RunAsync(1, "approved", CancellationToken.None));
+            journal.ConfirmHoldReleased(hold);
+
+            await db.Database.ExecuteSqlRawAsync("UPDATE dbo.DeletionRecoveryState SET Generation = 1 WHERE Id = 1");
+            Assert.Equal(51462, (await Assert.ThrowsAsync<SqlException>(() =>
+                coordinator.RunAsync(1, "approved", CancellationToken.None))).Number);
+            Assert.True(await db.AuditRecords.AnyAsync(record => record.Id == expired));
+            await db.Database.ExecuteSqlRawAsync("UPDATE dbo.DeletionRecoveryState SET Generation = 0 WHERE Id = 1");
+
+            using (await journal.AcquireLockAsync(CancellationToken.None))
+            using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1)))
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => coordinator.RunAsync(1, "approved", timeout.Token));
+            Assert.True(await db.AuditRecords.AnyAsync(record => record.Id == expired));
+
+            var sqlHold = Guid.NewGuid();
+            await PlaceHoldAsync(db, sqlHold);
+            Assert.Equal(new AuditCleanupResult(0, true), await coordinator.RunAsync(1, "approved", CancellationToken.None));
+            Assert.True(await db.AuditRecords.AnyAsync(record => record.Id == expired));
+            await db.Database.ExecuteSqlInterpolatedAsync($"EXEC dbo.usp_ReleaseAuditLegalHold @Id={sqlHold}, @Reason={"released"}");
+            Assert.Equal(new AuditCleanupResult(1, false), await coordinator.RunAsync(1, "approved", CancellationToken.None));
+            Assert.False(await db.AuditRecords.AnyAsync(record => record.Id == expired));
+
+            var restrictedConnection = new SqlConnectionStringBuilder(db.Database.GetConnectionString()) { Pooling = false };
+            await using (var restricted = new SqlConnection(restrictedConnection.ConnectionString))
+            {
+                await restricted.OpenAsync();
+                await RunSqlAsync(restricted, "EXECUTE AS USER = 'audit_operator_test'");
+                await using var barrier = new SqlCommand("dbo.usp_AcquireDeletionRecoveryBarrier", restricted)
+                    { CommandType = CommandType.StoredProcedure };
+                Assert.Equal(true, await barrier.ExecuteScalarAsync());
+                await using var assertion = new SqlCommand("dbo.usp_AssertDeletionRecoveryGeneration", restricted)
+                    { CommandType = CommandType.StoredProcedure };
+                assertion.Parameters.Add("@ExpectedGeneration", SqlDbType.BigInt).Value = 0L;
+                Assert.Equal(true, await assertion.ExecuteScalarAsync());
+                await RunSqlAsync(restricted, "REVERT");
+            }
+
+            var anotherExpired = await AddAuditAsync(db, DateTimeOffset.UtcNow.AddYears(-3));
+            await control.DeleteAsync();
+            await Assert.ThrowsAsync<RequestFailedException>(() => coordinator.RunAsync(1, "approved", CancellationToken.None));
+            Assert.True(await db.AuditRecords.AnyAsync(record => record.Id == anotherExpired));
+        }
+        finally { await db.Database.EnsureDeletedAsync(); }
+    }
+
     /// <summary>Checks UTC calendar expiry at leap-day and month-end boundaries.</summary>
     [Fact]
     public async Task ExpiryUsesEventPlusRetentionRatherThanSubtractingFromNow()
