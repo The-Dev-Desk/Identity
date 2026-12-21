@@ -13,6 +13,7 @@ open-source projects from The Dev Desk.
 
 [Explore Identity](identity/index.md){ .md-button .md-button--primary }
 [Explore Billing](https://docs.thedevdesk.com/billing/){ .md-button }
+[Explore Shared Platform](https://docs.thedevdesk.com/platform/){ .md-button }
 [View on GitHub](https://github.com/The-Dev-Desk/identity){ .md-button }
 
 </div>
@@ -36,5 +37,12 @@ open-source projects from The Dev Desk.
     Architecture and local-development documentation for the Billing Service API.
 
     [Start with Billing](https://docs.thedevdesk.com/billing/)
+
+-   ### Shared Platform
+
+    Shared development, service coordination, and platform operations guidance
+    for The Dev Desk projects.
+
+    [Start with Shared Platform](https://docs.thedevdesk.com/platform/)
 
 </div>
