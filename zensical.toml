@@ -8,6 +8,7 @@ edit_uri = "edit/main/docs/"
 extra_css = ["assets/portal.css"]
 nav = [
   { "Home" = "index.md" },
+  { "Billing Service" = "billing.md" },
   { "Identity Platform" = [
     "identity/index.md",
     { "Getting started" = [
@@ -65,6 +66,7 @@ toggle.name = "Switch to light mode"
 [project.plugins.redirects.redirect_maps]
 "api.md" = "identity/api.md"
 "auth0.md" = "identity/auth0.md"
+"billing.md" = "https://the-dev-desk.github.io/billing-service/"
 "contributing.md" = "identity/contributing.md"
 "invitations.md" = "identity/invitations.md"
 "local-development.md" = "https://the-dev-desk.github.io/platform/identity/local-development/"
