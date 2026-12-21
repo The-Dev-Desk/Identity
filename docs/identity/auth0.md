@@ -100,7 +100,7 @@ lifecycle and live isolation tests are complete. In particular:
 - Apply and verify the SSO database migrations before deploying this API
   version, even with both SSO flags off. Organization and membership mutation
   paths use the ticket table to queue revocation. Follow the
-  [controlled migration process](https://the-dev-desk.github.io/platform/identity/operations/#controlled-development-migrations)
+  [controlled migration process](https://docs.thedevdesk.com/platform/identity/operations/#controlled-development-migrations)
   and do not advance the deployment baseline until the database is verified.
   The deployment workflow changes images, not application settings; verify
   the effective flags in every environment rather than assuming a deploy turns
@@ -320,7 +320,7 @@ lookup; provider failures, ambiguous results and disabled lookup return an
 unknown status rather than claiming that an account is new. An invitation
 holder can learn whether an account exists for the invited address. The
 preparation endpoint is rate limited; monitor provider usage. The optional
-[shared SQL limiter](https://the-dev-desk.github.io/platform/identity/operations/#shared-rate-limiting) can enforce budgets
+[shared SQL limiter](https://docs.thedevdesk.com/platform/identity/operations/#shared-rate-limiting) can enforce budgets
 across replicas, but does not replace protection at the deployment edge.
 For a Windows-hosted local API, set it and then restart the API:
 
@@ -466,7 +466,7 @@ dotnet user-secrets set 'Iam:ManagedVerificationEnabled' 'true' --project .\src\
 Set `VITE_MANAGED_VERIFICATION_ENABLED=true` in the ignored `web\.env.local`
 and restart both hosts. Supply the other settings listed above, including the
 correct HTTPS local SPA origin and Development-only Key Vault access described
-in the [local guide](https://the-dev-desk.github.io/platform/identity/local-development/#configuration-reference).
+in the [local guide](https://docs.thedevdesk.com/platform/identity/local-development/#configuration-reference).
 Compose does not currently pass the managed-verification settings into the API
 container; configure a suitable container override and secret injection before
 using this flow there. Terraform does not yet wire these settings or their
