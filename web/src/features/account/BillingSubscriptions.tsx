@@ -145,14 +145,14 @@ function BillingDetails({ api, billingApi, subject, organization }: { api: ApiRe
         </Stack>
       </>}
       {!account.error && account.data && <>
-        <BillingOrganizationLinks key={account.data.id} api={api} billingApi={billingApi} subject={subject}
+        <BillingOrganizationLinks key={`links:${account.data.id}`} api={api} billingApi={billingApi} subject={subject}
           accountId={account.data.id} selectedOrganizationId={organization.id} />
         <Button onClick={() => setCheckoutOpen((value) => !value)}>{checkoutOpen ? 'Hide Checkout' : 'Initial Checkout'}</Button>
-        {checkoutOpen && <BillingCheckout key={`${subject}:${account.data.id}:${organization.id}`} billingApi={billingApi}
+        {checkoutOpen && <BillingCheckout key={`checkout:${subject}:${account.data.id}:${organization.id}`} billingApi={billingApi}
           subject={subject} accountId={account.data.id} organizationId={organization.id} />}
-        <BillingPortal key={account.data.id} billingApi={billingApi} accountId={account.data.id} action={{ kind: 'payment' }} />
+        <BillingPortal key={`payment:${account.data.id}`} billingApi={billingApi} accountId={account.data.id} action={{ kind: 'payment' }} />
         <Button onClick={() => setInvoicesOpen((value) => !value)}>{invoicesOpen ? 'Hide invoices' : 'View invoices'}</Button>
-        {invoicesOpen && <BillingInvoices key={account.data.id} billingApi={billingApi} subject={subject} accountId={account.data.id} />}
+        {invoicesOpen && <BillingInvoices key={`invoices:${account.data.id}`} billingApi={billingApi} subject={subject} accountId={account.data.id} />}
       </>}
     </Stack>
   </Paper>

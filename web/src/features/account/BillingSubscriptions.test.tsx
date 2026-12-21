@@ -110,6 +110,25 @@ it('shows paginated invoice amounts without exposing hosted bearer links', async
   expect(await screen.findByText('Invoice INV-1')).toBeTruthy()
 })
 
+it('keeps one payment-method action when Checkout is toggled with invoices open', async () => {
+  show(async () => ({ items: [owner], nextCursor: null }), async (path) => {
+    if (path.includes('/by-organization/')) return { id: 'account' }
+    if (path.endsWith('/subscriptions')) return { subscriptions: [], nextCursor: null }
+    if (path.endsWith('/invoices')) return { invoices: [], nextCursor: null }
+    if (path.endsWith('/checkout/proposal')) throw new ApiError(404, undefined, 'Not found')
+    if (path.endsWith('/checkout/modules')) return { moduleCodes: [], nextCursor: null }
+    throw new Error('Unexpected Billing request')
+  })
+  fireEvent.click(await screen.findByRole('button', { name: owner.name }))
+  fireEvent.click(await screen.findByRole('button', { name: 'View invoices' }))
+  await screen.findByText('No invoices on this page.')
+  expect(screen.getAllByRole('button', { name: 'Update payment method' })).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button', { name: 'Initial Checkout' }))
+  expect(screen.getAllByRole('button', { name: 'Update payment method' })).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button', { name: 'Hide Checkout' }))
+  expect(screen.getAllByRole('button', { name: 'Update payment method' })).toHaveLength(1)
+})
+
 it('rejects invoice amounts that cannot be represented exactly', async () => {
   show(async () => ({ items: [owner], nextCursor: null }), async (path) => {
     if (path.includes('/by-organization/')) return { id: 'account' }
