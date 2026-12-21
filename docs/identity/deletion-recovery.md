@@ -28,6 +28,24 @@ and SQL role membership to the recovery operator. Initialize the evidence
 policies as described in the [readiness guide](production-readiness.md) before
 starting evidence-enabled hosts.
 
+The initialized deletion-evidence container also contains a permanent
+`_system/coordination-lock` blob. Cooperating deletion, hold and recovery
+operations acquire its infinite lease before their SQL barrier, including when
+they connect to different databases. A missing blob or unavailable lease blocks
+the operation; runtime hosts do not recreate it. Exclude it from lifecycle
+deletion. An interrupted or uncertain acquisition, crashed host, or failed
+release can leave the lease held indefinitely. Do not break the lease or
+reinitialize missing evidence while any host or external request might still be
+active: stop all hosts, investigate and reconcile in-flight provider and Blob
+work, and obtain operator approval first. Lease breaking requires separately
+authorized Blob write access.
+
+The shared lease assumes all participants use the same evidence container and
+do not bypass or forcibly break it. It cannot revoke an already-sent request or
+prove that a timed-out provider request has stopped. Continue to follow the
+coordinated shutdown and restore procedure; validate Azure lease, immutable
+storage and operator recovery behavior in the isolated rehearsal.
+
 ## Coordinated restore procedure
 
 1. Run `--prepare-deletion-restore`. It appends a new generation to the immutable

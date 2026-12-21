@@ -186,6 +186,7 @@ public sealed class AccountDeletionCoordinatorTests(DatabaseFixture fixture)
             var control = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control");
             await control.CreateAsync();
             var journal = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
+            journal.InitializeCoordinationLock();
             await using var database = await IsolatedDatabase.CreateAsync(fixture);
             var db = database.Context;
             var (_, organization, _, _) = await SeedOwnerAsync(db);
@@ -224,6 +225,7 @@ public sealed class AccountDeletionCoordinatorTests(DatabaseFixture fixture)
             var control = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control");
             await control.CreateAsync();
             var journal = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
+            journal.InitializeCoordinationLock();
             await using var database = await IsolatedDatabase.CreateAsync(fixture);
             var db = database.Context;
             var (_, organization, _, _) = await SeedOwnerAsync(db);
@@ -262,6 +264,7 @@ public sealed class AccountDeletionCoordinatorTests(DatabaseFixture fixture)
             var control = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control");
             await control.CreateAsync();
             var journal = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
+            journal.InitializeCoordinationLock();
             await using var database = await IsolatedDatabase.CreateAsync(fixture);
             var db = database.Context;
             var (_, organization, _, _) = await SeedOwnerAsync(db);
@@ -312,6 +315,7 @@ public sealed class AccountDeletionCoordinatorTests(DatabaseFixture fixture)
             var control = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control");
             await control.CreateAsync();
             var journal = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
+            journal.InitializeCoordinationLock();
             await using var original = await IsolatedDatabase.CreateAsync(fixture);
             await using var restored = await IsolatedDatabase.CreateAsync(fixture);
             var originalDb = original.Context;
