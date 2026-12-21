@@ -82,6 +82,25 @@ if (args is ["--prepare-deletion-restore"] or ["--synchronize-deletion-recovery-
     return;
 }
 
+if (args.Length > 0 && args[0] == "--cleanup-audit")
+{
+    if (args.Length != 2 || !int.TryParse(args[1], out var maximumCount) || maximumCount is < 1 or > 500)
+        throw new ArgumentException("Usage: --cleanup-audit <maximum-count-from-1-to-500>");
+    var cleanup = Host.CreateApplicationBuilder();
+    var connection = cleanup.Configuration.GetConnectionString("IdentityAuditCleanupOperator");
+    if (string.IsNullOrWhiteSpace(connection))
+        throw new InvalidOperationException("ConnectionStrings:IdentityAuditCleanupOperator is required.");
+    var containers = DeletionEvidenceStorageClient.CreateForOperator(cleanup.Configuration, out var retentionDays);
+    var coordinator = new AuditCleanupCoordinator(connection, containers, retentionDays);
+    Console.Error.Write("Non-sensitive audit reason: ");
+    var reason = Console.ReadLine();
+    if (string.IsNullOrWhiteSpace(reason))
+        throw new ArgumentException("A nonempty audit reason is required.");
+    var result = await coordinator.RunAsync(maximumCount, reason, CancellationToken.None);
+    Console.WriteLine($"Audit records deleted: {result.DeletedCount}; blocked by SQL hold: {result.BlockedByHold}");
+    return;
+}
+
 if (args.Length > 0 && args[0] is ("--list-uncertain-provider-deletions" or "--resolve-uncertain-provider-deletion"
     or "--list-uncertain-local-provider-deletions" or "--resolve-uncertain-local-provider-deletion"))
 {

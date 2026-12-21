@@ -108,13 +108,28 @@ run, including after any restore; database contents alone cannot prove that a
 later hold was not lost. If reconciliation or authorization is uncertain, do
 not run cleanup.
 
-Call `dbo.usp_CleanupAudit @MaximumCount = 500, @Reason = N'approved cleanup'`
-outside a transaction with implicit transactions disabled. The permitted batch
-size is 1–500. Check the returned deleted count and `BlockedByHold`, committed
-`audit.cleanup` event, independent database audit and trigger health. Repeat
-only after renewing the approval and hold checks. Zero deleted is not proof
-that retention is complete. A failed or uncertain call must be investigated,
-not blindly retried.
+Use the worker operator command `--cleanup-audit <maximum-count>` with
+`ConnectionStrings:IdentityAuditCleanupOperator` assigned to the
+`AuditCleanupOperator` role, verified SQL TLS, Azure CLI evidence access and
+the configured evidence containers. The permitted batch size is 1–500. Supply
+a non-sensitive reason at the prompt. The command acquires the shared evidence
+lease and the SQL recovery barrier, verifies the external and SQL recovery
+generation, and refuses cleanup if any independently recorded hold is active or
+has an unconfirmed release. The SQL procedure separately checks registered
+holds and records its audit event.
+
+Check the returned deleted count and SQL hold result, committed `audit.cleanup`
+event, independent database audit and trigger health. Repeat only after renewing
+the approval and hold checks. Zero deleted is not proof that retention is
+complete. A failed or uncertain call may have committed; investigate both the
+SQL audit and resulting records rather than blindly retrying.
+
+Do not invoke `dbo.usp_CleanupAudit` directly: SQL cannot verify the Blob lease
+or independently protected holds. The SQL operator role can technically bypass
+the command, so restrict and independently audit its use. A forced lease break,
+privileged SQL or Blob changes, and unregistered holds are not fenced by this
+command. Follow the coordinated restore and legal-hold procedures and rehearse
+the complete operation before production use.
 
 The procedure uses `EXECUTE AS OWNER` only within this fixed, restricted
 module, records `ORIGINAL_LOGIN()`, and denies execution to runtime roles even
