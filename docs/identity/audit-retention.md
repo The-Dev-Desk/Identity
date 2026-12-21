@@ -47,6 +47,10 @@ Obtain privacy/legal review before applying them to customer production data.
   not be assigned an inferred age. Do not remove records until every
   restorable backup containing the deleted state has expired and restore
   reconciliation has completed. Cleanup for these records is not implemented.
+  Provider receipt deduplication also permits operator replay without an
+  established maximum replay horizon; age alone cannot establish that a receipt
+  is safe to remove. Establish and enforce that horizon, including restore and
+  replay behavior, before implementing receipt cleanup.
 - Keep immutable generation, deletion, and hold evidence at least as long as
   any SQL backup remains restorable; the configured minimum is 120 days and must
   be extended if backup retention is longer.

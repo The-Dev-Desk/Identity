@@ -32,6 +32,7 @@ public sealed class AuditLegalHoldCoordinatorTests(DatabaseFixture fixture)
             var control = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control");
             await control.CreateAsync();
             var journal = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
+            journal.InitializeCoordinationLock();
             var coordinator = new AuditLegalHoldCoordinator(db.Database.GetConnectionString()!, journal);
             var holdId = Guid.NewGuid();
             var userId = Guid.NewGuid();
@@ -107,6 +108,7 @@ public sealed class AuditLegalHoldCoordinatorTests(DatabaseFixture fixture)
             var control = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control");
             await control.CreateAsync();
             var journal = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
+            journal.InitializeCoordinationLock();
             var coordinator = new AuditLegalHoldCoordinator(db.Database.GetConnectionString()!, journal);
             var existingHold = Guid.NewGuid();
             var newHold = Guid.NewGuid();
@@ -164,6 +166,7 @@ public sealed class AuditLegalHoldCoordinatorTests(DatabaseFixture fixture)
             }), HttpPipelinePosition.PerCall);
             var guardedControl = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control", options);
             var journal = new BlobDeletionJournal(new(container, guardedControl), 365, skipPolicyValidation: true);
+            journal.InitializeCoordinationLock();
             var coordinator = new AuditLegalHoldCoordinator(db.Database.GetConnectionString()!, journal);
             var holdId = Guid.NewGuid();
             await coordinator.PlaceAsync(holdId, "global", null, "hold", CancellationToken.None);
@@ -181,6 +184,43 @@ public sealed class AuditLegalHoldCoordinatorTests(DatabaseFixture fixture)
         finally
         {
             await db.Database.EnsureDeletedAsync();
+        }
+    }
+
+    /// <summary>Serializes recovery against a deletion barrier held on a different database.</summary>
+    [Fact]
+    public async Task SharedEvidenceBlocksRecoveryAcrossDatabases()
+    {
+        await using var firstDb = await CreateDatabaseAsync();
+        await using var secondDb = await CreateDatabaseAsync();
+        await using var azurite = new AzuriteBuilder(AzuriteImage).WithCommand("--disableTelemetry").Build();
+        try
+        {
+            await azurite.StartAsync();
+            var container = new BlobContainerClient(azurite.GetConnectionString(), "deletion-evidence");
+            await container.CreateAsync();
+            var control = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control");
+            await control.CreateAsync();
+            var first = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
+            first.InitializeCoordinationLock();
+            var second = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
+            var recovery = new DeletionRecoveryGenerationCoordinator(
+                secondDb.Database.GetConnectionString()!, second, skipValidation: true);
+
+            using (await first.AcquireLockAsync(CancellationToken.None))
+            await using (await DevelopmentDeletionHoldGuard.AcquireAsync(firstDb, CancellationToken.None, first))
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => recovery.PrepareRestoreAsync(timeout.Token));
+                Assert.Equal(0, first.GetRecoveryGeneration());
+            }
+
+            Assert.Equal(1, await recovery.PrepareRestoreAsync(CancellationToken.None));
+        }
+        finally
+        {
+            await firstDb.Database.EnsureDeletedAsync();
+            await secondDb.Database.EnsureDeletedAsync();
         }
     }
 
@@ -265,6 +305,7 @@ public sealed class AuditLegalHoldCoordinatorTests(DatabaseFixture fixture)
             var control = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control");
             await control.CreateAsync();
             var journal = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
+            journal.InitializeCoordinationLock();
             var holdId = Guid.NewGuid();
             await new AuditLegalHoldCoordinator(db.Database.GetConnectionString()!, journal)
                 .PlaceAsync(holdId, "global", null, "startup verification", CancellationToken.None);

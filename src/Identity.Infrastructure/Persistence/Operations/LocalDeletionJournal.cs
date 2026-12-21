@@ -34,26 +34,68 @@ internal sealed class LocalDeletionJournal : IDeletionJournal
     /// <param name="operationId">The unique operation identifier.</param>
     /// <param name="kind">The resource kind: user or organization.</param>
     /// <param name="resourceId">The local resource identifier.</param>
-    public void Begin(Guid operationId, string kind, Guid resourceId) =>
-        Append(new JournalEvent(operationId, kind, resourceId, "pending"));
+    public void Begin(Guid operationId, string kind, Guid resourceId)
+    {
+        ValidateDeletionKind(kind);
+        Append(new JournalEvent(operationId, kind, resourceId, "pending", TracksProviderAttempts: kind == "user"));
+    }
 
     /// <summary>Marks an existing deletion intent committed after its database transaction commits.</summary>
     /// <param name="operationId">The operation identifier.</param>
     /// <param name="kind">The resource kind.</param>
     /// <param name="resourceId">The local resource identifier.</param>
-    public void Commit(Guid operationId, string kind, Guid resourceId) =>
+    public void Commit(Guid operationId, string kind, Guid resourceId)
+    {
+        ValidateDeletionKind(kind);
+        if (ReadProviderAttempts().Any(attempt => attempt.OperationId == operationId && attempt.IsPending))
+            throw new InvalidOperationException("An unresolved provider deletion request prevents completion.");
         Append(new JournalEvent(operationId, kind, resourceId, "committed"));
+    }
 
     /// <summary>Cancels an intent only after confirming that its database transaction did not commit.</summary>
     /// <param name="operationId">The operation identifier.</param>
     /// <param name="kind">The resource kind.</param>
     /// <param name="resourceId">The local resource identifier.</param>
-    public void Cancel(Guid operationId, string kind, Guid resourceId) =>
+    public void Cancel(Guid operationId, string kind, Guid resourceId)
+    {
+        ValidateDeletionKind(kind);
+        if (ReadProviderAttempts().Any(attempt => attempt.OperationId == operationId))
+            throw new InvalidOperationException("A provider deletion request prevents cancellation.");
         Append(new JournalEvent(operationId, kind, resourceId, "cancelled"));
+    }
 
     /// <summary>Reads all intents, including incomplete operations requiring reconciliation.</summary>
     /// <returns>The journal operations.</returns>
     public IReadOnlyList<LocalDeletionOperation> Read()
+    {
+        var operations = ReadAll();
+        ProviderDeletionAttemptEvidence.Validate(operations);
+        return operations.Where(operation => operation.Kind != "provider").ToArray();
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<ProviderDeletionAttempt> ReadProviderAttempts() =>
+        ProviderDeletionAttemptEvidence.Validate(ReadAll());
+
+    /// <inheritdoc />
+    public void BeginProviderAttempt(Guid attemptId, Guid operationId)
+    {
+        ProviderDeletionAttemptEvidence.EnsureCanBegin(ReadAll(), operationId);
+        Append(new JournalEvent(attemptId, "provider", operationId, "pending"));
+    }
+
+    /// <inheritdoc />
+    public void CompleteProviderAttempt(Guid attemptId, Guid operationId)
+    {
+        if (!ReadProviderAttempts().Any(attempt => attempt.AttemptId == attemptId && attempt.OperationId == operationId))
+            throw new InvalidOperationException("The provider deletion request is not recorded.");
+        Append(new JournalEvent(attemptId, "provider", operationId, "committed"));
+    }
+
+    /// <inheritdoc />
+    public void ResolveProviderAttempt(Guid attemptId, Guid operationId) => CompleteProviderAttempt(attemptId, operationId);
+
+    private LocalDeletionOperation[] ReadAll()
     {
         using var stream = Open();
         return Parse(stream).Values.ToArray();
@@ -208,11 +250,19 @@ internal sealed class LocalDeletionJournal : IDeletionJournal
     private static void Validate(JournalEvent entry)
     {
         if (entry.OperationId == Guid.Empty || entry.ResourceId == Guid.Empty ||
-            entry.Kind is not ("user" or "organization") || entry.Phase is not ("pending" or "committed" or "cancelled"))
+            entry.Kind is not ("user" or "organization" or "provider") || entry.Phase is not ("pending" or "committed" or "cancelled"))
             throw new InvalidDataException("The deletion journal contains invalid operation data.");
+        if (entry.Kind == "user" && entry.Phase == "pending" && !entry.TracksProviderAttempts)
+            throw new InvalidDataException("The deletion journal uses an unsupported account intent without provider request tracking.");
     }
 
-    private sealed record JournalEvent(Guid OperationId, string Kind, Guid ResourceId, string Phase);
+    private static void ValidateDeletionKind(string kind)
+    {
+        if (kind is not ("user" or "organization"))
+            throw new ArgumentException("The deletion kind is invalid.", nameof(kind));
+    }
+
+    private sealed record JournalEvent(Guid OperationId, string Kind, Guid ResourceId, string Phase, bool TracksProviderAttempts = false);
 }
 
 /// <summary>A development deletion operation and its durable journal state.</summary>

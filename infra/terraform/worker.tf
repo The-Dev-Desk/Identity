@@ -115,12 +115,13 @@ resource "azurerm_container_app" "worker" {
             Worker__Auth0ManagementIssuer = var.worker.provider_logs.management_issuer
           }),
           var.deletion_evidence_enabled ? {
-            DeletionEvidence__Enabled                 = "true"
-            DeletionEvidence__ServiceUri              = "https://${azurerm_storage_account.images[0].name}.blob.core.windows.net/"
-            DeletionEvidence__ContainerName           = "deletion-evidence"
-            DeletionEvidence__ControlContainerName    = "deletion-control"
-            DeletionEvidence__ManagedIdentityClientId = azurerm_user_assigned_identity.runtime["worker"].client_id
-            DeletionEvidence__MinimumRetentionDays    = tostring(var.deletion_evidence_retention_days)
+            DeletionEvidence__Enabled                        = "true"
+            DeletionEvidence__ServiceUri                     = "https://${azurerm_storage_account.images[0].name}.blob.core.windows.net/"
+            DeletionEvidence__ContainerName                  = "deletion-evidence"
+            DeletionEvidence__ControlContainerName           = "deletion-control"
+            DeletionEvidence__ProviderResponsesContainerName = "deletion-provider-responses"
+            DeletionEvidence__ManagedIdentityClientId        = azurerm_user_assigned_identity.runtime["worker"].client_id
+            DeletionEvidence__MinimumRetentionDays           = tostring(var.deletion_evidence_retention_days)
           } : {}
         )
         content {

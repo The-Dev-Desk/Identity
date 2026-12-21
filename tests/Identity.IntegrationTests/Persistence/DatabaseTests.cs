@@ -291,9 +291,9 @@ public sealed class DatabaseTests(DatabaseFixture fixture)
         [
             ("SELECT name AS [Value] FROM sys.procedures WHERE schema_id = SCHEMA_ID(N'dbo')",
             [
-                "usp_AcquireAuditHoldBarrier", "usp_AcquireDeletionRecoveryBarrier", "usp_AcquireDevelopmentDeletionHoldGuard", "usp_AddMembership", "usp_AssertDeletionRecoveryGeneration", "usp_ChangeMembershipRole", "usp_CheckImageAccess", "usp_CheckOrganizationImagePurge", "usp_CheckUserImagePurge", "usp_CleanupAudit", "usp_CompleteAccountDeletion", "usp_CompleteAccountDeletionChecked", "usp_CompleteImage", "usp_CompleteOrganizationImagePurge", "usp_CompleteUserImagePurge", "usp_CreateOrganization", "usp_CreateStandaloneUser", "usp_CreateUserAndMembership",
+                "usp_AcquireAuditHoldBarrier", "usp_AcquireDeletionRecoveryBarrier", "usp_AcquireDevelopmentDeletionHoldGuard", "usp_AddMembership", "usp_AssertDeletionRecoveryGeneration", "usp_AssertProviderDeletionResolutionAccess", "usp_ChangeMembershipRole", "usp_CheckImageAccess", "usp_CheckOrganizationImagePurge", "usp_CheckUserImagePurge", "usp_CleanupAudit", "usp_CompleteAccountDeletion", "usp_CompleteAccountDeletionChecked", "usp_CompleteImage", "usp_CompleteOrganizationImagePurge", "usp_CompleteUserImagePurge", "usp_CreateOrganization", "usp_CreateStandaloneUser", "usp_CreateUserAndMembership",
                 "usp_CreateUserAndOrganization", "usp_DeleteArchivedOrganization", "usp_DeleteExpiredSsoTickets", "usp_GetAuditHealth", "usp_GetProviderCheckpointHealth", "usp_HasSlotUserImagePurge", "usp_ImageRecoverySlotExists", "usp_ListAccountDeletionRequests", "usp_ListImageRecoveryEvidence", "usp_ListOrganizationDeletionCandidates", "usp_ListOrganizationDeletionMarkers", "usp_ListOrganizationImagePurgeIntents", "usp_ListPendingImages", "usp_LockCore",
-                "usp_PlaceAuditLegalHold", "usp_PlaceAuditLegalHoldCoordinated", "usp_PrepareAccountDeletion", "usp_PrepareAccountDeletionForUser", "usp_ReadPendingImage", "usp_ReconcileProviderReceipts", "usp_ReleaseAuditLegalHold", "usp_ReleaseAuditLegalHoldCoordinated", "usp_RemoveMembership", "usp_ReplayFailedInvitationDelivery",
+                "usp_PlaceAuditLegalHold", "usp_PlaceAuditLegalHoldCoordinated", "usp_PrepareAccountDeletion", "usp_PrepareAccountDeletionForUser", "usp_ReadPendingImage", "usp_ReconcileProviderReceipts", "usp_RecordProviderDeletionResolution", "usp_ReleaseAuditLegalHold", "usp_ReleaseAuditLegalHoldCoordinated", "usp_RemoveMembership", "usp_ReplayFailedInvitationDelivery",
                 "usp_ReplayProviderLogs", "usp_ReserveOrganizationImagePurge", "usp_ReserveSharedRateLimit", "usp_RestoreOrganization", "usp_SetAuditRetentionPolicy", "usp_SetDeletionRecoveryGeneration", "usp_StageOrganizationImage", "usp_StageUserImage", "usp_TransferOwnership", "usp_UpdateCurrentUserDisplayName", "usp_UpdateOrganization",
                 "usp_ValidateMemberRole", "usp_VerifyAccountDeletion", "usp_VerifyOrganizationDeletion"
             ]),
@@ -791,7 +791,7 @@ public sealed class DatabaseTests(DatabaseFixture fixture)
     {
         await using var context = fixture.CreateContext();
         Assert.Empty(await context.Database.GetPendingMigrationsAsync());
-        Assert.Equal(38, (await context.Database.GetAppliedMigrationsAsync()).Count());
+        Assert.Equal(39, (await context.Database.GetAppliedMigrationsAsync()).Count());
         Assert.False(context.Database.HasPendingModelChanges());
 
         var expected = new Dictionary<string, string[]>(StringComparer.Ordinal)

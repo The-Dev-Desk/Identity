@@ -56,6 +56,19 @@ public sealed class DeletionRecoveryGenerationTests(DatabaseFixture fixture)
             var coordinator = new DeletionRecoveryGenerationCoordinator(connection.ConnectionString, journal, skipValidation: true);
             Assert.Equal(0, await ReadGenerationAsync(db));
 
+            foreach (var kind in new[] { "user", "organization" })
+            {
+                var pendingOperation = Guid.NewGuid();
+                var resource = Guid.NewGuid();
+                journal.Begin(pendingOperation, kind, resource);
+                var pending = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    coordinator.PrepareRestoreAsync(CancellationToken.None));
+                Assert.Contains("pending", pending.Message, StringComparison.OrdinalIgnoreCase);
+                Assert.Equal(0, journal.GetRecoveryGeneration());
+                Assert.Equal(0, await ReadGenerationAsync(db));
+                journal.Cancel(pendingOperation, kind, resource);
+            }
+
             Assert.Equal(1, await coordinator.PrepareRestoreAsync(CancellationToken.None));
             Assert.Equal(1, await ReadGenerationAsync(db));
 

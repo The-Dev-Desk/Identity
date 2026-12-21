@@ -39,10 +39,14 @@ public static class DeletionEvidenceStorageClient
         var controlName = configuration["DeletionEvidence:ControlContainerName"];
         if (string.IsNullOrWhiteSpace(controlName))
             throw new InvalidOperationException("DeletionEvidence:ControlContainerName is required.");
+        var responsesName = configuration["DeletionEvidence:ProviderResponsesContainerName"];
+        if (string.IsNullOrWhiteSpace(responsesName))
+            throw new InvalidOperationException("DeletionEvidence:ProviderResponsesContainerName is required.");
         var identity = configuration["DeletionEvidence:ManagedIdentityClientId"];
         return new DeletionEvidenceContainers(
             ImageContainerFactory.Create(environment.IsDevelopment(), useAzurite, uri, identity, containerName),
-            ImageContainerFactory.Create(environment.IsDevelopment(), useAzurite, uri, identity, controlName));
+            ImageContainerFactory.Create(environment.IsDevelopment(), useAzurite, uri, identity, controlName),
+            ImageContainerFactory.Create(environment.IsDevelopment(), useAzurite, uri, identity, responsesName));
     }
 
     /// <summary>Creates a Blob client using Azure CLI credentials for a deliberate operator command.</summary>
@@ -66,19 +70,27 @@ public static class DeletionEvidenceStorageClient
         var controlName = configuration["DeletionEvidence:ControlContainerName"];
         if (string.IsNullOrWhiteSpace(controlName))
             throw new InvalidOperationException("DeletionEvidence:ControlContainerName is required.");
+        var responsesName = configuration["DeletionEvidence:ProviderResponsesContainerName"];
+        if (string.IsNullOrWhiteSpace(responsesName))
+            throw new InvalidOperationException("DeletionEvidence:ProviderResponsesContainerName is required.");
         return new DeletionEvidenceContainers(
             ImageContainerFactory.Create(isDevelopment: true, useAzurite: false, serviceUri: uri,
                 managedIdentityClientId: null, containerName: containerName, useAzureCliCredential: true),
             ImageContainerFactory.Create(isDevelopment: true, useAzurite: false, serviceUri: uri,
-                managedIdentityClientId: null, containerName: controlName, useAzureCliCredential: true));
+                managedIdentityClientId: null, containerName: controlName, useAzureCliCredential: true),
+            ImageContainerFactory.Create(isDevelopment: true, useAzurite: false, serviceUri: uri,
+                managedIdentityClientId: null, containerName: responsesName, useAzureCliCredential: true));
     }
 
-    /// <summary>Initializes the operator-controlled retention probe and verifies both evidence policies.</summary>
+    /// <summary>Initializes the control retention probe and shared coordination blob and verifies evidence policies.</summary>
+    /// <remarks>All hosts must be stopped and in-flight work accounted for before initialization.</remarks>
     /// <param name="configuration">The operator command configuration.</param>
     public static void InitializeForOperator(IConfiguration configuration)
     {
         var containers = CreateForOperator(configuration, out var retentionDays);
-        new BlobDeletionJournal(containers, retentionDays, initializeControl: true).EnsureReady();
+        var journal = new BlobDeletionJournal(containers, retentionDays, initializeControl: true);
+        journal.EnsureReady();
+        journal.InitializeCoordinationLock();
     }
 
     /// <summary>Registers the journal and makes its immutable-retention policy a host-startup prerequisite.</summary>
