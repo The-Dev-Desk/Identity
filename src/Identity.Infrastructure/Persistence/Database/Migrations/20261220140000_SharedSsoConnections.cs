@@ -63,9 +63,8 @@ namespace Identity.Infrastructure.Persistence.Database.Migrations
                         THROW 51211, ''Cannot delete unresolved SSO issuance fences.'', 1;
                     IF EXISTS (SELECT 1 FROM deleted d
                         JOIN dbo.OrganizationSsoConnections b ON b.SsoConnectionId = d.SsoConnectionId
-                        JOIN dbo.Organizations o ON o.Id = b.OrganizationId
                         WHERE d.CanManageConnection = 1 AND b.OrganizationId <> d.OrganizationId
-                            AND b.Status = N''active'' AND o.Status = N''active'')
+                            AND b.Status = N''active'')
                         THROW 51214, ''Transfer shared SSO management before deleting the managing binding.'', 1;
                 END');
                 EXEC(N'CREATE TRIGGER dbo.TR_OrganizationSsoConnections_ActiveId
@@ -92,9 +91,8 @@ namespace Identity.Infrastructure.Persistence.Database.Migrations
                         JOIN deleted d ON d.Id = i.Id
                         JOIN dbo.OrganizationSsoConnections manager ON manager.OrganizationId = i.Id
                         JOIN dbo.OrganizationSsoConnections b ON b.SsoConnectionId = manager.SsoConnectionId
-                        JOIN dbo.Organizations o ON o.Id = b.OrganizationId
                         WHERE d.Status = N''active'' AND i.Status <> N''active'' AND manager.CanManageConnection = 1
-                            AND b.OrganizationId <> i.Id AND b.Status = N''active'' AND o.Status = N''active'')
+                            AND b.OrganizationId <> i.Id AND b.Status = N''active'')
                         THROW 51214, ''Transfer shared SSO management before archiving the managing organization.'', 1;
                 END');
                 """);

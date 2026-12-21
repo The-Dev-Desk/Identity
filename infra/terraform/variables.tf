@@ -73,6 +73,55 @@ variable "image_storage_enabled" {
   default     = false
 }
 
+variable "image_blob_point_in_time_restore_enabled" {
+  description = "Opt in to block blob point-in-time restore after reviewing its retention, cost, and recovery limitations."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.image_blob_point_in_time_restore_enabled || var.image_storage_enabled
+    error_message = "Blob point-in-time restore requires image_storage_enabled."
+  }
+}
+
+variable "deletion_evidence_enabled" {
+  description = "Provision private, locked deletion and operator-controlled evidence containers when image storage is explicitly enabled."
+  type        = bool
+  default     = false
+
+  validation {
+    condition = !var.deletion_evidence_enabled || (
+      var.image_storage_enabled && var.iam != null && var.worker != null &&
+      var.deletion_evidence_operator_object_id != null &&
+      can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+      var.deletion_evidence_operator_object_id))
+    )
+    error_message = "Deletion evidence requires image storage, IAM, worker configuration, and a valid operator object ID. Enabling image storage may provision an account and private endpoint."
+  }
+}
+
+variable "deletion_evidence_operator_object_id" {
+  description = "Entra object ID granted scoped Blob access for explicit legal-hold operator commands; required when deletion evidence is enabled."
+  type        = string
+  default     = null
+}
+
+variable "deletion_evidence_retention_days" {
+  description = "Explicit retention period for immutable deletion evidence; production requires at least 120 days and longer periods remain configurable."
+  type        = number
+  default     = null
+
+  validation {
+    condition = var.deletion_evidence_retention_days == null ? !var.deletion_evidence_enabled : (
+      var.deletion_evidence_retention_days != null &&
+      var.deletion_evidence_retention_days == floor(var.deletion_evidence_retention_days) &&
+      var.deletion_evidence_retention_days >= 120 &&
+      var.deletion_evidence_retention_days <= 2555
+    )
+    error_message = "Enabled deletion evidence requires an explicit retention; any configured value must be a whole number from 120 to 2555 days."
+  }
+}
+
 variable "image_uploads_enabled" {
   description = "Enable API image operations after storage and the database migration are ready."
   type        = bool
@@ -231,6 +280,177 @@ variable "invitation_delivery" {
   }
 }
 
+variable "enterprise_sso" {
+  description = "Optional experimental SSO isolation and ticket recovery; setup remains off unless its settings are provided."
+  type = object({
+    client_id      = string
+    secret_name    = string
+    secret_version = string
+    setup = optional(object({
+      profile_id    = string
+      spa_client_id = string
+    }))
+  })
+  default = null
+
+  validation {
+    condition = var.enterprise_sso == null ? true : (
+      var.iam != null &&
+      var.invitation_delivery != null &&
+      var.app_images != null &&
+      (var.iam == null ? false : (
+        var.iam.auth0_invitation_connection != null &&
+        var.enterprise_sso.client_id != var.iam.auth0_client_id
+      )) &&
+      length(trimspace(var.enterprise_sso.client_id)) > 0 &&
+      can(regex("^[a-zA-Z0-9-]{1,127}$", var.enterprise_sso.secret_name)) &&
+      can(regex("^[a-fA-F0-9]{32}$", var.enterprise_sso.secret_version)) &&
+      (var.enterprise_sso.setup == null ? true : (
+        length(trimspace(var.enterprise_sso.setup.profile_id)) > 0 &&
+        (var.iam == null ? false : contains(var.iam.allowed_client_ids, var.enterprise_sso.setup.spa_client_id))
+      )) &&
+      (var.managed_verification == null ? true : var.enterprise_sso.client_id != var.managed_verification.auth0_client_id) &&
+      (var.worker == null ? true : (var.worker.provider_logs == null ? true : (
+        var.enterprise_sso.client_id != var.worker.provider_logs.client_id
+      ))) &&
+      !contains([
+        for name in [
+          var.iam == null ? "" : var.iam.database_secret_name,
+          var.iam == null ? "" : var.iam.auth0_secret_name,
+          var.worker == null ? "" : var.worker.database_secret_name,
+          var.worker == null ? "" : (var.worker.provider_logs == null ? "" : var.worker.provider_logs.database_secret_name),
+          var.worker == null ? "" : (var.worker.provider_logs == null ? "" : var.worker.provider_logs.auth0_secret_name),
+          var.invitation_delivery == null ? "" : var.invitation_delivery.encryption_secret_name,
+          var.invitation_delivery == null ? "" : var.invitation_delivery.sendgrid_secret_name,
+          var.managed_verification == null ? "" : var.managed_verification.encryption_secret_name,
+          var.managed_verification == null ? "" : var.managed_verification.auth0_secret_name,
+          var.managed_verification == null ? "" : var.managed_verification.sendgrid_secret_name,
+          var.shared_rate_limiting == null ? "" : var.shared_rate_limiting.hash_secret_name,
+          var.development_registry == null ? "" : var.development_registry.password_secret_name,
+          var.migration == null ? "" : var.migration.connection_secret_name
+        ] : lower(name)
+      ], lower(var.enterprise_sso.secret_name))
+    )
+    error_message = "Enterprise SSO requires IAM, invitations, an Auth0 database connection, a distinct versioned management credential, and an allowed SPA client for setup."
+  }
+}
+
+variable "shared_rate_limiting" {
+  description = "Optional shared SQL rate limiter and versioned Key Vault hash-key reference. Null leaves per-replica limits in place."
+  type = object({
+    hash_secret_name             = string
+    hash_secret_version          = string
+    anonymous_limit              = optional(number, 10)
+    authenticated_limit          = optional(number, 20)
+    mutation_anonymous_limit     = optional(number, 10)
+    mutation_authenticated_limit = optional(number, 20)
+    read_anonymous_limit         = optional(number, 10)
+    read_authenticated_limit     = optional(number, 120)
+    global_limit                 = optional(number, 1000)
+  })
+  default = null
+
+  validation {
+    condition = var.shared_rate_limiting == null ? true : (
+      var.iam != null &&
+      var.app_images != null &&
+      can(regex("^[a-zA-Z0-9-]{1,127}$", var.shared_rate_limiting.hash_secret_name)) &&
+      can(regex("^[a-fA-F0-9]{32}$", var.shared_rate_limiting.hash_secret_version)) &&
+      alltrue([
+        for limit in [
+          var.shared_rate_limiting.anonymous_limit,
+          var.shared_rate_limiting.authenticated_limit,
+          var.shared_rate_limiting.mutation_anonymous_limit,
+          var.shared_rate_limiting.mutation_authenticated_limit,
+          var.shared_rate_limiting.read_anonymous_limit,
+          var.shared_rate_limiting.read_authenticated_limit,
+          var.shared_rate_limiting.global_limit
+        ] : limit >= 1 && limit <= 10000 && floor(limit) == limit
+      ]) &&
+      !contains([
+        for name in [
+          var.iam == null ? "" : var.iam.database_secret_name,
+          var.iam == null ? "" : var.iam.auth0_secret_name,
+          var.worker == null ? "" : var.worker.database_secret_name,
+          var.worker == null ? "" : (var.worker.provider_logs == null ? "" : var.worker.provider_logs.database_secret_name),
+          var.worker == null ? "" : (var.worker.provider_logs == null ? "" : var.worker.provider_logs.auth0_secret_name),
+          var.invitation_delivery == null ? "" : var.invitation_delivery.encryption_secret_name,
+          var.invitation_delivery == null ? "" : var.invitation_delivery.sendgrid_secret_name,
+          var.managed_verification == null ? "" : var.managed_verification.encryption_secret_name,
+          var.managed_verification == null ? "" : var.managed_verification.auth0_secret_name,
+          var.managed_verification == null ? "" : var.managed_verification.sendgrid_secret_name,
+          var.development_registry == null ? "" : var.development_registry.password_secret_name,
+          var.migration == null ? "" : var.migration.connection_secret_name
+        ] : lower(name)
+      ], lower(var.shared_rate_limiting.hash_secret_name))
+    )
+    error_message = "Shared rate limiting requires IAM, images, a distinct versioned hash-key secret, and whole-number limits from 1 to 10000."
+  }
+}
+
+variable "managed_verification" {
+  description = "Optional managed verification configuration using existing Key Vault secrets. Null leaves the flow disabled."
+  type = object({
+    encryption_secret_name  = string
+    auth0_client_id         = string
+    auth0_secret_name       = string
+    auth0_secret_version    = string
+    sendgrid_secret_name    = string
+    sendgrid_secret_version = string
+    sender_email            = string
+    sendgrid_template_id    = string
+    spa_origin              = string
+  })
+  default = null
+
+  validation {
+    condition = var.managed_verification == null ? true : (
+      var.iam != null &&
+      var.app_images != null &&
+      (var.environment != "production" ? true : (
+        var.worker == null ? false : var.worker.maintenance_enabled
+      )) &&
+      can(regex("^[a-zA-Z0-9-]{1,127}$", var.managed_verification.encryption_secret_name)) &&
+      can(regex("^[a-zA-Z0-9-]{1,127}$", var.managed_verification.auth0_secret_name)) &&
+      can(regex("^[a-fA-F0-9]{32}$", var.managed_verification.auth0_secret_version)) &&
+      can(regex("^[a-zA-Z0-9-]{1,127}$", var.managed_verification.sendgrid_secret_name)) &&
+      can(regex("^[a-fA-F0-9]{32}$", var.managed_verification.sendgrid_secret_version)) &&
+      length(trimspace(var.managed_verification.auth0_client_id)) > 0 &&
+      (var.iam == null ? false : var.managed_verification.auth0_client_id != var.iam.auth0_client_id) &&
+      (var.worker == null ? true : (var.worker.provider_logs == null ? true : (
+        var.managed_verification.auth0_client_id != var.worker.provider_logs.client_id
+      ))) &&
+      can(regex("^[^@\\s<>]+@[^@\\s<>]+$", var.managed_verification.sender_email)) &&
+      length(var.managed_verification.sender_email) <= 320 &&
+      can(regex("^d-[a-fA-F0-9]{1,126}$", var.managed_verification.sendgrid_template_id)) &&
+      can(regex("^https://[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?(:[0-9]{1,5})?/?$", var.managed_verification.spa_origin)) &&
+      try(tonumber(regex(":([0-9]+)", var.managed_verification.spa_origin)[0]), 443) <= 65535 &&
+      (var.invitation_delivery == null ? true : (
+        lower(var.managed_verification.encryption_secret_name) == lower(var.invitation_delivery.encryption_secret_name)
+      )) &&
+      length(toset([
+        for name in [
+          var.managed_verification.encryption_secret_name,
+          var.managed_verification.auth0_secret_name,
+          var.managed_verification.sendgrid_secret_name,
+          var.iam == null ? "" : var.iam.database_secret_name,
+          var.iam == null ? "" : var.iam.auth0_secret_name,
+          var.worker == null ? "" : var.worker.database_secret_name,
+          var.worker == null ? "" : (var.worker.provider_logs == null ? "" : var.worker.provider_logs.database_secret_name),
+          var.worker == null ? "" : (var.worker.provider_logs == null ? "" : var.worker.provider_logs.auth0_secret_name),
+          var.invitation_delivery == null ? "" : var.invitation_delivery.sendgrid_secret_name,
+          var.development_registry == null ? "" : var.development_registry.password_secret_name,
+          var.migration == null ? "" : var.migration.connection_secret_name
+        ] : lower(name) if name != ""
+      ])) == 3 + (var.iam == null ? 0 : 2) +
+      (var.worker == null ? 0 : 1 + (var.worker.provider_logs == null ? 0 : 2)) +
+      (var.invitation_delivery == null ? 0 : 1) +
+      (var.development_registry == null ? 0 : 1) + (var.migration == null ? 0 : 1)
+    )
+    error_message = "Managed verification requires IAM, images, production worker maintenance, a distinct ticket client and secret-scoped credentials, a valid HTTPS SPA origin, and the same encryption key as invitations when enabled."
+  }
+}
+
 variable "development_registry" {
   description = "External development registry and a versioned Key Vault secret containing its password. Secret values are never inputs."
   type = object({
@@ -356,5 +576,75 @@ variable "security_alert" {
       floor(var.security_alert.threshold) == var.security_alert.threshold
     )
     error_message = "The alert requires application images, an existing action group resource ID, and a positive integer threshold."
+  }
+}
+
+variable "operations_alert" {
+  description = "Existing action group and explicit worker health and queue alert thresholds."
+  type = object({
+    action_group_id       = string
+    health_window_minutes = number
+    backlog_age_seconds   = number
+    failure_threshold     = number
+  })
+  default = null
+
+  validation {
+    condition = var.operations_alert == null ? (
+      var.environment != "production" || var.app_images == null || var.worker == null
+      ) : (
+      var.app_images != null &&
+      var.worker != null &&
+      var.worker.monitoring_enabled &&
+      can(regex("^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\\.Insights/actionGroups/[^/]+$", var.operations_alert.action_group_id)) &&
+      var.operations_alert.health_window_minutes >= 5 &&
+      var.operations_alert.health_window_minutes <= 120 &&
+      floor(var.operations_alert.health_window_minutes) == var.operations_alert.health_window_minutes &&
+      var.operations_alert.backlog_age_seconds >= 1 &&
+      floor(var.operations_alert.backlog_age_seconds) == var.operations_alert.backlog_age_seconds &&
+      var.operations_alert.failure_threshold >= 1 &&
+      floor(var.operations_alert.failure_threshold) == var.operations_alert.failure_threshold
+    )
+    error_message = "Worker operations alerts require application images, a worker with monitoring enabled, an existing action group, a 5-120 minute whole-number health window, and positive whole-number backlog and failure thresholds."
+  }
+}
+
+variable "cost_budget" {
+  description = "Required production monthly resource-group budget, start date, and alert recipients."
+  type = object({
+    amount         = number
+    start_date     = string
+    contact_emails = set(string)
+  })
+  default = null
+
+  validation {
+    condition = var.environment != "production" ? true : (
+      var.cost_budget == null ? false : (
+        var.cost_budget.amount > 0 &&
+        length(var.cost_budget.contact_emails) > 0 &&
+        alltrue([for email in var.cost_budget.contact_emails : can(regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$", email))]) &&
+        can(regex("^[0-9]{4}-(0[1-9]|1[0-2])-01T00:00:00Z$", var.cost_budget.start_date)) &&
+        try(
+          timecmp(var.cost_budget.start_date, "2017-06-01T00:00:00Z") >= 0 &&
+          (
+            tonumber(formatdate("YYYY", var.cost_budget.start_date)) * 12 +
+            tonumber(formatdate("MM", var.cost_budget.start_date))
+            ) >= (
+            tonumber(formatdate("YYYY", timestamp())) * 12 +
+            tonumber(formatdate("MM", timestamp()))
+          ) &&
+          (
+            tonumber(formatdate("YYYY", var.cost_budget.start_date)) * 12 +
+            tonumber(formatdate("MM", var.cost_budget.start_date))
+            ) <= (
+            tonumber(formatdate("YYYY", timeadd(timestamp(), "8784h"))) * 12 +
+            tonumber(formatdate("MM", timeadd(timestamp(), "8784h")))
+          ),
+          false
+        )
+      )
+    )
+    error_message = "Production requires a positive monthly budget, valid alert emails, and a first-of-month UTC start date within the next 12 months."
   }
 }

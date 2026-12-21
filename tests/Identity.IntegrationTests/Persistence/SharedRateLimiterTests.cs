@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using DotNet.Testcontainers.Builders;
 using Identity.Infrastructure.Persistence.Database;
 using Identity.Infrastructure.Persistence.Database.Migrations;
 using Identity.Infrastructure.Persistence.Idempotency;
@@ -56,19 +57,43 @@ public sealed class SharedRateLimitMigrationTests
     [Fact]
     public async Task MigrationAndReservationsWorkOnCaseSensitiveServer()
     {
+        const string expectedCollation = "Latin1_General_100_CS_AS_SC";
+        static string[] CollationCheck(string expected) =>
+        [
+            "/opt/mssql-tools18/bin/sqlcmd", "-S", "localhost", "-C", "-b", "-d", "master", "-Q",
+            $"IF ISNULL(CAST(SERVERPROPERTY('Collation') AS nvarchar(128)), N'') <> N'{expected}' THROW 50000, 'SQL Server collation is not ready.', 1;"
+        ];
+
         await using var container = new MsSqlBuilder(DatabaseFixture.SqlServerImage)
-            .WithDatabase("IdentityCaseSensitive")
             .WithPassword($"Test-A1!{Guid.NewGuid():N}")
-            .WithEnvironment("MSSQL_COLLATION", "Latin1_General_100_CS_AS_SC")
+            .WithEnvironment("MSSQL_COLLATION", expectedCollation)
+            .WithWaitStrategy(Wait.ForUnixContainer().UntilCommandIsCompleted(
+                CollationCheck(expectedCollation),
+                wait => wait.WithTimeout(TimeSpan.FromMinutes(3))))
             .Build();
         await container.StartAsync();
+        var wrongCollation = await container.ExecAsync(CollationCheck("SQL_Latin1_General_CP1_CI_AS"));
+        Assert.NotEqual(0, wrongCollation.ExitCode);
+        Assert.Contains("SQL Server collation is not ready.", wrongCollation.Stdout + wrongCollation.Stderr);
+        var connectionString = new SqlConnectionStringBuilder(container.GetConnectionString());
+        await using (var master = new SqlConnection(connectionString.ConnectionString))
+        {
+            await master.OpenAsync();
+            await using var createDatabase = master.CreateCommand();
+            createDatabase.CommandText = $"CREATE DATABASE [IdentityCaseSensitive] COLLATE {expectedCollation};";
+            await createDatabase.ExecuteNonQueryAsync();
+        }
+        connectionString.InitialCatalog = "IdentityCaseSensitive";
         var options = new DbContextOptionsBuilder<IdentityDbContext>()
-            .UseSqlServer(container.GetConnectionString())
+            .UseSqlServer(connectionString.ConnectionString)
             .Options;
         await using var db = new IdentityDbContext(options);
         var collation = await db.Database.SqlQueryRaw<string>(
             "SELECT CAST(SERVERPROPERTY('Collation') AS nvarchar(128)) AS [Value]").SingleAsync();
-        Assert.Equal("Latin1_General_100_CS_AS_SC", collation);
+        Assert.Equal(expectedCollation, collation);
+        var databaseCollation = await db.Database.SqlQueryRaw<string>(
+            "SELECT CAST(DATABASEPROPERTYEX(DB_NAME(), 'Collation') AS nvarchar(128)) AS [Value]").SingleAsync();
+        Assert.Equal(expectedCollation, databaseCollation);
         await db.Database.ExecuteSqlRawAsync("CREATE ROLE ApiRuntime;");
         foreach (var operation in new SharedRateLimits().UpOperations)
             await db.Database.ExecuteSqlRawAsync(Assert.IsType<SqlOperation>(operation).Sql);

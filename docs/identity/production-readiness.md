@@ -13,8 +13,9 @@ connection strings, and personal data out of this public documentation.
   archive/restore workflows; MFA evidence checks; experimental OIDC SSO setup
   and isolation; Development-only deletion safeguards; and a Development
   image/deployment pipeline. Automated tests cover parts of these flows.
-- **Still needs implementation:** production-safe deletion and recovery,
-  retention and legal-hold controls if permanent deletion is offered. A
+- **Still needs implementation:** production-safe deletion and recovery, and
+  end-to-end retention and legal-hold enforcement across application data,
+  providers, and backups if permanent deletion is offered. A
   customer-controlled organization MFA policy would also require additional
   design and implementation; MFA is currently operator-configured.
 - **Still needs provider and environment verification:** real sign-in,
@@ -41,15 +42,15 @@ met. Use private records to track environment-specific progress.
   environment.
 
 See the [invitation guide](invitations.md) for development worker operation and
-the [operations guide](operations.md) for costs, monitoring, and recovery.
-The [Terraform guide](https://github.com/The-Dev-Desk/Identity/blob/main/infra/terraform/README.md) describes a proposed
+the [operations guide](https://docs.thedevdesk.com/platform/identity/operations/) for costs, monitoring, and recovery.
+The [Terraform guide](https://docs.thedevdesk.com/platform/azure/terraform/) describes a proposed
 configuration, not a reconciled inventory of the live environment. Do not
 import or apply it without a complete reviewed plan and separate approval.
 
 ## Identity acceptance criteria and gap assessment
 
-The scope includes the [earlier identity plan](https://github.com/The-Dev-Desk/Identity/blob/main/web/PLAN.md) and later
-[account and organization portal work](https://github.com/The-Dev-Desk/Identity/blob/main/ORGANIZATION-PORTAL-PLAN.md): registration, sign-in,
+The scope includes the [earlier identity plan](https://github.com/The-Dev-Desk/identity/blob/main/web/PLAN.md) and later
+[account and organization portal work](https://github.com/The-Dev-Desk/identity/blob/main/ORGANIZATION-PORTAL-PLAN.md): registration, sign-in,
 organization and member administration, invitations, audit viewing, and the
 documented lifecycle. Product features such as reviews and billing are not
 part of this assessment. The criteria below describe the desired outcome;
@@ -77,20 +78,20 @@ such as password reset and email MFA; verify those independently.
 ### Functional criteria and current gaps
 | Area | Implementation and automated coverage | Still needed |
 |---|---|---|
-| Sign-in and registration | A new user can sign up, verify their email, and register without an organization, then create one as Owner or accept an invitation. An unverified identity cannot register or onboard. Retries must not create duplicates; a changed onboarding request with the same key conflicts. Password reset uses Auth0's hosted flow. | [Current-user HTTP tests](https://github.com/The-Dev-Desk/Identity/blob/main/tests/Identity.IntegrationTests/Features/Users/UserHttpTests.cs) and [onboarding HTTP tests](https://github.com/The-Dev-Desk/Identity/blob/main/tests/Identity.IntegrationTests/Features/Onboarding/OnboardingHttpTests.cs) exercise a fake provider and idempotency. Verify signup, standalone registration, verification, organization creation, reset, and recovery in each target environment. |
+| Sign-in and registration | A new user can sign up, verify their email, and register without an organization, then create one as Owner or accept an invitation. An unverified identity cannot register or onboard. Retries must not create duplicates; a changed onboarding request with the same key conflicts. Password reset uses Auth0's hosted flow. | [Current-user HTTP tests](https://github.com/The-Dev-Desk/identity/blob/main/tests/Identity.IntegrationTests/Features/Users/UserHttpTests.cs) and [onboarding HTTP tests](https://github.com/The-Dev-Desk/identity/blob/main/tests/Identity.IntegrationTests/Features/Onboarding/OnboardingHttpTests.cs) exercise a fake provider and idempotency. Verify signup, standalone registration, verification, organization creation, reset, and recovery in each target environment. |
 | Account and organization portal | Zero-, one-, and multiple-organization journeys, invitations and authorized deep links work without bypassing server authorization. Display-name settings update only the caller's application account. | Local automated checks are recorded in the portal plan. Verify manual accessibility, browser flows, and real provider behavior before deploying. |
-| Profile photos and organization logos | Optional private image endpoints validate and normalize uploads; authorized clients retrieve images through the API. [Image HTTP tests](https://github.com/The-Dev-Desk/Identity/blob/main/tests/Identity.IntegrationTests/Features/ImageHttpTests.cs) use disposable SQL Server and Azurite. | Verify authenticated upload, read, and removal, role restrictions, storage permissions, and recovery in each target environment. Production deletion and consistent SQL/blob restore remain unresolved; see [image operations](operations.md#profile-and-organization-images). |
-| Invitations | An authorized member can invite a non-Owner role; no membership is created before acceptance. A new or existing user with the matching verified email can accept. Wrong-email, unverified, expired, and revoked invitations cannot grant access; retries cannot create duplicate memberships. An email must actually arrive and its link must work. | [Invitation workflow](https://github.com/The-Dev-Desk/Identity/blob/main/tests/Identity.IntegrationTests/Features/Invitations/DatabaseInvitationWorkflowTests.cs) and [HTTP tests](https://github.com/The-Dev-Desk/Identity/blob/main/tests/Identity.IntegrationTests/Features/Invitations/InvitationHttpTests.cs) use fake providers and delivery. Real SendGrid delivery, Auth0 verification, and the end-to-end browser flow remain to be verified for each deployment. A SendGrid `202` alone is not delivery. |
-| Tenant access and MFA | An authenticated user can access only active organizations where they hold an active membership and the required permission. Changing a tenant ID or role in the client cannot grant access. Administrative operations reject missing or stale MFA evidence when enforcement is enabled. MFA is operator-configured, not a customer organization setting. | [Tenant authorization tests](https://github.com/The-Dev-Desk/Identity/blob/main/tests/Identity.IntegrationTests/Features/Users/UserTenantAuthorizationTests.cs) and [MFA token tests](https://github.com/The-Dev-Desk/Identity/blob/main/tests/Identity.IntegrationTests/Authorization/Auth0StepUpTokenTests.cs) cover representative cases with test identities. Verify the complete role matrix, real Auth0 MFA enrollment, recovery, and claim behavior in the target environment. MFA may be disabled only for test-only Development use. |
-| Enterprise OIDC SSO | Experimental hosted setup and isolation have [HTTP tests](https://github.com/The-Dev-Desk/Identity/blob/main/tests/Identity.IntegrationTests/Features/Organizations/SsoSetupHttpTests.cs) using test providers. | Complete the [SSO gates](#optional-enterprise-oidc-sso); do not offer it to customers yet. |
-| Organization and members | An authorized user can list and update members and eligible roles, and remove an eligible membership. The Owner cannot be removed or assigned by ordinary role editing. Only the current Owner can transfer ownership to an eligible member; concurrent changes must not create two Owners. Final-membership removal leaves the account intact. | [Membership removal tests](https://github.com/The-Dev-Desk/Identity/blob/main/tests/Identity.IntegrationTests/Features/Memberships/MembershipRemovalTests.cs) and [ownership transfer tests](https://github.com/The-Dev-Desk/Identity/blob/main/tests/Identity.IntegrationTests/Features/Organizations/OwnershipTransferTests.cs) cover restrictions, concurrent changes, and audit rollback. The complete role matrix and browser journey still need environment-specific verification. |
-| Archive and restore | Only the Owner can archive or restore the organization. Archive blocks ordinary tenant access while retaining memberships and audit; restore, before purge, returns access without losing those records. Stale versions must not overwrite newer changes. | [Organization HTTP tests](https://github.com/The-Dev-Desk/Identity/blob/main/tests/Identity.IntegrationTests/Features/Organizations/OrganizationHttpTests.cs) exercise owner restrictions, versions, archive, and recovery. Confirm behavior in the deployed environment. |
-| Invitation worker | A committed invitation can be delivered after a worker restart; expired leases are reclaimed, transient failures are retried, and failed jobs can be investigated and replayed without creating duplicate memberships. Invitation secrets and links must not appear in logs. | [Delivery tests](https://github.com/The-Dev-Desk/Identity/blob/main/tests/Identity.IntegrationTests/Features/Invitations/InvitationDeliveryStoreTests.cs) cover claims and processing with a fake sender. Actual delivery, unattended operation, alerting, recovery, and controlled replay remain to be verified; the development worker may be manually stopped to save costs. |
-| Account deletion | An owner must transfer every active or archived organization before deleting their account. An accepted deletion blocks application access, including existing tokens; retries reconcile linked provider identities and do not silently claim completion after provider failure. | The guarded workflow is explicitly **Development-only**, default-off, and requires strong recent MFA and a live worker. [Coordinator tests](https://github.com/The-Dev-Desk/Identity/blob/main/tests/Identity.IntegrationTests/Features/Users/AccountDeletionCoordinatorTests.cs) cover retries and recovery with test providers. Production coordination, independently protected deletion evidence, audit/retention handling, and safe restore remain unimplemented; see [lifecycle policy](operations.md#organization-and-identity-lifecycle-policy). |
-| Organization purge and recovery | An archived organization is eligible for purge no earlier than 30 days after its recorded archive time, subject to approved holds. Deletion preserves required audit and a restore cannot reintroduce deleted access or data. Archives without a recorded time are not silently assigned a deletion date. | The opt-in purge and local journal are **Development-only**. [Purge and recovery tests](https://github.com/The-Dev-Desk/Identity/blob/main/tests/Identity.IntegrationTests/Operations/DevelopmentDeletionRecoveryGuardTests.cs) exercise local guard behavior. Production-safe journal integrity and freshness, coordinated restore, legal holds, and retention are not implemented. Do not enable production purge. |
-| Audit and privacy | Relevant actions and their database audit records commit together; runtime identities cannot change historical audit records. Authorized tenant users can view permitted records without receiving secrets. Retention and deletion respect approved policy and holds. | [Database role tests](https://github.com/The-Dev-Desk/Identity/blob/main/tests/Identity.IntegrationTests/Persistence/DatabaseRuntimeRoleTests.cs) and [membership HTTP tests](https://github.com/The-Dev-Desk/Identity/blob/main/tests/Identity.IntegrationTests/Features/Memberships/MembershipHttpTests.cs) cover representative restrictions and viewing. The proposed 12-month audit retention and 90-day backup-deletion targets are not automated guarantees; independent privileged-access audit, legal holds, and restoration require implementation or operational controls and target-environment verification. |
+| Profile photos and organization logos | Optional private image endpoints validate and normalize uploads; authorized clients retrieve images through the API. [Image HTTP tests](https://github.com/The-Dev-Desk/identity/blob/main/tests/Identity.IntegrationTests/Features/ImageHttpTests.cs) use disposable SQL Server and Azurite. | Verify authenticated upload, read, and removal, role restrictions, storage permissions, and recovery in each target environment. Production deletion and consistent SQL/blob restore remain unresolved; see [image operations](https://docs.thedevdesk.com/platform/identity/operations/#profile-and-organization-images). |
+| Invitations | An authorized member can invite a non-Owner role; no membership is created before acceptance. A new or existing user with the matching verified email can accept. Wrong-email, unverified, expired, and revoked invitations cannot grant access; retries cannot create duplicate memberships. An email must actually arrive and its link must work. | [Invitation workflow](https://github.com/The-Dev-Desk/identity/blob/main/tests/Identity.IntegrationTests/Features/Invitations/DatabaseInvitationWorkflowTests.cs) and [HTTP tests](https://github.com/The-Dev-Desk/identity/blob/main/tests/Identity.IntegrationTests/Features/Invitations/InvitationHttpTests.cs) use fake providers and delivery. Real SendGrid delivery, Auth0 verification, and the end-to-end browser flow remain to be verified for each deployment. A SendGrid `202` alone is not delivery. |
+| Tenant access and MFA | An authenticated user can access only active organizations where they hold an active membership and the required permission. Changing a tenant ID or role in the client cannot grant access. Administrative operations reject missing or stale MFA evidence when enforcement is enabled. MFA is operator-configured, not a customer organization setting. | [Tenant authorization tests](https://github.com/The-Dev-Desk/identity/blob/main/tests/Identity.IntegrationTests/Features/Users/UserTenantAuthorizationTests.cs) and [MFA token tests](https://github.com/The-Dev-Desk/identity/blob/main/tests/Identity.IntegrationTests/Authorization/Auth0StepUpTokenTests.cs) cover representative cases with test identities. Verify the complete role matrix, real Auth0 MFA enrollment, recovery, and claim behavior in the target environment. MFA may be disabled only for test-only Development use. |
+| Enterprise OIDC SSO | Experimental hosted setup and isolation have [HTTP tests](https://github.com/The-Dev-Desk/identity/blob/main/tests/Identity.IntegrationTests/Features/Organizations/SsoSetupHttpTests.cs) using test providers. | Complete the [SSO gates](#optional-enterprise-oidc-sso); do not offer it to customers yet. |
+| Organization and members | An authorized user can list and update members and eligible roles, and remove an eligible membership. The Owner cannot be removed or assigned by ordinary role editing. Only the current Owner can transfer ownership to an eligible member; concurrent changes must not create two Owners. Final-membership removal leaves the account intact. | [Membership removal tests](https://github.com/The-Dev-Desk/identity/blob/main/tests/Identity.IntegrationTests/Features/Memberships/MembershipRemovalTests.cs) and [ownership transfer tests](https://github.com/The-Dev-Desk/identity/blob/main/tests/Identity.IntegrationTests/Features/Organizations/OwnershipTransferTests.cs) cover restrictions, concurrent changes, and audit rollback. The complete role matrix and browser journey still need environment-specific verification. |
+| Archive and restore | Only the Owner can archive or restore the organization. Archive blocks ordinary tenant access while retaining memberships and audit; restore, before purge, returns access without losing those records. Stale versions must not overwrite newer changes. | [Organization HTTP tests](https://github.com/The-Dev-Desk/identity/blob/main/tests/Identity.IntegrationTests/Features/Organizations/OrganizationHttpTests.cs) exercise owner restrictions, versions, archive, and recovery. Confirm behavior in the deployed environment. |
+| Invitation worker | A committed invitation can be delivered after a worker restart; expired leases are reclaimed, transient failures are retried, and failed jobs can be investigated and replayed without creating duplicate memberships. Invitation secrets and links must not appear in logs. | [Delivery tests](https://github.com/The-Dev-Desk/identity/blob/main/tests/Identity.IntegrationTests/Features/Invitations/InvitationDeliveryStoreTests.cs) cover claims and processing with a fake sender. Actual delivery, unattended operation, alerting, recovery, and controlled replay remain to be verified; the development worker may be manually stopped to save costs. |
+| Account deletion | An owner must transfer every active or archived organization before deleting their account. An accepted deletion blocks application access, including existing tokens; retries reconcile linked provider identities and do not silently claim completion after provider failure. | The guarded workflow is explicitly **Development-only**, default-off, and requires strong recent MFA and a live worker. The SQL deletion role is denied unchecked finalization. An opt-in Blob journal records deletion transitions and active holds; a recovery-generation fence rejects stale hosts at the next guarded deletion barrier and has local integration coverage. Production provider deletion, in-flight cross-service fencing, and restore behavior are not proven. Active holds block deletion while startup consistency verification can still run. [Coordinator tests](https://github.com/The-Dev-Desk/identity/blob/main/tests/Identity.IntegrationTests/Features/Users/AccountDeletionCoordinatorTests.cs) cover retries and recovery with test providers. The Auth0 adapter currently calls the [Delete a User endpoint](https://auth0.com/docs/api/management/v2/users/delete-users-by-id), which removes the whole Auth0 user record, not an application-scoped identity; verify the user is not shared across products or implement a scoped deletion contract before enabling this workflow. See [lifecycle policy](https://docs.thedevdesk.com/platform/identity/operations/#organization-and-identity-lifecycle-policy). |
+| Organization purge and recovery | An archived organization is eligible for purge no earlier than 30 days after its recorded archive time, subject to approved holds. Deletion preserves required audit and a restore cannot reintroduce deleted access or data. Archives without a recorded time are not silently assigned a deletion date. | The opt-in purge remains **Development-only**. [Purge and recovery tests](https://github.com/The-Dev-Desk/identity/blob/main/tests/Identity.IntegrationTests/Operations/DevelopmentDeletionRecoveryGuardTests.cs) exercise guard behavior, and the recovery-generation fence rejects stale hosts at the next guarded deletion barrier. The fence and immutable hold/deletion evidence have local integration coverage; production wiring and full SQL/Blob/provider restore recovery remain unverified. |
+| Audit and privacy | Relevant actions and their database audit records commit together; runtime identities cannot change historical audit records. Authorized tenant users can view permitted records without receiving secrets. Retention and deletion respect approved policy and holds. | [Database role tests](https://github.com/The-Dev-Desk/identity/blob/main/tests/Identity.IntegrationTests/Persistence/DatabaseRuntimeRoleTests.cs) and [membership HTTP tests](https://github.com/The-Dev-Desk/identity/blob/main/tests/Identity.IntegrationTests/Features/Memberships/MembershipHttpTests.cs) cover representative restrictions and viewing. The configurable audit-retention policy and 90-day backup-deletion target are not automated guarantees; independent privileged-access audit, legal holds, and restoration require implementation or operational controls and target-environment verification. |
 | Traffic protection | Sensitive operations enforce an agreed request budget across all API replicas and clients without trusting forged client addresses. Demonstrate the limit using at least two replicas and document behavior when the shared control is unavailable. | Default limits are **per replica**. An opt-in shared SQL limiter has local two-host tests, but requires migration, coordinated configuration, edge protection, load testing, and verification on actual replicas. Verification-email resend has a separate shared SQL budget and does not replace general rate limiting. |
-| Setup and deployment | An IT-capable operator can follow the guides to configure Auth0, SendGrid, Azure, secrets, database roles, images, migration, and rollback without writing application code. A clean deployment can be repeated and its health, delivery, and alerts verified. | The guides and Terraform provide a starting point, not a verified no-code handoff. Terraform has only mock-provider validation; roles, secret values, networking, and other prerequisites are separately provisioned. CI can deploy development workloads but not infrastructure or production, and migration execution requires separate setup and approval. Validate and improve the handoff before claiming completion. |
+| Setup and deployment | An IT-capable operator can follow the guides to configure Auth0, SendGrid, Azure, secrets, database roles, images, migration, and rollback without writing application code. A clean deployment can be repeated and its health, delivery, and alerts verified. | The guides and Terraform provide a starting point, not a verified no-code handoff. Terraform has only mock-provider validation; roles, secret values, networking, and other prerequisites are separately provisioned. CI deploys development workloads; a separately gated production release workflow now exists, but protected environments, runner networking, OIDC, target values, and live deployment still require authorized setup and acceptance. |
 
 ### Local work versus environment-specific release gates
 
@@ -191,7 +192,12 @@ Follow the detailed [SSO rollout guidance](auth0.md#sso-rollout-prerequisites).
   trusted addresses, SQL failure, contention, and realistic load. The default
   development limits are per replica and anonymous callers can share a source
   bucket; verification-email resend has a separate budget. See
-  [shared rate limiting](operations.md#shared-rate-limiting).
+  [shared rate limiting](https://docs.thedevdesk.com/platform/identity/operations/#shared-rate-limiting).
+  Terraform's optional `shared_rate_limiting` object configures the API and a
+  versioned, secret-scoped Key Vault reference. Provision a base64-encoded
+  32-byte random key separately and use the same key and limits across all
+  replicas; coordinate rotations. Apply the required SQL migration and validate
+  the agreed limits and failure behavior before relying on the control.
 
 ### Invitations, secrets, and data
 
@@ -206,18 +212,27 @@ Follow the detailed [SSO rollout guidance](auth0.md#sso-rollout-prerequisites).
 - [ ] Verify least-privilege managed identities, SQL runtime and migration
   roles, secret access, and key rotation. Retain historical encryption keys for
   as long as recovery and retention require them.
-- [ ] Set backup, recovery, and audit-retention objectives. Test database and
-  key restoration, preserve existing audit records, and independently audit
+- [ ] Implement and validate the [recovery and retention targets](https://docs.thedevdesk.com/platform/identity/operations/#organization-and-identity-lifecycle-policy).
+  **MVP decision baseline:** retain the 24-hour RTO and one-hour RPO targets;
+  do not relax the RPO without an explicit policy decision. A day of identity,
+  membership, or invitation changes lost is not an acceptable default. These
+  are targets, not guarantees, until SQL, Blob, and provider recovery are
+  rehearsed together. Keep Azure SQL's current 7-day point-in-time recovery
+  window and the 90-day backup-deletion target; do not extend backup retention
+  or add recovery services without reviewing their cost. Keep audit events
+  configurable with a 12-calendar-month default and manual cleanup. Active
+  holds do not expire automatically. Keep released hold metadata for 12
+  months and deletion/provider tombstones for at least 120 days after
+  completion, subject to the longer backup/restore horizon. These metadata
+  cleanup rules are policy targets, not implemented guarantees. Test database
+  and key restoration, preserve existing audit records, and independently audit
   privileged access. Verify actions and their audit records commit together,
   runtime identities cannot change historical audit, and tenant audit views
-  exclude secrets. Keep Azure SQL's default 7-day point-in-time recovery for
-  now; consider 35 days for production after evaluating recovery needs and
-  additional storage costs. This database recovery window is separate from
-  the proposed 30-day organization recovery period. The proposed 12-month
-  audit retention and 90-day backup-deletion targets are not automated
-  guarantees.
-- [ ] Before enabling permanent deletion, approve and implement the
-  [organization and identity lifecycle policy](operations.md#organization-and-identity-lifecycle-policy),
+  exclude secrets. This database recovery window is separate from
+  the 30-day organization recovery period. Audit retention and the 90-day
+  backup-deletion target are not automated guarantees.
+- [ ] Before enabling permanent deletion, complete legal and privacy review and implement the
+  [organization and identity lifecycle policy](https://docs.thedevdesk.com/platform/identity/operations/#organization-and-identity-lifecycle-policy),
   including audit retention, legal holds, Auth0 identity scope, backup handling,
   and access-token invalidation. An Owner must transfer all active or archived
   organizations before account deletion. Purge must respect the recovery
@@ -227,19 +242,255 @@ Follow the detailed [SSO rollout guidance](auth0.md#sso-rollout-prerequisites).
   already-issued access tokens. Provider-wide session revocation is deferred:
   Auth0's Management API session endpoints require an Enterprise plan.
 
+### Lifecycle architecture and irreversible-operation boundary
+
+The current deletion workflow is deliberately Development-only. Its local
+journal and SQL session lock are useful safeguards for disposable test data,
+but the local journal is not authoritative across hosts. When the optional
+immutable Blob journal is configured, it retains deletion and hold evidence
+outside SQL and provides the high-water mark used by the recovery-generation
+fence. A host started before the generation advances is rejected at its next
+guarded deletion barrier. This code and its local integration tests do not
+establish that production storage, retention, SQL permissions, restore
+procedures, or provider operations are configured or verified. Do not treat a
+successful local reconciliation as proof that restored production state is
+current.
+
+The storage and provider boundaries are also independent:
+
+- SQL transactions cannot atomically commit with blob writes or Auth0 identity
+  deletion. Blob leases serialize operations on one image slot only; they do
+  not fence SQL writers, other slots, or stale application hosts. Auth0
+  deletion is external and cannot be rolled back if a later SQL step fails.
+- Image version IDs and content fingerprints provide useful evidence, and the
+  worker's image verifier is read-only. It checks current namespaced blobs and
+  recorded versions against SQL and flags listed historical versions,
+  snapshots and soft-deleted items without a SQL slot. It does not restore
+  versions, verify unrecorded retained data for existing slots, inspect other
+  namespaces, or prevent a stale writer from changing data after verification.
+- The database hold lock protects normal hold changes only while its SQL
+  session remains alive. It does not protect direct privileged changes,
+  restore-time loss of registry state, or external systems that do not consult
+  the registry. Provider identity use outside this database cannot be proven
+  from local membership records alone.
+
+Local integration tests simulate stale SQL state against pending and committed
+Blob deletion evidence for both accounts and organizations; retries and the
+recovery guard refuse to replay or expose that state. The recovery-generation
+tests also verify that a host holding an earlier generation is rejected at a
+guarded deletion barrier after the external generation advances. These tests
+are not a target-environment SQL restore rehearsal and do not prove fencing of
+in-flight Blob or provider operations.
+
+Before any production deletion or coordinated restore is enabled, the optional
+immutable hold/deletion evidence must be connected to a production runtime,
+checked for freshness, and synchronized after every restore. Verify the
+recovery-generation fence against stale hosts in the target environment and
+provide safeguards for in-flight SQL, Blob, and provider operations across
+recovery generations. The system must also prove provider identities are safe
+to delete, preserve audit and legal obligations, and demonstrate failure,
+retry, and restore behavior in a production-like environment. Until then, keep
+production deletion disabled; do not describe the Development fence, hold
+replay, or restore-generation commands alone as a coordinated
+deletion-recovery guarantee.
+
+Terraform also has opt-in private deletion, control, and provider-response
+evidence containers with locked append-write policies. It requires explicitly
+configured retention, image storage,
+IAM, worker configuration, and an operator object ID; it may provision storage
+resources when enabled. API and worker identities can write deletion evidence
+but can only read hold and recovery-generation evidence. The API can only read
+provider-response evidence; the deletion worker and the trusted storage operator
+can write it. Only the operator can write hold and operator-resolution evidence.
+Check for inherited roles that grant broader access; scoped Terraform assignments cannot
+prove isolation. When enabled, hosts validate all three locked policies and the
+configured retention at startup and require an active container-level Azure
+legal hold on control evidence for every evidence operation. This conservative
+hold also retains released-hold and recovery-generation evidence until a
+reviewed cleanup mechanism exists. No infrastructure has been applied.
+
+The one-shot Worker commands `--place-audit-hold`, `--release-audit-hold`, and
+`--reconcile-audit-holds` use the operator's Azure CLI login for Blob and a
+separate `ConnectionStrings:IdentityAuditHoldOperator` SQL identity. Provision
+the operator Entra principal as a member of the database role
+`AuditHoldOperator`; Terraform scopes its Blob Data Contributor roles to all three
+evidence containers using `deletion_evidence_operator_object_id`. In the target
+database, a DBA can provision the contained principal with:
+
+```sql
+CREATE USER [operator@tenant.example] FROM EXTERNAL PROVIDER;
+ALTER ROLE AuditHoldOperator ADD MEMBER [operator@tenant.example];
+```
+
+Set `ConnectionStrings__IdentityAuditHoldOperator` to an Entra-authenticated SQL
+connection with verified TLS, and set `DeletionEvidence__Enabled`,
+`DeletionEvidence__ServiceUri`, `DeletionEvidence__ContainerName`,
+`DeletionEvidence__ControlContainerName`,
+`DeletionEvidence__ProviderResponsesContainerName`, and
+`DeletionEvidence__MinimumRetentionDays` in the operator's local environment.
+Use `az login` for the same Entra principal. After provisioning and before
+starting evidence-enabled hosts, an appropriately authorized storage operator
+must set a container-level Azure legal hold on the configured control container.
+For example, after independently verifying the subscription and target:
+
+```text
+az storage container legal-hold set --resource-group <resource-group> --account-name <storage-account> --container-name deletion-control --tags identitycontrol
+```
+
+Wait at least 35 seconds for policy activation and verify the hold. When
+`operations_alert` is configured, Terraform also creates a resource-group
+activity-log alert for attempts to clear any container legal hold, including
+failed attempts; verify event matching and delivery in the target environment.
+Do not clear the control hold while any host is running
+or a hold is active or unreconciled. Clearing and eventual cleanup require a
+separately reviewed procedure and legal/privacy approval. Then initialize and
+verify all three retention policies with
+`dotnet run --project src/Identity.Worker -- --initialize-deletion-evidence`.
+Initialization also creates the shared coordination blob. Stop all deletion
+and recovery hosts before initialization or reinitialization; never recreate a
+missing coordination blob or break its lease while a host or external request
+may still be active. Repeat initialization if the configured minimum changes.
+Supply the audit reason interactively for hold operations. For example:
+
+```text
+dotnet run --project src/Identity.Worker -- --place-audit-hold HOLD_GUID organization ORGANIZATION_GUID
+dotnet run --project src/Identity.Worker -- --release-audit-hold HOLD_GUID
+dotnet run --project src/Identity.Worker -- --reconcile-audit-holds
+```
+
+Reuse the same hold ID when retrying a partial placement or release. After
+restoring SQL, run `--reconcile-audit-holds` before exposing the database; it
+replays protected hold states but does not reconcile deletion markers or
+synchronize the deletion recovery generation. Follow the separate restore
+runbook for the generation-fence steps.
+
 ### Deployment and operations
 
+- [ ] Before enabling a production worker, set `worker.monitoring_enabled` and
+  provide `operations_alert` in the private Terraform variables. Use an
+  existing Azure Monitor action group and explicitly choose the health window,
+  queue-age threshold, and failure count with the operators who will respond.
+  The resulting Log Analytics alerts cover missing queue-health records,
+  overdue/dead-lettered queue work, and the worker's logged invitation,
+  provider-log, and operational-check failures. The heartbeat is only emitted
+  when worker monitoring is enabled; log-based alerts do not prove delivery or
+  end-to-end health. Verify query matches and action-group receipt in a
+  controlled target-environment test before relying on them.
+- [ ] Configure the repository variable `PRODUCTION_CUSTOM_DOMAIN` to the
+  public hostname actually serving production HTTPS, and configure GitHub
+  failure notifications to reach the on-call operators. The daily
+  `Monitor production TLS certificate` workflow verifies the public
+  certificate chain, hostname, and a 30-day expiry window. An unset or
+  unreachable hostname fails visibly. This check neither provisions nor
+  renews certificates; choose and verify the certificate issuer, renewal
+  ownership, and emergency rotation procedure separately.
+- [ ] Set `cost_budget` in private production variables only after the owner
+  approves the monthly amount in the subscription billing currency, the
+  current/future month start date, and accountable recipient addresses. The
+  example intentionally contains invalid placeholders. Terraform rejects a
+  missing/non-positive amount or missing/invalid recipients. Its resource-group
+  budget creates actual and forecast notifications; it is not a spending cap
+  and does not include every provider or operational cost.
+- [ ] Before production use, create the protected GitHub environments named
+  `production-build`, `production-migration`, and `production-deployment`. Require reviewers,
+  prevent self-review, and restrict both environments to protected branches
+  (with `main` protected). The workflow checks these settings and fails closed
+  if an approval rule is missing. In `production-build`, configure the public
+  `VITE_AUTH0_DOMAIN`, `VITE_AUTH0_CLIENT_ID`, `VITE_AUTH0_AUDIENCE`, and
+  `VITE_MANAGED_VERIFICATION_ENABLED` variables for production.
+- [ ] Configure the `production-migration` environment with secrets
+  `AZURE_MIGRATION_CLIENT_ID`, `AZURE_TENANT_ID`, and
+  `AZURE_SUBSCRIPTION_ID`; configure variables
+  `PRODUCTION_MIGRATION_RESOURCE_GROUP`, `PRODUCTION_ACR_NAME`,
+  `PRODUCTION_ACR_LOGIN_SERVER`, and `PRODUCTION_MIGRATION_JOB_NAME`.
+  Configure `production-deployment` with secrets
+  `AZURE_DEPLOYMENT_CLIENT_ID`, `AZURE_TENANT_ID`, and
+  `AZURE_SUBSCRIPTION_ID`; configure variables `PRODUCTION_APP_RESOURCE_GROUP`,
+  `PRODUCTION_ACR_NAME`, `PRODUCTION_ACR_LOGIN_SERVER`,
+  `PRODUCTION_API_APP_NAME`, `PRODUCTION_WEB_APP_NAME`, and
+  `PRODUCTION_WORKER_APP_NAME`. Set actual target values and the same ACR name
+  and login server in both environments; the workflow contains no resource
+  IDs, names, credentials, or fallback values for an environment.
+- [ ] Configure the migration job in Azure ahead of time with its production
+  database connection, manual trigger, one completion, zero retries, and no
+  command overrides. The workflow verifies the job shape but cannot read or
+  attest the target of its stored database secret; an authorized operator must
+  verify that separately before approving the migration.
+- [ ] Set up a restricted ephemeral self-hosted runner with the
+  `identity-production-network` label and Docker, Azure CLI, and GitHub CLI.
+  It must reach the private production ACR and Azure management endpoints;
+  limit its runner group to the protected release workflow and do not run
+  untrusted pull-request code on it. Configure OIDC federation and least-
+  privilege Azure roles separately for the migration and deployment
+  identities. The migration identity needs only the configured migration job
+  and ACR promotion rights; the deployment identity needs only the configured
+  applications and ACR promotion rights.
+- [ ] Dispatch `Production release` from `main` with the full source commit SHA,
+  API, worker, and migration GHCR digest references from successful CI, and `APPLY` only
+  after migration review and backup confirmation. The workflow verifies a
+  successful CI run and source-commit labels, builds and scans the web image
+  using production-build settings, promotes each image to the
+  explicitly configured production ACR without changing its digest, runs the
+  manual migration job under the first environment approval, then waits for a
+  separate deployment-environment approval before updating API, worker, and
+  web. It checks the existing single-revision applications and verifies each
+  new revision's health and, for ingress-enabled apps, traffic. Do not retry a failed migration without
+  investigation.
+- [ ] Test rollback and partial-deployment recovery before authorizing a live
+  release. The workflow stops on a failed health check and does not perform an
+  automatic rollback; application rollback after a schema migration remains
+  an operator-approved, compatibility-dependent action.
 - [ ] Verify production SQL behavior, migrations, monitoring, alert delivery,
   provider-log availability, and the controlled operator procedures in the
   target environment.
-- [ ] Establish reviewed deployment automation, protected state,
-  least-privilege credentials, immutable scanned images, rollback procedures,
-  and access-controlled deployment approvals. Verify actual CI and deployment
-  results.
-- [ ] Estimate production costs and set budgets and alerts for compute,
-  networking, storage, backups, logs, provider services, and operations.
-  Budget alerts are not spending caps.
 
-Use the [architecture](https://github.com/The-Dev-Desk/Identity/blob/main/ARCHITECTURE.md) and
-[operations release checklist](operations.md#release-checklist) for the full
+#### Incident triage and recovery handoff
+
+These are first-response steps, not evidence that restore has been rehearsed.
+Keep environment names, approved contacts, and evidence locations in private
+operations records. Follow the separate [deletion and restore recovery
+runbook](deletion-recovery.md) for recovery and cutover steps.
+
+1. Open an incident record with UTC start time, reporter, affected environment,
+   alert/workflow URL, and current application image digests. Assign an
+   incident lead and a separate operator for changes. Preserve relevant
+   Azure/GitHub activity and application logs; redact credentials, tokens,
+   invitation links, and personal data from shared notes.
+2. Freeze unrelated releases, migrations, and infrastructure changes. In
+   Azure Portal, inspect the affected Container Apps, active revision,
+   replica/restart state, and Log Analytics records. For worker incidents,
+   inspect queue-health, delivery, provider-log, and database-operation
+   messages around the incident time. Check the configured action group and
+   provider status independently. Do not manually replay or clear queued work
+   until its idempotency and impact are understood.
+3. If recovery is required, verify that the database owner and approved
+   restore operator are available, and follow the separate restore runbook.
+   Keep any restored database isolated until the documented checks and
+   separately approved cutover are complete. Terraform backup settings are
+   configuration intent, not proof of a restorable live backup.
+
+After restore, the operator synchronization command is:
+
+```text
+dotnet run --project src/Identity.Worker -- --synchronize-deletion-recovery-generation
+```
+
+Run it with the restricted `ConnectionStrings:DeletionRecoveryOperator`
+connection targeting the restored database. The command synchronizes the
+database fence from the immutable evidence journal; it is not itself a complete
+restore validation or cutover. See the [deletion and restore recovery
+runbook](deletion-recovery.md).
+
+For service incidents that do not require data restore, keep the deployment
+frozen until the active failure is understood and a rollback/recovery action
+has been reviewed. The manual production workflow is repository code only;
+production environments, required reviewers, OIDC, runner networking, resource
+names, Azure roles, alert recipients, and live acceptance still require
+authorized environment setup. The Development migration workflow's reviewer
+gate does not approve production work. The workflow does not apply Terraform,
+and its existence is not production release authorization or proof of a live
+deployment.
+
+Use the [architecture](https://github.com/The-Dev-Desk/identity/blob/main/ARCHITECTURE.md) and
+[operations release checklist](https://docs.thedevdesk.com/platform/identity/operations/#release-checklist) for the full
 security invariants and procedures; this checklist does not replace them.

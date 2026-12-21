@@ -65,7 +65,7 @@ signup-origin enforcement was not implemented. This is not a production approval
 
 ## Historical resumption notes
 
-- Repository: `The-Dev-Desk/Identity`; work started on
+- Repository: `The-Dev-Desk/identity`; work started on
   `docs/improve-portal-readiness` at `fa5950a`.
 - The existing `web/PLAN.md` describes the earlier agreed MVP; this request
   authorizes the scope changes listed above.

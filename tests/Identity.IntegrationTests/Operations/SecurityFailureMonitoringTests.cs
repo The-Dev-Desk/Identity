@@ -51,6 +51,7 @@ public sealed class SecurityFailureMonitoringTests
         using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Development");
+            builder.UseSetting("Images:Enabled", "false");
             builder.UseSetting("Iam:Enabled", "true");
             builder.UseSetting("Iam:Issuer", issuer);
             builder.UseSetting("Iam:Audience", audience);
@@ -58,6 +59,10 @@ public sealed class SecurityFailureMonitoringTests
             builder.UseSetting("Iam:Auth0ClientSecret", "test-secret");
             builder.UseSetting("Iam:TenantMfaClaimNamespace", "https://claims.example.invalid/auth/");
             builder.UseSetting("Iam:TenantMfaAllowedClients:0", "client");
+            builder.UseSetting("Iam:InvitationsEnabled", "false");
+            builder.UseSetting("Iam:ManagedVerificationEnabled", "false");
+            builder.UseSetting("Iam:EnterpriseSsoEnabled", "false");
+            builder.UseSetting("Iam:EnterpriseSsoSetupEnabled", "false");
             builder.UseSetting("ConnectionStrings:Identity", "Server=127.0.0.1,1;Database=identity;User ID=test;Connect Timeout=1;Encrypt=True;TrustServerCertificate=True");
             builder.ConfigureLogging(logging => logging.AddProvider(logs));
             builder.ConfigureTestServices(services =>

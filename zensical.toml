@@ -1,33 +1,36 @@
 [project]
 site_name = "The Dev Desk"
 site_description = "Open-source developer resources from The Dev Desk"
-site_url = "https://docs.thedevdesk.com/"
-repo_url = "https://github.com/The-Dev-Desk/Identity/"
-repo_name = "The-Dev-Desk/Identity"
-edit_uri = "edit/main/docs/"
+site_url = "https://docs.thedevdesk.com/identity/"
+docs_dir = "docs/identity"
+repo_url = "https://github.com/The-Dev-Desk/identity/"
+repo_name = "The-Dev-Desk/identity"
+edit_uri = "edit/main/docs/identity/"
 extra_css = ["assets/portal.css"]
 nav = [
-  { "Home" = "index.md" },
+  { "Home" = "https://docs.thedevdesk.com/" },
+  { "Billing Service" = "https://docs.thedevdesk.com/billing-service/" },
+  { "Shared Platform" = "https://docs.thedevdesk.com/platform/" },
   { "Identity Platform" = [
-    "identity/index.md",
+    "index.md",
     { "Getting started" = [
-      { "Local development" = "identity/local-development.md" },
+      { "Local development" = "https://docs.thedevdesk.com/platform/identity/local-development/" },
     ] },
     { "Authentication" = [
-      { "Auth0" = "identity/auth0.md" },
+      { "Auth0" = "auth0.md" },
     ] },
     { "Organization management" = [
-      { "Invitations" = "identity/invitations.md" },
+      { "Invitations" = "invitations.md" },
     ] },
     { "API" = [
-      { "API usage" = "identity/api.md" },
+      { "API usage" = "api.md" },
     ] },
     { "Operations" = [
-      { "Operations and deployment" = "identity/operations.md" },
-      { "Production readiness" = "identity/production-readiness.md" },
+      { "Operations and deployment" = "https://docs.thedevdesk.com/platform/identity/operations/" },
+      { "Production readiness" = "production-readiness.md" },
     ] },
     { "Contributing" = [
-      { "Contribution guidelines" = "identity/contributing.md" },
+      { "Contribution guidelines" = "contributing.md" },
     ] },
   ] },
 ]
@@ -63,13 +66,8 @@ toggle.name = "Switch to light mode"
 [project.plugins.search]
 
 [project.plugins.redirects.redirect_maps]
-"api.md" = "identity/api.md"
-"auth0.md" = "identity/auth0.md"
-"contributing.md" = "identity/contributing.md"
-"invitations.md" = "identity/invitations.md"
-"local-development.md" = "identity/local-development.md"
-"operations.md" = "identity/operations.md"
-"production-readiness.md" = "identity/production-readiness.md"
+"local-development.md" = "https://docs.thedevdesk.com/platform/identity/local-development/"
+"operations.md" = "https://docs.thedevdesk.com/platform/identity/operations/"
 
 [project.markdown_extensions]
 admonition = {}

@@ -14,6 +14,144 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
+if (args is ["--initialize-deletion-evidence"])
+{
+    var initialization = Host.CreateApplicationBuilder();
+    DeletionEvidenceStorageClient.InitializeForOperator(initialization.Configuration);
+    Console.WriteLine("Deletion evidence retention policies verified.");
+    return;
+}
+
+if (args.Length > 0 && args[0] is ("--place-audit-hold" or "--release-audit-hold" or "--reconcile-audit-holds"))
+{
+    var isPlace = args[0] == "--place-audit-hold";
+    var isRelease = args[0] == "--release-audit-hold";
+    if (args.Length != (isPlace ? 4 : isRelease ? 2 : 1))
+        throw new ArgumentException(isPlace
+            ? "Usage: --place-audit-hold <hold-id> <global|organization|user> <subject-id|->"
+            : isRelease ? "Usage: --release-audit-hold <hold-id>" : "Usage: --reconcile-audit-holds");
+    var holdId = Guid.Empty;
+    if ((isPlace || isRelease) && (!Guid.TryParse(args[1], out holdId) || holdId == Guid.Empty))
+        throw new ArgumentException("The hold identifier must be a nonempty GUID.");
+
+    Guid? subjectId = null;
+    if (isPlace && args[3] != "-")
+    {
+        if (!Guid.TryParse(args[3], out var parsedSubject) || parsedSubject == Guid.Empty)
+            throw new ArgumentException("The subject identifier must be a nonempty GUID or '-'.");
+        subjectId = parsedSubject;
+    }
+
+    var operatorBuilder = Host.CreateApplicationBuilder();
+    var operatorConnection = operatorBuilder.Configuration.GetConnectionString("IdentityAuditHoldOperator");
+    if (string.IsNullOrWhiteSpace(operatorConnection))
+        throw new InvalidOperationException("ConnectionStrings:IdentityAuditHoldOperator is required for legal-hold operations.");
+    var operatorEvidenceContainer = DeletionEvidenceStorageClient.CreateForOperator(
+        operatorBuilder.Configuration, out var retentionDays);
+    var coordinator = new AuditLegalHoldCoordinator(operatorConnection, operatorEvidenceContainer, retentionDays);
+    Console.Error.Write("Audit reason: ");
+    var reason = Console.ReadLine();
+    if (string.IsNullOrWhiteSpace(reason))
+        throw new ArgumentException("A nonempty audit reason is required.");
+    if (isPlace)
+        await coordinator.PlaceAsync(holdId, args[2], subjectId, reason, CancellationToken.None);
+    else if (isRelease)
+        await coordinator.ReleaseAsync(holdId, reason, CancellationToken.None);
+    else
+    {
+        var reconciled = await coordinator.ReconcileAsync(reason, CancellationToken.None);
+        Console.WriteLine($"Legal holds reconciled from protected evidence: {reconciled}");
+        return;
+    }
+    Console.WriteLine(isPlace ? $"Legal hold placed: {holdId:N}" : $"Legal hold release confirmed: {holdId:N}");
+    return;
+}
+
+if (args is ["--prepare-deletion-restore"] or ["--synchronize-deletion-recovery-generation"])
+{
+    var recovery = Host.CreateApplicationBuilder();
+    var connection = recovery.Configuration.GetConnectionString("DeletionRecoveryOperator");
+    if (string.IsNullOrWhiteSpace(connection))
+        throw new InvalidOperationException("ConnectionStrings:DeletionRecoveryOperator is required.");
+    var recoveryEvidenceContainer = DeletionEvidenceStorageClient.CreateForOperator(recovery.Configuration, out var retentionDays);
+    var coordinator = new DeletionRecoveryGenerationCoordinator(connection, recoveryEvidenceContainer, retentionDays);
+    var generation = args[0] == "--prepare-deletion-restore"
+        ? await coordinator.PrepareRestoreAsync(CancellationToken.None)
+        : await coordinator.SynchronizeAfterRestoreAsync(CancellationToken.None);
+    Console.WriteLine($"Deletion recovery generation: {generation}");
+    return;
+}
+
+if (args.Length > 0 && args[0] == "--cleanup-audit")
+{
+    if (args.Length != 2 || !int.TryParse(args[1], out var maximumCount) || maximumCount is < 1 or > 500)
+        throw new ArgumentException("Usage: --cleanup-audit <maximum-count-from-1-to-500>");
+    var cleanup = Host.CreateApplicationBuilder();
+    var connection = cleanup.Configuration.GetConnectionString("IdentityAuditCleanupOperator");
+    if (string.IsNullOrWhiteSpace(connection))
+        throw new InvalidOperationException("ConnectionStrings:IdentityAuditCleanupOperator is required.");
+    var containers = DeletionEvidenceStorageClient.CreateForOperator(cleanup.Configuration, out var retentionDays);
+    var coordinator = new AuditCleanupCoordinator(connection, containers, retentionDays);
+    Console.Error.Write("Non-sensitive audit reason: ");
+    var reason = Console.ReadLine();
+    if (string.IsNullOrWhiteSpace(reason))
+        throw new ArgumentException("A nonempty audit reason is required.");
+    var result = await coordinator.RunAsync(maximumCount, reason, CancellationToken.None);
+    Console.WriteLine($"Audit records deleted: {result.DeletedCount}; blocked by SQL hold: {result.BlockedByHold}");
+    return;
+}
+
+if (args.Length > 0 && args[0] is ("--list-uncertain-provider-deletions" or "--resolve-uncertain-provider-deletion"
+    or "--list-uncertain-local-provider-deletions" or "--resolve-uncertain-local-provider-deletion"))
+{
+    var local = args[0].Contains("-local-", StringComparison.Ordinal);
+    var resolve = args[0] is "--resolve-uncertain-provider-deletion" or "--resolve-uncertain-local-provider-deletion";
+    if (args.Length != (resolve ? 3 : 1))
+        throw new ArgumentException(resolve
+            ? $"Usage: {args[0]} <operation-id> <attempt-id>"
+            : $"Usage: {args[0]}");
+    var operationId = Guid.Empty;
+    var attemptId = Guid.Empty;
+    if (resolve && (!Guid.TryParse(args[1], out operationId) || operationId == Guid.Empty ||
+                    !Guid.TryParse(args[2], out attemptId) || attemptId == Guid.Empty))
+        throw new ArgumentException("Operation and attempt identifiers must be nonempty GUIDs.");
+    var recovery = Host.CreateApplicationBuilder();
+    var connection = recovery.Configuration.GetConnectionString("DeletionRecoveryOperator");
+    if (string.IsNullOrWhiteSpace(connection))
+        throw new InvalidOperationException("ConnectionStrings:DeletionRecoveryOperator is required.");
+    using var localEnrollment = local ? DevelopmentDeletionEnrollment.OpenExclusiveHost(recovery.Environment.IsDevelopment()) : null;
+    ProviderDeletionAttemptCoordinator coordinator;
+    if (local)
+    {
+        var enabledValue = recovery.Configuration["DeletionEvidence:Enabled"];
+        if (enabledValue is not null && (!bool.TryParse(enabledValue, out var enabled) || enabled))
+            throw new InvalidOperationException("Local request recovery requires Blob evidence to be disabled.");
+        coordinator = ProviderDeletionAttemptCoordinator.CreateForDevelopment(connection, localEnrollment!);
+    }
+    else
+    {
+        var containers = DeletionEvidenceStorageClient.CreateForOperator(recovery.Configuration, out var retentionDays);
+        coordinator = new ProviderDeletionAttemptCoordinator(connection, containers, retentionDays);
+    }
+    if (!resolve)
+    {
+        foreach (var attempt in await coordinator.ListPendingAsync(CancellationToken.None))
+            Console.WriteLine($"Operation: {attempt.OperationId:N} Attempt: {attempt.AttemptId:N}");
+        return;
+    }
+    Console.Error.WriteLine("Only resolve after independently confirming every possible matching request can no longer execute. A timeout is not confirmation.");
+    Console.Error.Write("Type CONFIRM to attest all possible matching requests are no longer in flight: ");
+    if (Console.ReadLine() != "CONFIRM")
+        throw new InvalidOperationException("Provider deletion request resolution was not confirmed.");
+    Console.Error.Write("Non-sensitive audit reason and evidence reference: ");
+    var reason = Console.ReadLine();
+    if (string.IsNullOrWhiteSpace(reason))
+        throw new ArgumentException("A nonempty audit reason is required.");
+    await coordinator.ResolveAsync(operationId, attemptId, reason, CancellationToken.None);
+    Console.WriteLine($"Provider deletion request resolved: {attemptId:N}");
+    return;
+}
+
 if (args is ["--initialize-development-deletion"])
 {
     var initialization = Host.CreateApplicationBuilder();
@@ -21,9 +159,33 @@ if (args is ["--initialize-development-deletion"])
     return;
 }
 
+if (args is ["--verify-image-restore"])
+{
+    var verification = Host.CreateApplicationBuilder();
+    var connection = verification.Configuration.GetConnectionString("ImageRecoveryVerification");
+    var expectedDatabase = verification.Configuration["ImageRecoveryVerification:ExpectedDatabase"];
+    var expectedContainer = verification.Configuration["ImageRecoveryVerification:ExpectedContainerUri"];
+    if (string.IsNullOrWhiteSpace(connection) || string.IsNullOrWhiteSpace(expectedDatabase) ||
+        !Uri.TryCreate(expectedContainer, UriKind.Absolute, out var expectedContainerUri))
+        throw new InvalidOperationException("Image recovery verification requires its SQL connection, expected database, and expected container URI.");
+    var container = ImageStorageClient.Create(verification.Configuration, verification.Environment);
+    var result = await ImageRestoreVerifier.VerifyAsync(connection, expectedDatabase, container, expectedContainerUri, CancellationToken.None);
+    Environment.ExitCode = ImageRecoveryVerificationReport.Write(Console.Out, result);
+    return;
+}
+
 var builder = Host.CreateApplicationBuilder(args);
 var imageContainer = builder.Configuration.GetValue<bool>("Images:Enabled")
     ? ImageStorageClient.Create(builder.Configuration, builder.Environment) : null;
+var deletionEvidenceEnabled = builder.Configuration.GetValue<bool>("DeletionEvidence:Enabled");
+var evidenceRetentionDays = deletionEvidenceEnabled
+    ? builder.Configuration.GetValue<int>("DeletionEvidence:MinimumRetentionDays") : (int?)null;
+var evidenceContainer = deletionEvidenceEnabled
+    ? DeletionEvidenceStorageClient.Create(builder.Configuration, builder.Environment) : null;
+if (deletionEvidenceEnabled)
+{
+    builder.Services.AddDeletionEvidenceStorage(evidenceContainer!, evidenceRetentionDays!.Value);
+}
 DevelopmentDeletionEnrollment? exclusiveEnrollment = null;
 try
 {
@@ -42,9 +204,10 @@ if (exclusiveEnrollment is not null)
             var recoveryRuntime = new DevelopmentDeletionRuntime(
                 builder.Configuration.GetConnectionString("Identity")!,
                 builder.Configuration.GetConnectionString("IdentityOrganizationRecovery")!,
-                builder.Configuration.GetConnectionString("IdentityAccountRecovery")!, exclusiveEnrollment);
+                builder.Configuration.GetConnectionString("IdentityAccountRecovery")!, exclusiveEnrollment,
+                evidenceContainer, evidenceRetentionDays);
             await DevelopmentAccountRecoveryStartup.RecoverAsync(builder, exclusiveEnrollment, recoveryRuntime, CancellationToken.None,
-                imageContainer: imageContainer);
+                imageContainer: imageContainer, evidenceContainer: evidenceContainer, evidenceRetentionDays: evidenceRetentionDays);
             if (imageContainer is not null)
                 await recoveryRuntime.RecoverOrganizationImagesAsync(
                     builder.Configuration.GetConnectionString("IdentityOrganizationDeletion"), imageContainer, TimeProvider.System,
@@ -64,8 +227,8 @@ if (enrollment.IsEnrolled)
     deletionRuntime = new DevelopmentDeletionRuntime(
         builder.Configuration.GetConnectionString("Identity")!,
         builder.Configuration.GetConnectionString("IdentityOrganizationRecovery")!,
-        builder.Configuration.GetConnectionString("IdentityAccountRecovery")!, enrollment);
-    if (deletionRuntime.HasPendingAccounts())
+        builder.Configuration.GetConnectionString("IdentityAccountRecovery")!, enrollment, evidenceContainer, evidenceRetentionDays);
+    if (await deletionRuntime.HasPendingAccountsAsync(CancellationToken.None))
         throw new InvalidOperationException("Stop every enrolled host before account recovery, then restart the worker and API.");
     await deletionRuntime.EnsureSafeAsync(CancellationToken.None);
 }
@@ -195,7 +358,8 @@ using var host = builder.Build();
 if (!deliveryEnabled)
     host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Identity.Worker").LogWarning("Invitation delivery is disabled.");
 
-if (!deliveryEnabled && !maintenanceEnabled && !monitoringEnabled && !providerLogsEnabled && !organizationPurgeEnabled && !accountDeletionEnabled)
+if (!deliveryEnabled && !maintenanceEnabled && !monitoringEnabled && !providerLogsEnabled && !organizationPurgeEnabled &&
+    !accountDeletionEnabled && !deletionEvidenceEnabled)
     host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Identity.Worker").LogWarning("No worker processing is enabled.");
 
 await host.RunAsync();

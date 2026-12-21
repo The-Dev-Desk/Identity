@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       confirmation:
-        description: Enter APPLY after reviewing the migration and confirming a restorable backup
+        description: Enter APPLY after reviewing the migration and confirming a verified restorable backup
         required: true
         type: string
 
@@ -34,17 +34,22 @@ jobs:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
           persist-credentials: false
-      - name: Verify release image and confirmation
+      - name: Verify migration confirmation
+        shell: pwsh
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          ./infra/verify-dev-migration-confirmation.ps1 -Confirmation $env:CONFIRMATION
+      - name: Verify release image
         shell: bash
         env:
           IMAGE: ${{ inputs.image }}
-          CONFIRMATION: ${{ inputs.confirmation }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           expected="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/identity-migrate"
-          if [[ "$CONFIRMATION" != APPLY || "$IMAGE" != "$expected@sha256:"* || ! "$IMAGE" =~ ^ghcr\.io/[a-z0-9._-]+/identity-migrate@sha256:[a-f0-9]{64}$ ]]; then
-            echo "::error::Confirmation and immutable migration image are required."
+          if [[ "$IMAGE" != "$expected@sha256:"* || ! "$IMAGE" =~ ^ghcr\.io/[a-z0-9._-]+/identity-migrate@sha256:[a-f0-9]{64}$ ]]; then
+            echo "::error::An immutable migration image is required."
             exit 1
           fi
           head="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"

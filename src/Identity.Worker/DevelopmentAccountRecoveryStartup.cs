@@ -20,15 +20,19 @@ internal static class DevelopmentAccountRecoveryStartup
     /// <param name="cancellationToken">A token for cancelling recovery.</param>
     /// <param name="providerFactory">An optional identity deletion provider factory.</param>
     /// <param name="imageContainer">The image container when image storage is enabled.</param>
+    /// <param name="evidenceContainer">The deletion and control evidence containers when enabled.</param>
+    /// <param name="evidenceRetentionDays">The required locked evidence retention period.</param>
     /// <returns>A task representing the asynchronous recovery operation.</returns>
     public static async Task RecoverAsync(HostApplicationBuilder builder, DevelopmentDeletionEnrollment enrollment,
         DevelopmentDeletionRuntime runtime, CancellationToken cancellationToken,
-        Func<IIdentityDeletionProvider>? providerFactory = null, BlobContainerClient? imageContainer = null)
+        Func<IIdentityDeletionProvider>? providerFactory = null, BlobContainerClient? imageContainer = null,
+        DeletionEvidenceContainers? evidenceContainer = null, int? evidenceRetentionDays = null)
     {
-        if (!runtime.HasPendingAccounts())
+        if (!await runtime.HasPendingAccountsAsync(cancellationToken))
             return;
         if (!enrollment.HasExclusiveHostLock)
             throw new InvalidOperationException("Stop every enrolled host before account recovery.");
+        DevelopmentAccountDeletionWorkerHosting.EnsureDedicatedTestTenant(builder.Configuration);
         await runtime.VerifyRecoveryTargetsAsync(cancellationToken);
         string Required(string key) => !string.IsNullOrWhiteSpace(builder.Configuration[key])
             ? builder.Configuration[key]! : throw new InvalidOperationException($"{key} is required for account recovery.");
@@ -43,7 +47,11 @@ internal static class DevelopmentAccountRecoveryStartup
         services.AddDevelopmentAccountDeletionPersistence(builder.Environment, new DevelopmentAccountDeletionConnections(
             DevelopmentDeletionRuntime.ValidateLocalConnection(Required("ConnectionStrings:IdentityAccountDeletion")),
             Required("ConnectionStrings:IdentityAccountRecovery"),
-            Required("ConnectionStrings:IdentityOrganizationRecovery"), enrollment.JournalPath), imageContainer);
+            Required("ConnectionStrings:IdentityOrganizationRecovery"), enrollment.JournalPath,
+            runtime.RecoveryGeneration), imageContainer);
+        if (evidenceContainer is not null)
+            services.AddDeletionEvidenceStorage(evidenceContainer,
+                evidenceRetentionDays ?? throw new InvalidOperationException("Deletion evidence retention is required."));
         await using var container = services.BuildServiceProvider();
         await using var scope = container.CreateAsyncScope();
         var recovery = scope.ServiceProvider.GetRequiredService<IDevelopmentAccountDeletionRecovery>();

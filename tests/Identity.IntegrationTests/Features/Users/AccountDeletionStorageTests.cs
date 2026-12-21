@@ -463,7 +463,7 @@ public sealed class AccountDeletionStorageTests(DatabaseFixture fixture)
         Assert.Equal(AccountDeletionPreparationStatus.Ready, retry.Status);
     }
 
-    /// <summary>Only the dedicated, unassigned role can execute the primitive; it cannot modify tables directly.</summary>
+    /// <summary>The dedicated role can execute only deletion procedures that preserve checked finalization.</summary>
     /// <returns>A task representing the asynchronous operation.</returns>
     [Fact]
     public async Task ExecutionRequiresDedicatedRole()
@@ -486,7 +486,9 @@ public sealed class AccountDeletionStorageTests(DatabaseFixture fixture)
             var operation = Guid.NewGuid();
             Assert.Equal(AccountDeletionPreparationStatus.Ready,
                 (await store.PrepareAsync(issuer, subject, operation, "test", CancellationToken.None)).Status);
-            await store.CompleteAsync(user, operation, "test", CancellationToken.None);
+            denied = await Assert.ThrowsAsync<SqlException>(() => store.CompleteAsync(user, operation, "test", CancellationToken.None));
+            Assert.Equal(229, denied.Number);
+            await store.CompleteCheckedAsync(user, operation, "test", CancellationToken.None);
         }
         finally
         {

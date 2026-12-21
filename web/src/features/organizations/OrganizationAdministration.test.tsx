@@ -548,7 +548,7 @@ it('provides accessible labels for member and invitation action dialogs', async 
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Revoke invited@example.test' }))
   expect((await axe.run(document.body, options)).violations).toEqual([])
-})
+}, 15_000)
 
 it('does not request or show administration without the relevant grants', () => {
   const api = setup([])

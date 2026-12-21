@@ -217,6 +217,29 @@ public sealed class Auth0ProviderLogSourceTests
         Assert.Equal(4, handler.Calls);
     }
 
+    /// <summary>Rejects malformed provider events rather than advancing the log checkpoint.</summary>
+    /// <param name="payload">The invalid provider response body.</param>
+    /// <returns>A task representing the asynchronous operation.</returns>
+    [Theory]
+    [InlineData("[null]")]
+    [InlineData("""[{"type":"s","date":"2026-01-01T00:00:00Z"}]""")]
+    [InlineData("""[{"log_id":"event1","date":"2026-01-01T00:00:00Z"}]""")]
+    [InlineData("""[{"log_id":"event1","type":"s"}]""")]
+    [InlineData("{")]
+    public async Task InvalidProviderEventsFailClosed(string payload)
+    {
+        var handler = new Handler(request =>
+        {
+            if (request.Method == HttpMethod.Post) return Json(HttpStatusCode.OK, """{"access_token":"test-token","token_type":"Bearer"}""");
+            var response = Json(HttpStatusCode.OK, payload);
+            response.Headers.TryAddWithoutValidation("Link", $"<{Next}>; rel=next");
+            return response;
+        });
+        using var source = new Auth0ProviderLogSource(new Auth0Settings(Issuer, "client", "test-secret"), "start", handler);
+        var error = await Assert.ThrowsAsync<ProviderLogUnavailableException>(() => source.ReadAsync(source.InitialUrl, CancellationToken.None));
+        Assert.DoesNotContain(payload, error.Message);
+    }
+
     /// <summary>Checks equivalent cursor encodings cannot disguise an unchanged nonempty page.</summary>
     /// <param name="next">The equivalent next-link URL.</param>
     /// <returns>A task representing the asynchronous operation.</returns>

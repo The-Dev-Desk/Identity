@@ -289,21 +289,24 @@ public sealed class SsoSetupService(ISsoSetupStore store, ISsoSetupProvider prov
     public async Task<SsoSetupResult> DisableAsync(string issuer, string subject, Guid organizationId, string correlationId,
         CancellationToken cancellationToken)
     {
+        bool canManageConnection;
         await using (var transaction = await store.BeginAsync(cancellationToken))
         {
             var actor = await transaction.FindActorAsync(issuer, subject, organizationId, cancellationToken);
             if (actor is null) return new(SsoSetupStatus.Inaccessible);
             if (!actor.Permissions.Contains(PermissionCodes.Tenant.OrganizationWrite, StringComparer.Ordinal))
                 return new(SsoSetupStatus.Forbidden);
-            if (await transaction.FindBindingAsync(organizationId, cancellationToken) is null)
+            var binding = await transaction.FindBindingAsync(organizationId, cancellationToken);
+            if (binding is null)
                 return new(SsoSetupStatus.NotConfigured);
+            canManageConnection = binding.CanManageConnection;
             await transaction.DisableAsync(organizationId, actor.UserId, correlationId, cancellationToken);
         }
         foreach (var stored in await store.FindUnrevokedTicketsAsync(organizationId, cancellationToken))
         {
             await revocation.RevokeAsync(stored, cancellationToken);
         }
-        return new(SsoSetupStatus.Disabled);
+        return new(SsoSetupStatus.Disabled, CanManageConnection: canManageConnection);
     }
 }
 

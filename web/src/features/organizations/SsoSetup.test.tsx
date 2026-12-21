@@ -44,6 +44,7 @@ it('requires confirmation before disabling application SSO access', async () => 
   fireEvent.click(await screen.findByRole('button', { name: 'Disable SSO access' }))
   expect(mock).not.toHaveBeenCalledWith('/organizations/org/sso/disable', expect.anything())
   const dialog = screen.getByRole('dialog', { name: 'Disable SSO access?' })
+  expect(within(dialog).getByText(/Other organizations using the connection are not disabled/)).toBeTruthy()
   fireEvent.click(within(dialog).getByRole('button', { name: 'Disable SSO access' }))
   await waitFor(() => expect(mock).toHaveBeenCalledWith('/organizations/org/sso/disable', { method: 'POST', tenantId: 'org' }))
 })

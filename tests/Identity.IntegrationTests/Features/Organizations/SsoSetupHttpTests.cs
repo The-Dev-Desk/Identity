@@ -82,6 +82,19 @@ public sealed class SsoSetupHttpTests(DatabaseFixture fixture) : HttpTestBase(fi
         Assert.False((await attach.Content.ReadFromJsonAsync<SsoStatusResponse>())!.CanManageConnection);
         using var forbiddenSetup = await Mutate(client, HttpMethod.Post, $"{targetPath}/setup", token, target.OrganizationId, null, null);
         Assert.Equal(HttpStatusCode.Forbidden, forbiddenSetup.StatusCode);
+        using var thirdResponse = await Mutate(client, HttpMethod.Post, "/v1/organizations", token, null, null,
+            new Identity.Contracts.V1.Organizations.CreateOrganizationRequest("Third org"), "share-third");
+        Assert.Equal(HttpStatusCode.Created, thirdResponse.StatusCode);
+        var third = (await thirdResponse.Content.ReadFromJsonAsync<Identity.Contracts.V1.Organizations.CreateOrganizationResponse>())!;
+        var thirdPath = $"/v1/organizations/{third.OrganizationId:D}/sso";
+        using var attachThird = await Mutate(client, HttpMethod.Post, $"{thirdPath}/attach", token, third.OrganizationId, null,
+            new AttachSsoRequest(source.OrganizationId));
+        Assert.Equal(HttpStatusCode.OK, attachThird.StatusCode);
+        using var disableThird = await Mutate(client, HttpMethod.Post, $"{thirdPath}/disable", token, third.OrganizationId, null, null);
+        Assert.Equal(HttpStatusCode.OK, disableThird.StatusCode);
+        Assert.False((await disableThird.Content.ReadFromJsonAsync<SsoStatusResponse>())!.CanManageConnection);
+        using var sourceStatus = await GetTenant(client, sourcePath, "Bearer", token, source.OrganizationId);
+        Assert.Equal("active", (await sourceStatus.Content.ReadFromJsonAsync<SsoStatusResponse>())!.Status);
 
         var shared = await SharedConnectionAsync(db, source.OrganizationId);
         Assert.Equal(shared.Id, (await SharedConnectionAsync(db, target.OrganizationId)).Id);
@@ -94,6 +107,21 @@ public sealed class SsoSetupHttpTests(DatabaseFixture fixture) : HttpTestBase(fi
         var deletionBlocked = await Assert.ThrowsAsync<SqlException>(() =>
             db.Database.ExecuteSqlInterpolatedAsync($"DELETE dbo.OrganizationSsoConnections WHERE OrganizationId = {source.OrganizationId}"));
         Assert.Equal(51214, deletionBlocked.Number);
+        using var archiveTarget = await Mutate(client, HttpMethod.Post, $"/v1/organizations/{target.OrganizationId:D}/archive",
+            token, target.OrganizationId, "\"0\"", null);
+        Assert.Equal(HttpStatusCode.OK, archiveTarget.StatusCode);
+        using var archiveManager = await Mutate(client, HttpMethod.Post, $"/v1/organizations/{source.OrganizationId:D}/archive",
+            token, source.OrganizationId, "\"0\"", null);
+        Assert.Equal(HttpStatusCode.Conflict, archiveManager.StatusCode);
+        var archivedBindingArchive = await Assert.ThrowsAsync<SqlException>(() =>
+            db.Database.ExecuteSqlInterpolatedAsync($"UPDATE dbo.Organizations SET Status = N'archived' WHERE Id = {source.OrganizationId}"));
+        Assert.Equal(51214, archivedBindingArchive.Number);
+        var archivedBindingDeletion = await Assert.ThrowsAsync<SqlException>(() =>
+            db.Database.ExecuteSqlInterpolatedAsync($"DELETE dbo.OrganizationSsoConnections WHERE OrganizationId = {source.OrganizationId}"));
+        Assert.Equal(51214, archivedBindingDeletion.Number);
+        using var restoreTarget = await Mutate(client, HttpMethod.Post, $"/v1/organizations/{target.OrganizationId:D}/restore",
+            token, null, "\"1\"", null);
+        Assert.Equal(HttpStatusCode.OK, restoreTarget.StatusCode);
         var transferRequest = new TransferSsoManagementRequest(target.OrganizationId);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -129,6 +157,9 @@ public sealed class SsoSetupHttpTests(DatabaseFixture fixture) : HttpTestBase(fi
             source.OrganizationId, null, transferRequest);
         Assert.Equal(HttpStatusCode.OK, transferred.StatusCode);
         Assert.False((await transferred.Content.ReadFromJsonAsync<SsoStatusResponse>())!.CanManageConnection);
+        using var disabledFormerManager = await Mutate(client, HttpMethod.Post, $"{sourcePath}/disable", token, source.OrganizationId, null, null);
+        Assert.Equal(HttpStatusCode.OK, disabledFormerManager.StatusCode);
+        Assert.False((await disabledFormerManager.Content.ReadFromJsonAsync<SsoStatusResponse>())!.CanManageConnection);
         using var targetStatus = await GetTenant(client, targetPath, "Bearer", token, target.OrganizationId);
         Assert.True((await targetStatus.Content.ReadFromJsonAsync<SsoStatusResponse>())!.CanManageConnection);
         using var formerManagerSetup = await Mutate(client, HttpMethod.Post, $"{sourcePath}/setup", token, source.OrganizationId, null, null);

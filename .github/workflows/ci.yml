@@ -102,6 +102,11 @@ jobs:
       - name: Verify development migration safeguards
         shell: pwsh
         run: ./infra/run-dev-migration.test.ps1
+      - name: Verify production release gates
+        shell: pwsh
+        run: ./infra/production-release.test.ps1
+      - name: Lint GitHub Actions workflows
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
       - name: Restore
         run: dotnet restore Identity.sln
       - name: Restore migration tooling
@@ -193,7 +198,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Build worker image
-        run: docker build --pull --no-cache --file src/Identity.Worker/Dockerfile --tag identity-worker:release .
+        run: docker build --pull --no-cache --file src/Identity.Worker/Dockerfile --tag identity-worker:release --label "org.opencontainers.image.revision=$GITHUB_SHA" .
       - name: Scan release image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -266,8 +271,8 @@ jobs:
           VITE_AUTH0_AUDIENCE: ${{ vars.VITE_AUTH0_AUDIENCE }}
           VITE_MANAGED_VERIFICATION_ENABLED: ${{ vars.VITE_MANAGED_VERIFICATION_ENABLED }}
         run: |
-          docker build --pull --no-cache --file src/Identity.Api/Dockerfile --tag identity-api:release .
-          docker build --pull --no-cache --file web/Dockerfile --tag identity-web:release --build-arg VITE_AUTH0_DOMAIN --build-arg VITE_AUTH0_CLIENT_ID --build-arg VITE_AUTH0_AUDIENCE --build-arg VITE_MANAGED_VERIFICATION_ENABLED .
+          docker build --pull --no-cache --file src/Identity.Api/Dockerfile --tag identity-api:release --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+          docker build --pull --no-cache --file web/Dockerfile --tag identity-web:release --label "org.opencontainers.image.revision=$GITHUB_SHA" --build-arg VITE_AUTH0_DOMAIN --build-arg VITE_AUTH0_CLIENT_ID --build-arg VITE_AUTH0_AUDIENCE --build-arg VITE_MANAGED_VERIFICATION_ENABLED .
           docker build --pull --no-cache --file infra/Dockerfile.migrate --tag identity-migrate:release --label "org.opencontainers.image.revision=$GITHUB_SHA" .
       - name: Verify release migration image
         shell: pwsh

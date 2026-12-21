@@ -12,11 +12,17 @@ namespace Identity.Infrastructure.Persistence.Organizations.Deletion;
 /// <param name="journalPath">The absolute path of an already initialized journal outside database backups.</param>
 /// <param name="accountDb">An optional independent account recovery context for shared verification.</param>
 /// <param name="imageCleanup">The image cleanup operation when image storage is enabled.</param>
+/// <param name="evidenceJournal">An alternate external evidence journal, when configured.</param>
+/// <param name="recoveryGeneration">The generation configured for this host.</param>
 internal sealed class OrganizationDeletionCoordinator(IdentityDbContext db, TimeProvider timeProvider, string journalPath,
-    IdentityDbContext? accountDb = null, OrganizationImagePurge? imageCleanup = null)
+    IdentityDbContext? accountDb = null, OrganizationImagePurge? imageCleanup = null, IDeletionJournal? evidenceJournal = null,
+    long recoveryGeneration = 0)
 {
-    private readonly LocalDeletionJournal journal = new(journalPath);
+    private readonly IDeletionJournal journal = evidenceJournal ?? new LocalDeletionJournal(journalPath);
     private readonly OrganizationDeletionStore store = new(db, timeProvider);
+    private readonly long generation = recoveryGeneration >= 0
+        ? recoveryGeneration
+        : throw new ArgumentOutOfRangeException(nameof(recoveryGeneration));
 
     /// <summary>Records an intent, purges the organization, and records the confirmed commit.</summary>
     /// <param name="operationId">A unique, durable operation identifier.</param>
@@ -56,7 +62,9 @@ internal sealed class OrganizationDeletionCoordinator(IdentityDbContext db, Time
     internal async Task<bool> IsPurgeSafeAsync(CancellationToken cancellationToken)
     {
         EnsureIndependent();
-        using var coordination = await DevelopmentDeletionJournalLock.AcquireAsync(journalPath, cancellationToken);
+        using var coordination = await journal.AcquireLockAsync(cancellationToken);
+        await using var holdGuard = await DevelopmentDeletionHoldGuard.AcquireAsync(
+            db, cancellationToken, journal, generation);
         return await IsPurgeSafeLockedAsync(cancellationToken);
     }
 
@@ -74,16 +82,21 @@ internal sealed class OrganizationDeletionCoordinator(IdentityDbContext db, Time
         if (accountDb is null || imageCleanup is null)
             throw new InvalidOperationException("Image purge replay requires shared recovery and image cleanup.");
         EnsureIndependent();
-        using var coordination = await DevelopmentDeletionJournalLock.AcquireAsync(journalPath, cancellationToken);
-        await new DevelopmentDeletionRecoveryGuard(db, accountDb, journalPath)
+        using var coordination = await journal.AcquireLockAsync(cancellationToken);
+        await using var holdGuard = await DevelopmentDeletionHoldGuard.AcquireAsync(
+            db, cancellationToken, journal, generation);
+        await new DevelopmentDeletionRecoveryGuard(db, accountDb, journalPath, journal, generation)
             .EnsureSafeForOrganizationImageReplayLockedAsync(operationId, cancellationToken);
         var operation = journal.Read().Single(x => x.OperationId == operationId);
         if (operation.ResourceId != organizationId)
             throw new InvalidOperationException("The organization image purge target conflicts with the journal.");
+        await DevelopmentDeletionHoldGuard.EnsureDeletionHeldAsync(holdGuard, journal, generation, cancellationToken);
         if (!await imageCleanup.PrepareAsync(organizationId, expectedVersion, operationId, timeProvider.GetUtcNow(), cancellationToken))
             throw new InvalidOperationException("The organization image purge is no longer eligible.");
+        await DevelopmentDeletionHoldGuard.EnsureDeletionHeldAsync(holdGuard, journal, generation, cancellationToken);
         if (!await store.DeleteAsync(organizationId, expectedVersion, operationId, cancellationToken))
             throw new InvalidOperationException("The reserved organization purge could not be completed.");
+        await DevelopmentDeletionHoldGuard.EnsureDeletionHeldAsync(holdGuard, journal, generation, cancellationToken);
         journal.Commit(operationId, "organization", organizationId);
     }
 
@@ -94,8 +107,9 @@ internal sealed class OrganizationDeletionCoordinator(IdentityDbContext db, Time
             throw new ArgumentException("Operation and organization identifiers must be nonempty.");
         EnsureIndependent();
         cancellationToken.ThrowIfCancellationRequested();
-        using var coordination = allowBlockedPending
-            ? await DevelopmentDeletionJournalLock.AcquireAsync(journalPath, cancellationToken) : Lock();
+        using var coordination = await journal.AcquireLockAsync(cancellationToken);
+        await using var holdGuard = await DevelopmentDeletionHoldGuard.AcquireAsync(
+            db, cancellationToken, journal, generation);
         if (allowBlockedPending)
         {
             if (!await IsPurgeSafeLockedAsync(cancellationToken))
@@ -113,12 +127,14 @@ internal sealed class OrganizationDeletionCoordinator(IdentityDbContext db, Time
 
         cancellationToken.ThrowIfCancellationRequested();
         journal.Begin(operationId, "organization", organizationId);
+        await DevelopmentDeletionHoldGuard.EnsureDeletionHeldAsync(holdGuard, journal, generation, cancellationToken);
         if (imageCleanup is not null &&
             !await imageCleanup.PrepareAsync(organizationId, expectedVersion, operationId, timeProvider.GetUtcNow(), cancellationToken))
         {
             journal.Cancel(operationId, "organization", organizationId);
             return OrganizationPurgeResult.NotEligible;
         }
+        await DevelopmentDeletionHoldGuard.EnsureDeletionHeldAsync(holdGuard, journal, generation, cancellationToken);
         if (!await store.DeleteAsync(organizationId, expectedVersion, operationId, cancellationToken))
         {
             if (imageCleanup is not null)
@@ -126,6 +142,7 @@ internal sealed class OrganizationDeletionCoordinator(IdentityDbContext db, Time
             journal.Cancel(operationId, "organization", organizationId);
             return OrganizationPurgeResult.NotEligible;
         }
+        await DevelopmentDeletionHoldGuard.EnsureDeletionHeldAsync(holdGuard, journal, generation, cancellationToken);
         journal.Commit(operationId, "organization", organizationId);
         return OrganizationPurgeResult.Deleted;
     }
@@ -137,7 +154,9 @@ internal sealed class OrganizationDeletionCoordinator(IdentityDbContext db, Time
     {
         EnsureIndependent();
         cancellationToken.ThrowIfCancellationRequested();
-        using var coordination = Lock();
+        using var coordination = await journal.AcquireLockAsync(cancellationToken);
+        await using var holdGuard = await DevelopmentDeletionHoldGuard.AcquireAsync(
+            db, cancellationToken, journal, generation);
         await EnsureSafeCoreAsync(cancellationToken);
     }
 
@@ -145,36 +164,14 @@ internal sealed class OrganizationDeletionCoordinator(IdentityDbContext db, Time
     {
         if (accountDb is not null)
         {
-            await new DevelopmentDeletionRecoveryGuard(db, accountDb, journalPath).EnsureSafeLockedAsync(cancellationToken);
+            await new DevelopmentDeletionRecoveryGuard(db, accountDb, journalPath, journal, generation)
+                .EnsureSafeLockedAsync(cancellationToken);
             return;
         }
 
-        var operations = journal.Read().ToDictionary(x => x.OperationId);
-        foreach (var marker in await store.ListMarkersAsync(cancellationToken))
-        {
-            if (!operations.TryGetValue(marker.OperationId, out var operation) || operation.Kind != "organization" ||
-                operation.ResourceId != marker.OrganizationId || operation.Phase is not ("pending" or "committed"))
-                throw new InvalidOperationException("The database contains an operation missing from the journal.");
-        }
-        foreach (var intent in await store.ListImagePurgeIntentsAsync(cancellationToken))
-        {
-            if (!operations.TryGetValue(intent.OperationId, out var operation) || operation.Kind != "organization" ||
-                operation.ResourceId != intent.OrganizationId || operation.Phase != "pending")
-                throw new InvalidOperationException("An image purge reservation conflicts with the journal.");
-        }
-        foreach (var operation in operations.Values)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (operation.Phase == "cancelled")
-                continue;
-            if (operation.Kind != "organization")
-                throw new InvalidOperationException("The journal contains a deletion kind this coordinator cannot verify.");
-            var state = await store.VerifyAsync(operation.ResourceId, operation.OperationId, cancellationToken);
-            if (state != OrganizationDeletionVerification.Applied)
-                throw new InvalidOperationException("The journal operation is not proven applied in this database.");
-            if (operation.Phase == "pending")
-                journal.Commit(operation.OperationId, operation.Kind, operation.ResourceId);
-        }
+        await OrganizationDeletionReconciler.EnsureSafeAsync(journal,
+            await store.ListMarkersAsync(cancellationToken), await store.ListImagePurgeIntentsAsync(cancellationToken),
+            store.VerifyAsync, cancellationToken);
     }
 
     private async Task<bool> IsPurgeSafeLockedAsync(CancellationToken cancellationToken)
@@ -184,7 +181,7 @@ internal sealed class OrganizationDeletionCoordinator(IdentityDbContext db, Time
             await EnsureSafeCoreAsync(cancellationToken);
             return true;
         }
-        return await new DevelopmentDeletionRecoveryGuard(db, accountDb, journalPath)
+        return await new DevelopmentDeletionRecoveryGuard(db, accountDb, journalPath, journal, generation)
             .IsOrganizationPurgeSafeLockedAsync(cancellationToken);
     }
 
@@ -193,8 +190,6 @@ internal sealed class OrganizationDeletionCoordinator(IdentityDbContext db, Time
         if (db.Database.CurrentTransaction is not null || Transaction.Current is not null)
             throw new InvalidOperationException("Deletion coordination requires an independent database transaction.");
     }
-
-    private FileStream Lock() => new(journalPath + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
 
 }
 

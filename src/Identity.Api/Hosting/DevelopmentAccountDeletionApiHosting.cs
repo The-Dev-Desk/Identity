@@ -23,7 +23,7 @@ internal static class DevelopmentAccountDeletionApiHosting
         var connections = new DevelopmentAccountDeletionConnections(
             builder.Configuration.GetConnectionString("IdentityAccountDeletion")!,
             builder.Configuration.GetConnectionString("IdentityAccountRecovery")!,
-            builder.Configuration.GetConnectionString("IdentityOrganizationRecovery")!, enrollment.JournalPath);
+            builder.Configuration.GetConnectionString("IdentityOrganizationRecovery")!, enrollment.JournalPath, runtime.RecoveryGeneration);
         connections.VerifyMutationTargetAsync(runtime, CancellationToken.None).GetAwaiter().GetResult();
         var gate = new DevelopmentAccountDeletionGate(runtime, enrollment, builder.Configuration["Iam:Issuer"]!);
         builder.Services.AddSingleton<IDevelopmentAccountDeletionGate>(_ => gate);

@@ -97,7 +97,7 @@ internal static class SsoSetupEndpoints
         {
             var result = await service.DisableAsync(TenantHttp.Issuer(context), TenantHttp.Subject(context),
                 organizationId, TenantHttp.Correlation(context), cancellationToken);
-            return StatusResult(result.Status, read: false);
+            return StatusResult(result.Status, read: false, result.CanManageConnection);
         }
         catch (IdentityProviderUnavailableException)
         {

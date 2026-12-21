@@ -16,4 +16,69 @@ private_dns_zone_ids = {
   registry = "YOUR_LINKED_REGISTRY_PRIVATE_DNS_ZONE_RESOURCE_ID"
 }
 
+# When configuring a production worker, uncomment this object and replace every
+# placeholder with an existing action group and thresholds agreed by operators.
+# operations_alert = {
+#   action_group_id       = "YOUR_EXISTING_AZURE_MONITOR_ACTION_GROUP_RESOURCE_ID"
+#   health_window_minutes = 0 # Choose a 5-120 minute interval longer than worker monitoring's interval.
+#   backlog_age_seconds   = 0 # Choose the queue age that requires operator action.
+#   failure_threshold     = 0 # Choose a positive integer count.
+# }
+
+# Required: replace with the approved monthly estimate and accountable alert recipients.
+cost_budget = {
+  amount         = 0 # Replace with a positive amount in the subscription billing currency.
+  start_date     = "YYYY-MM-01T00:00:00Z" # First day of the current month or a future month.
+  contact_emails = ["YOUR_ALERT_RECIPIENT"]
+}
+
 # Production uses paid resources. Review the cost estimate and release gates.
+
+# Experimental SSO is disabled by default. Keep customer setup and enterprise
+# connections disabled until the documented provider and isolation gates pass.
+# The guard requires invitations and iam.auth0_invitation_connection. Add the
+# optional setup object only after its rollout gates are met.
+# enterprise_sso = {
+#   client_id      = "YOUR_SEPARATE_SSO_MANAGEMENT_CLIENT_ID"
+#   secret_name    = "YOUR_SSO_MANAGEMENT_SECRET_NAME"
+#   secret_version = "YOUR_SSO_MANAGEMENT_SECRET_VERSION"
+#   # setup = {
+#   #   profile_id    = "YOUR_SELF_SERVICE_PROFILE_ID"
+#   #   spa_client_id = "YOUR_ALLOWED_SPA_CLIENT_ID"
+#   # }
+# }
+
+# Optional shared SQL rate limiting. Provision a base64-encoded 32-byte random
+# key in Key Vault and replace the placeholders; never put the key here. Omitted
+# limits use application defaults and must be reviewed for the deployment.
+# shared_rate_limiting = {
+#   hash_secret_name    = "YOUR_RATE_LIMIT_HASH_KEY_SECRET_NAME"
+#   hash_secret_version = "YOUR_RATE_LIMIT_HASH_KEY_SECRET_VERSION"
+#   global_limit        = 1000
+# }
+
+# Optional managed verification. Provision the Key Vault secrets and their
+# versions first; never put credential values in this file. When invitations
+# are enabled, encryption_secret_name must match their encryption key name.
+# A production worker with maintenance and monitoring enabled is required even
+# without invitations. Its distinct database credential must target the same
+# Identity database as the API; configure operations_alert above as well.
+# worker = {
+#   database_secret_name    = "YOUR_WORKER_DATABASE_SECRET_NAME"
+#   database_secret_version = "YOUR_WORKER_DATABASE_SECRET_VERSION"
+#   maintenance_enabled     = true
+#   monitoring_enabled      = true
+# }
+# Build the SPA with VITE_MANAGED_VERIFICATION_ENABLED=true and complete the
+# Auth0 and SendGrid setup before enabling this object.
+# managed_verification = {
+#   encryption_secret_name  = "YOUR_ENCRYPTION_KEY_SECRET_NAME"
+#   auth0_client_id         = "YOUR_SEPARATE_TICKET_CLIENT_ID"
+#   auth0_secret_name       = "YOUR_TICKET_CLIENT_SECRET_NAME"
+#   auth0_secret_version    = "YOUR_TICKET_CLIENT_SECRET_VERSION"
+#   sendgrid_secret_name    = "YOUR_SENDGRID_SECRET_NAME"
+#   sendgrid_secret_version = "YOUR_SENDGRID_SECRET_VERSION"
+#   sender_email            = "YOUR_VERIFIED_SENDER_EMAIL"
+#   sendgrid_template_id    = "YOUR_ACTIVE_DYNAMIC_TEMPLATE_ID"
+#   spa_origin              = "https://YOUR_SPA_HOST"
+# }

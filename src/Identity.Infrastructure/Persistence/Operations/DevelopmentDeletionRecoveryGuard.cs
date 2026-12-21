@@ -13,10 +13,13 @@ namespace Identity.Infrastructure.Persistence.Operations;
 /// <param name="organizationDb">An independent context authorized for organization deletion verification.</param>
 /// <param name="accountDb">An independent context authorized for account deletion recovery reads.</param>
 /// <param name="journalPath">The absolute path of the existing journal outside database backups.</param>
+/// <param name="evidenceJournal">An alternate external evidence journal, when configured.</param>
+/// <param name="recoveryGeneration">The generation configured for this host.</param>
 internal sealed class DevelopmentDeletionRecoveryGuard(
-    IdentityDbContext organizationDb, IdentityDbContext accountDb, string journalPath)
+    IdentityDbContext organizationDb, IdentityDbContext accountDb, string journalPath,
+    IDeletionJournal? evidenceJournal = null, long recoveryGeneration = 0)
 {
-    private readonly LocalDeletionJournal journal = new(journalPath);
+    private readonly IDeletionJournal journal = evidenceJournal ?? new LocalDeletionJournal(journalPath);
     private readonly OrganizationDeletionStore organizations = new(organizationDb, TimeProvider.System);
     private readonly AccountDeletionStore accounts = new(accountDb);
 
@@ -26,7 +29,9 @@ internal sealed class DevelopmentDeletionRecoveryGuard(
     public async Task EnsureSafeAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var coordination = new FileStream(journalPath + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        using var coordination = await journal.AcquireLockAsync(cancellationToken);
+        await using var holdGuard = await DevelopmentDeletionHoldGuard.AcquireRecoveryBarrierAsync(
+            organizationDb, cancellationToken, journal, recoveryGeneration);
         await EnsureSafeLockedAsync(cancellationToken);
     }
 

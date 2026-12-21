@@ -13,7 +13,7 @@ Auth0 for hosted authentication.
 
 <div class="grid cards portal-guides" markdown>
 
--   **[Run locally](local-development.md)**
+-   **[Run locally](https://docs.thedevdesk.com/platform/identity/local-development/)**
 
     Set up the application and its development dependencies.
 
@@ -25,7 +25,7 @@ Auth0 for hosted authentication.
 
     Explore API requests, authentication, and response conventions.
 
--   **[Operate and deploy](operations.md)**
+-   **[Operate and deploy](https://docs.thedevdesk.com/platform/identity/operations/)**
 
     Review deployment, monitoring, recovery, and safeguards.
 
@@ -41,8 +41,8 @@ Identity supports registration, email verification, organizations, invitations,
 and memberships. Some workflows are optional or disabled by default. It is not
 an identity provider or a replacement for Auth0.
 
-The [repository](https://github.com/The-Dev-Desk/Identity) also contains the
-[architecture](https://github.com/The-Dev-Desk/Identity/blob/main/ARCHITECTURE.md),
-[frontend](https://github.com/The-Dev-Desk/Identity/blob/main/web/README.md),
-and [Terraform](https://github.com/The-Dev-Desk/Identity/blob/main/infra/terraform/README.md)
+The [repository](https://github.com/The-Dev-Desk/identity) also contains the
+[architecture](https://github.com/The-Dev-Desk/identity/blob/main/ARCHITECTURE.md),
+[frontend](https://github.com/The-Dev-Desk/identity/blob/main/web/README.md),
+and [Terraform](https://docs.thedevdesk.com/platform/azure/terraform/)
 guides.

@@ -9,10 +9,39 @@ locals {
   registry_secret_url = local.development && var.development_registry != null ? (
     "${azurerm_key_vault.main.vault_uri}secrets/${var.development_registry.password_secret_name}/${var.development_registry.password_secret_version}"
   ) : null
-  api_secret_names = var.iam == null ? {} : {
-    database = var.iam.database_secret_name
-    auth0    = var.iam.auth0_secret_name
-  }
+  api_secret_names = merge(
+    var.iam == null ? {} : {
+      database = var.iam.database_secret_name
+      auth0    = var.iam.auth0_secret_name
+    },
+    var.managed_verification == null ? {} : {
+      verification-auth0    = var.managed_verification.auth0_secret_name
+      verification-sendgrid = var.managed_verification.sendgrid_secret_name
+    },
+    var.shared_rate_limiting == null ? {} : {
+      rate-limit-hash = var.shared_rate_limiting.hash_secret_name
+    },
+    var.enterprise_sso == null ? {} : {
+      sso-auth0 = var.enterprise_sso.secret_name
+    }
+  )
+  api_secret_revision = sha256(jsonencode({
+    registry = local.development && var.development_registry != null ? [
+      var.development_registry.password_secret_name, var.development_registry.password_secret_version
+    ] : null
+    database = var.iam == null ? null : [var.iam.database_secret_name, var.iam.database_secret_version]
+    auth0    = var.iam == null ? null : [var.iam.auth0_secret_name, var.iam.auth0_secret_version]
+    verification_auth0 = var.managed_verification == null ? null : [
+      var.managed_verification.auth0_secret_name, var.managed_verification.auth0_secret_version
+    ]
+    verification_sendgrid = var.managed_verification == null ? null : [
+      var.managed_verification.sendgrid_secret_name, var.managed_verification.sendgrid_secret_version
+    ]
+    rate_limit_hash = var.shared_rate_limiting == null ? null : [
+      var.shared_rate_limiting.hash_secret_name, var.shared_rate_limiting.hash_secret_version
+    ]
+    sso_auth0 = var.enterprise_sso == null ? null : [var.enterprise_sso.secret_name, var.enterprise_sso.secret_version]
+  }))
 }
 
 resource "azurerm_role_assignment" "development_registry_secret" {
@@ -61,10 +90,22 @@ resource "azurerm_container_app" "api" {
   }
 
   dynamic "secret" {
-    for_each = var.iam == null ? {} : {
-      database = "${azurerm_key_vault.main.vault_uri}secrets/${var.iam.database_secret_name}/${var.iam.database_secret_version}"
-      auth0    = "${azurerm_key_vault.main.vault_uri}secrets/${var.iam.auth0_secret_name}/${var.iam.auth0_secret_version}"
-    }
+    for_each = merge(
+      var.iam == null ? {} : {
+        database = "${azurerm_key_vault.main.vault_uri}secrets/${var.iam.database_secret_name}/${var.iam.database_secret_version}"
+        auth0    = "${azurerm_key_vault.main.vault_uri}secrets/${var.iam.auth0_secret_name}/${var.iam.auth0_secret_version}"
+      },
+      var.managed_verification == null ? {} : {
+        verification-auth0    = "${azurerm_key_vault.main.vault_uri}secrets/${var.managed_verification.auth0_secret_name}/${var.managed_verification.auth0_secret_version}"
+        verification-sendgrid = "${azurerm_key_vault.main.vault_uri}secrets/${var.managed_verification.sendgrid_secret_name}/${var.managed_verification.sendgrid_secret_version}"
+      },
+      var.shared_rate_limiting == null ? {} : {
+        rate-limit-hash = "${azurerm_key_vault.main.vault_uri}secrets/${var.shared_rate_limiting.hash_secret_name}/${var.shared_rate_limiting.hash_secret_version}"
+      },
+      var.enterprise_sso == null ? {} : {
+        sso-auth0 = "${azurerm_key_vault.main.vault_uri}secrets/${var.enterprise_sso.secret_name}/${var.enterprise_sso.secret_version}"
+      }
+    )
     content {
       name                = secret.key
       identity            = azurerm_user_assigned_identity.runtime["api"].id
@@ -95,8 +136,9 @@ resource "azurerm_container_app" "api" {
       dynamic "env" {
         for_each = merge(
           {
-            ASPNETCORE_URLS = var.iam == null ? "http://+:8080" : "http://+:8080;http://+:8081"
-            Iam__Enabled    = tostring(var.iam != null)
+            ASPNETCORE_URLS                = var.iam == null ? "http://+:8080" : "http://+:8080;http://+:8081"
+            Iam__Enabled                   = tostring(var.iam != null)
+            API_SECRET_REFERENCES_REVISION = local.api_secret_revision
           },
           var.iam == null ? {} : {
             Health__ManagementPort       = "8081"
@@ -109,17 +151,52 @@ resource "azurerm_container_app" "api" {
             Iam__TenantMfaRequired       = tostring(var.iam.mfa_required)
             Iam__InvitationsEnabled      = tostring(var.invitation_delivery != null)
           },
+          var.deletion_evidence_enabled ? {
+            DeletionEvidence__Enabled                        = "true"
+            DeletionEvidence__ServiceUri                     = "https://${azurerm_storage_account.images[0].name}.blob.core.windows.net/"
+            DeletionEvidence__ContainerName                  = "deletion-evidence"
+            DeletionEvidence__ControlContainerName           = "deletion-control"
+            DeletionEvidence__ProviderResponsesContainerName = "deletion-provider-responses"
+            DeletionEvidence__ManagedIdentityClientId        = azurerm_user_assigned_identity.runtime["api"].client_id
+            DeletionEvidence__MinimumRetentionDays           = tostring(var.deletion_evidence_retention_days)
+          } : {},
           var.iam == null ? {} : (var.iam.auth0_management_issuer == null ? {} : {
             Iam__Auth0ManagementIssuer = var.iam.auth0_management_issuer
           }),
           var.iam == null ? {} : (var.iam.auth0_invitation_connection == null ? {} : {
             Iam__Auth0InvitationConnection = var.iam.auth0_invitation_connection
           }),
-          var.invitation_delivery == null ? {} : {
+          local.api_encryption_secret_name == null ? {} : {
             Iam__KeyVaultUri                     = azurerm_key_vault.main.vault_uri
             Iam__KeyVaultManagedIdentityClientId = azurerm_user_assigned_identity.runtime["api"].client_id
-            Iam__KeyVaultInvitationKeySecretName = var.invitation_delivery.encryption_secret_name
+            Iam__KeyVaultInvitationKeySecretName = local.api_encryption_secret_name
           },
+          var.managed_verification == null ? {} : {
+            Iam__ManagedVerificationEnabled = "true"
+            Iam__VerificationSpaOrigin      = var.managed_verification.spa_origin
+            Iam__VerificationSenderEmail    = var.managed_verification.sender_email
+            Iam__VerificationTemplateId     = var.managed_verification.sendgrid_template_id
+            Iam__VerificationAuth0ClientId  = var.managed_verification.auth0_client_id
+          },
+          var.shared_rate_limiting == null ? {} : {
+            Iam__SharedRateLimitingEnabled        = "true"
+            Iam__AnonymousPermitLimit             = tostring(var.shared_rate_limiting.anonymous_limit)
+            Iam__AuthenticatedPermitLimit         = tostring(var.shared_rate_limiting.authenticated_limit)
+            Iam__MutationAnonymousPermitLimit     = tostring(var.shared_rate_limiting.mutation_anonymous_limit)
+            Iam__MutationAuthenticatedPermitLimit = tostring(var.shared_rate_limiting.mutation_authenticated_limit)
+            Iam__ReadAnonymousPermitLimit         = tostring(var.shared_rate_limiting.read_anonymous_limit)
+            Iam__ReadAuthenticatedPermitLimit     = tostring(var.shared_rate_limiting.read_authenticated_limit)
+            Iam__SharedGlobalPermitLimit          = tostring(var.shared_rate_limiting.global_limit)
+          },
+          var.enterprise_sso == null ? {} : {
+            Iam__EnterpriseSsoEnabled  = "true"
+            Iam__EnterpriseSsoClientId = var.enterprise_sso.client_id
+          },
+          var.enterprise_sso == null ? {} : (var.enterprise_sso.setup == null ? {} : {
+            Iam__EnterpriseSsoSetupEnabled = "true"
+            Iam__EnterpriseSsoProfileId    = var.enterprise_sso.setup.profile_id
+            Iam__EnterpriseSsoSpaClientId  = var.enterprise_sso.setup.spa_client_id
+          }),
           var.image_uploads_enabled && var.image_storage_enabled ? {
             Images__Enabled                 = "true"
             Images__ServiceUri              = "https://${azurerm_storage_account.images[0].name}.blob.core.windows.net/"
@@ -139,10 +216,22 @@ resource "azurerm_container_app" "api" {
       }
 
       dynamic "env" {
-        for_each = var.iam == null ? {} : {
-          ConnectionStrings__Identity = "database"
-          Iam__Auth0ClientSecret      = "auth0"
-        }
+        for_each = merge(
+          var.iam == null ? {} : {
+            ConnectionStrings__Identity = "database"
+            Iam__Auth0ClientSecret      = "auth0"
+          },
+          var.managed_verification == null ? {} : {
+            Iam__VerificationAuth0ClientSecret = "verification-auth0"
+            Iam__VerificationSendGridApiKey    = "verification-sendgrid"
+          },
+          var.shared_rate_limiting == null ? {} : {
+            Iam__SharedRateLimitHashKey = "rate-limit-hash"
+          },
+          var.enterprise_sso == null ? {} : {
+            Iam__EnterpriseSsoClientSecret = "sso-auth0"
+          }
+        )
         content {
           name        = env.key
           secret_name = env.value

@@ -34,9 +34,8 @@ internal sealed class OrganizationUpdateTransaction(IdentityDbContext db, IDbCon
     public Task<bool> ManagesSharedSsoAsync(Guid organizationId, CancellationToken cancellationToken) =>
         (from manager in db.Set<OrganizationSsoConnection>().AsNoTracking()
          join other in db.Set<OrganizationSsoConnection>().AsNoTracking() on manager.SsoConnectionId equals other.SsoConnectionId
-         join organization in db.Organizations.AsNoTracking() on other.OrganizationId equals organization.Id
          where manager.OrganizationId == organizationId && manager.CanManageConnection &&
-             other.OrganizationId != organizationId && other.Status == "active" && organization.Status == "active"
+             other.OrganizationId != organizationId && other.Status == "active"
          select other.OrganizationId).AnyAsync(cancellationToken);
 
     /// <inheritdoc />

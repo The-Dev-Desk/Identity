@@ -146,7 +146,7 @@ export function SsoSetup({ api, subject, organizationId }: { api: ApiRequest; su
           <Dialog open={confirmDisable} onClose={() => { if (!pending) setConfirmDisable(false) }} aria-labelledby="disable-sso-title">
             <DialogTitle id="disable-sso-title">Disable SSO access?</DialogTitle>
             <DialogContent>
-              <DialogContentText>SSO users will lose access to this application. The app will request revocation of setup sessions, but Auth0 processes revocation asynchronously. This does not disable the Auth0 connection. Make sure a database administrator can still sign in.</DialogContentText>
+              <DialogContentText>SSO users will lose access to this organization. Other organizations using the connection are not disabled. The app will request revocation of this organization's setup sessions, but Auth0 processes revocation asynchronously. This does not disable the Auth0 connection. Make sure a database administrator can still sign in.</DialogContentText>
             </DialogContent>
             <DialogActions>
               <Button disabled={pending} onClick={() => setConfirmDisable(false)}>Cancel</Button>

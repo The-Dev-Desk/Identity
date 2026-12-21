@@ -15,6 +15,21 @@ public sealed class ImageBlobStoreTests
     private const string AzuriteImage =
         "mcr.microsoft.com/azure-storage/azurite:3.38.0@sha256:c26024d62bf4a5b88a40968afd217234c00e1fc9a4790dc6105d1ca7979f6eec";
 
+    /// <summary>Finalization receives the version returned by the image write, including an unavailable version.</summary>
+    [Theory]
+    [InlineData("2026-01-02T03:04:05.0000000Z")]
+    [InlineData(null)]
+    public async Task RecoveryFinalizesWithTheWrittenBlobVersion(string? versionId)
+    {
+        var operation = new ImageOperation(ImageOwnerKind.User, Guid.NewGuid(), Guid.NewGuid());
+        var pending = new TestPendingQueue([operation]);
+        var blobs = new ImageBlobStore(new VersionedTestContainer(versionId));
+
+        Assert.True(await new ImageRecovery(pending, blobs).ApplyAsync(operation, CancellationToken.None));
+        Assert.Empty(pending.Remaining);
+        Assert.Equal(versionId, pending.LastVersionId);
+    }
+
     /// <summary>A cleared slot remains present and rejects writes from a broken lease.</summary>
     [Fact]
     public async Task ClearedSlotFencesStaleLeasedWrites()
@@ -148,7 +163,58 @@ public sealed class ImageBlobStoreTests
         public Task<byte[]?> ReadAsync(ImageOperation operation, CancellationToken cancellationToken) =>
             Task.FromResult<byte[]?>(remaining.Contains(operation) ? [1] : null);
 
-        public Task<bool> CompleteAsync(ImageOperation operation, CancellationToken cancellationToken) =>
-            Task.FromResult(remaining.Remove(operation));
+        public string? LastVersionId { get; private set; }
+
+        public Task<bool> CompleteAsync(ImageOperation operation, string? blobVersionId, CancellationToken cancellationToken)
+        {
+            LastVersionId = blobVersionId;
+            return Task.FromResult(remaining.Remove(operation));
+        }
+    }
+
+    private sealed class VersionedTestContainer(string? versionId) : BlobContainerClient
+    {
+        public override BlobClient GetBlobClient(string blobName) => new VersionedTestBlob(versionId);
+    }
+
+    private sealed class VersionedTestBlob(string? versionId) : BlobClient
+    {
+        private int writes;
+
+        public override Task<Response<BlobContentInfo>> UploadAsync(
+            BinaryData content, BlobUploadOptions options, CancellationToken cancellationToken = default)
+        {
+            var writtenVersion = ++writes == 1 ? "initial-version" : versionId;
+            var info = BlobsModelFactory.BlobContentInfo(default, default, null, writtenVersion, null, null, 0);
+            return Task.FromResult(Response.FromValue(info, new TestResponse()));
+        }
+
+        protected override BlobLeaseClient GetBlobLeaseClientCore(string proposedLeaseId) => new TestLease();
+    }
+
+    private sealed class TestLease : BlobLeaseClient
+    {
+        public override string LeaseId => "lease";
+
+        public override Task<Response<BlobLease>> AcquireAsync(
+            TimeSpan duration, RequestConditions conditions = null!, CancellationToken cancellationToken = default) =>
+            Task.FromResult(Response.FromValue(BlobsModelFactory.BlobLease(default, default, LeaseId), new TestResponse()));
+
+        public override Task<Response<ReleasedObjectInfo>> ReleaseAsync(
+            RequestConditions conditions = null!, CancellationToken cancellationToken = default) =>
+            Task.FromResult(Response.FromValue(new ReleasedObjectInfo(default, default), new TestResponse()));
+    }
+
+    private sealed class TestResponse : Response
+    {
+        public override int Status => 201;
+        public override string ReasonPhrase => "Created";
+        public override Stream? ContentStream { get; set; }
+        public override string ClientRequestId { get; set; } = "";
+        public override void Dispose() { }
+        protected override bool ContainsHeader(string name) => false;
+        protected override IEnumerable<Azure.Core.HttpHeader> EnumerateHeaders() => [];
+        protected override bool TryGetHeader(string name, out string value) { value = ""; return false; }
+        protected override bool TryGetHeaderValues(string name, out IEnumerable<string> values) { values = []; return false; }
     }
 }

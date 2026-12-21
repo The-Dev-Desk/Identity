@@ -26,6 +26,7 @@ vi.mock('@auth0/auth0-react', () => ({
 
 beforeEach(() => {
   vi.stubEnv('VITE_MANAGED_VERIFICATION_ENABLED', 'false')
+  vi.stubEnv('VITE_BILLING_ENABLED', 'false')
   auth.isAuthenticated = false
   auth.isLoading = false
   auth.error = undefined
@@ -692,6 +693,50 @@ it('uses provider verification to register after a verification link with a stal
     expect(screen.getByText(/Subscription management is coming soon/)).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Subscriptions' }).getAttribute('aria-current')).toBe('page')
     expect(fetchMock.mock.calls.some(([input]) => String(input).includes('/subscriptions'))).toBe(false)
+  })
+
+  it('uses the opt-in local Billing route for the selected organization', async () => {
+    vi.stubEnv('VITE_BILLING_ENABLED', 'true')
+    auth.isAuthenticated = true
+    auth.user = { sub: 'test-subject', email: 'member@example.test', email_verified: true }
+    auth.getAccessTokenSilently.mockResolvedValue('access-token')
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const path = String(input)
+      if (path === '/v1/me') return Response.json({ id: 'user', ownsOrganization: true })
+      if (path === '/v1/capabilities') return Response.json({ accountDeletion: false, displayName: false })
+      if (path.startsWith('/v1/me/organizations?')) return Response.json({
+        items: [{ id: 'org', name: 'Example organization', role: 'Owner', membershipId: 'membership' }], nextCursor: null,
+      })
+      if (path === '/billing-api/v1/billing-accounts/by-organization/org') return Response.json({ id: 'account' })
+      if (path === '/billing-api/v1/billing-accounts/account/subscriptions') return Response.json({ subscriptions: [], nextCursor: null })
+      throw new Error(`Unexpected request: ${path}`)
+    })
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/subscriptions']}><App /></MemoryRouter>
+    </QueryClientProvider>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Example organization' }))
+    expect(await screen.findByText('No subscriptions on this page.')).toBeTruthy()
+    const call = fetchMock.mock.calls.find(([input]) => String(input).includes('/billing-api/v1/billing-accounts/by-organization/'))
+    const headers = call?.[1]?.headers
+    expect(headers instanceof Headers ? headers.get('Authorization') : null).toBe('Bearer access-token')
+  })
+
+  it('keeps Billing disabled in production builds even when the flag is set', async () => {
+    vi.stubEnv('DEV', false)
+    vi.stubEnv('VITE_BILLING_ENABLED', 'true')
+    auth.isAuthenticated = true
+    auth.user = { sub: 'test-subject', email: 'member@example.test', email_verified: true }
+    auth.getAccessTokenSilently.mockResolvedValue('access-token')
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      if (String(input) === '/v1/me') return Response.json({ id: 'user', ownsOrganization: false })
+      if (String(input) === '/v1/capabilities') return Response.json({ accountDeletion: false, displayName: false })
+      throw new Error('Unexpected request')
+    })
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/subscriptions']}><App /></MemoryRouter>
+    </QueryClientProvider>)
+    expect(await screen.findByText(/Subscription management is coming soon/)).toBeTruthy()
+    expect(fetchMock.mock.calls.some(([input]) => String(input).startsWith('/billing-api/'))).toBe(false)
   })
 
   it('returns an unregistered subscription visitor to account setup', async () => {

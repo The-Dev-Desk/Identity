@@ -77,19 +77,27 @@ public sealed class OrganizationHttpTests(DatabaseFixture fixture) : HttpTestBas
         using var client = CreateClient(factory);
         var ownerToken = Token(key, Guid.NewGuid().ToString("N"));
         var targetToken = Token(key, Guid.NewGuid().ToString("N"));
+        var adminToken = Token(key, Guid.NewGuid().ToString("N"));
         using var ownerResponse = await Send(client, ownerToken, "transfer-owner", "Owner org");
         using var targetResponse = await Send(client, targetToken, "transfer-target", "Target org");
+        using var adminResponse = await Send(client, adminToken, "transfer-admin", "Admin org");
         var owner = (await ownerResponse.Content.ReadFromJsonAsync<CreateOrganizationResponse>())!;
         var target = (await targetResponse.Content.ReadFromJsonAsync<CreateOrganizationResponse>())!;
+        var admin = (await adminResponse.Content.ReadFromJsonAsync<CreateOrganizationResponse>())!;
         await using var db = CreateContext();
-        db.Memberships.Add(new Membership { Id = Guid.NewGuid(), OrganizationId = owner.OrganizationId, UserId = target.UserId, RoleCode = RoleCodes.Member, IsActive = true });
+        db.Memberships.AddRange(
+            new Membership { Id = Guid.NewGuid(), OrganizationId = owner.OrganizationId, UserId = target.UserId, RoleCode = RoleCodes.Member, IsActive = true },
+            new Membership { Id = Guid.NewGuid(), OrganizationId = owner.OrganizationId, UserId = admin.UserId, RoleCode = RoleCodes.Admin, IsActive = true });
         await db.SaveChangesAsync();
         var path = $"/v1/organizations/{owner.OrganizationId:D}/ownership-transfers";
         var body = new TransferOwnershipRequest(target.UserId, "approved");
         using var mismatched = await Mutate(client, HttpMethod.Post, path, ownerToken, target.OrganizationId, "\"0\"", body);
         using var stale = await Mutate(client, HttpMethod.Post, path, ownerToken, owner.OrganizationId, "\"2\"", body);
+        using var nonOwner = await Mutate(client, HttpMethod.Post, path, adminToken, owner.OrganizationId, "\"0\"", body);
         Assert.Equal(HttpStatusCode.NotFound, mismatched.StatusCode);
         Assert.Equal(HttpStatusCode.PreconditionFailed, stale.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, nonOwner.StatusCode);
+        Assert.Equal(owner.UserId, (await db.Organizations.AsNoTracking().SingleAsync(x => x.Id == owner.OrganizationId)).OwnerUserId);
         using var transferred = await Mutate(client, HttpMethod.Post, path, ownerToken, owner.OrganizationId, "\"0\"", body);
         Assert.Equal(HttpStatusCode.OK, transferred.StatusCode);
         Assert.Equal("\"1\"", transferred.Headers.ETag!.ToString());

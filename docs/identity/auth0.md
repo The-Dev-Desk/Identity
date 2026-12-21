@@ -105,7 +105,7 @@ lifecycle and live isolation tests are complete. In particular:
 - Apply and verify the SSO database migrations before deploying this API
   version, even with both SSO flags off. Organization and membership mutation
   paths use the ticket table to queue revocation. Follow the
-  [controlled migration process](operations.md#controlled-development-migrations)
+  [controlled migration process](https://docs.thedevdesk.com/platform/identity/operations/#controlled-development-migrations)
   and do not advance the deployment baseline until the database is verified.
   The deployment workflow changes images, not application settings; verify
   the effective flags in every environment rather than assuming a deploy turns
@@ -122,7 +122,10 @@ lifecycle and live isolation tests are complete. In particular:
   customers until the rollout gates are met. Setup requires invitations, a
   configured database connection, a self-service profile, server-side
   management credentials, and an allowed SPA client. Never put management
-  credentials in frontend configuration.
+  credentials in frontend configuration. In Terraform, the optional
+  `enterprise_sso` object configures the guard and an existing versioned
+  Key Vault credential; its optional `setup` object enables hosted setup.
+  Terraform does not configure Auth0 or verify tenant isolation.
 - Disabling SSO requests revocation of tracked setup tickets. If Auth0 rejects
   the request, application access remains disabled and the administrator must
   retry; an accepted request does not prove asynchronous revocation is complete.
@@ -226,8 +229,9 @@ acknowledgements alone do not prove that earlier sessions have ended. This
 waiting period relies on the ticket and session lifetime assumptions above.
 Do not delete ticket records early or change management flags manually.
 
-Archiving the managing organization is blocked while other active organizations
-depend on it; transfer management first. Disabling the manager's SSO binding
+Archiving the managing organization is blocked while other active bindings
+depend on it, including bindings belonging to archived organizations that may
+be restored; transfer management first. Disabling the manager's SSO binding
 does not disable other organizations, and management can still be transferred
 using an authorized database-connection administrator. Reactivating a disabled
 binding is not currently supported. Keep an authorized database administrator
@@ -361,7 +365,7 @@ lookup; provider failures, ambiguous results and disabled lookup return an
 unknown status rather than claiming that an account is new. An invitation
 holder can learn whether an account exists for the invited address. The
 preparation endpoint is rate limited; monitor provider usage. The optional
-[shared SQL limiter](operations.md#shared-rate-limiting) can enforce budgets
+[shared SQL limiter](https://docs.thedevdesk.com/platform/identity/operations/#shared-rate-limiting) can enforce budgets
 across replicas, but does not replace protection at the deployment edge.
 For a Windows-hosted local API, set it and then restart the API:
 
@@ -422,7 +426,7 @@ secrets: do not log them or enable email click tracking.
    that risk and protect and monitor it accordingly. Create an active dynamic
    template with `verification_url`
    in its HTML and plain-text versions. The sample
-   [verification template](https://github.com/The-Dev-Desk/Identity/blob/main/infra/sendgrid/verification-template.html) uses
+   [verification template](https://github.com/The-Dev-Desk/identity/blob/main/infra/sendgrid/verification-template.html) uses
    a placeholder logo: replace it with your own publicly accessible HTTPS logo
    and branding. Use `{{verification_url}}` in HTML and
    `{{{verification_url}}}` in plain text. The application disables click and
@@ -507,20 +511,30 @@ dotnet user-secrets set 'Iam:ManagedVerificationEnabled' 'true' --project .\src\
 Set `VITE_MANAGED_VERIFICATION_ENABLED=true` in the ignored `web\.env.local`
 and restart both hosts. Supply the other settings listed above, including the
 correct HTTPS local SPA origin and Development-only Key Vault access described
-in the [local guide](local-development.md#configuration-reference).
+in the [local guide](https://docs.thedevdesk.com/platform/identity/local-development/#configuration-reference).
 Compose does not currently pass the managed-verification settings into the API
 container; configure a suitable container override and secret injection before
-using this flow there. Terraform does not yet wire these settings or their
-secret references; do not assume an apply enables managed verification.
+using this flow there. For Terraform-managed Container Apps, set the optional
+`managed_verification` object and provide the existing Key Vault secret names
+and versions. The API receives access to those credentials and the encryption
+key; the worker receives the encryption key only when invitation delivery is
+enabled. If both features are enabled, they must use the same encryption key.
+Terraform does not create the secrets or configure the matching SPA build,
+Auth0, SendGrid, or their templates. Verify the complete flow in the target
+environment. Production configuration requires worker maintenance to remove
+expired quota records even without invitations; verify that the worker and API
+connections target the same database and that maintenance is running and monitored.
+Changing a pinned API credential reference triggers a new API revision; keep the
+old credential valid until the new revision is healthy.
 
 ### 3. Configure the MFA policy
 
-The local Development configuration sets `Iam:TenantMfaRequired` to `false` for test-only MVP development. This allows allowed end-user clients to perform administrative actions without MFA; a stolen password can therefore be sufficient to compromise an organization. Use test accounts and data only. **MFA remains a release gate for real users and data.** The API logs a warning when enforcement is disabled.
+The local Development configuration sets `Iam:TenantMfaRequired` to `false` for test-only MVP development. This allows allowed end-user clients to perform administrative actions without MFA; a stolen password can therefore be sufficient to compromise an organization. Use test accounts and data only. **MFA remains a release gate for real users and data.** The API logs a warning in Development and refuses to start outside Development when IAM is enabled but MFA enforcement is disabled.
 
 Outside that Development configuration, enforcement defaults to `true`. `Iam:TenantMfaClaimNamespace` and `Iam:TenantMfaAllowedClients` remain required in either mode: the latter restricts protected actions to allowed, non-delegated human clients. Disabling MFA does not disable bearer validation, verified-email checks, or tenant authorization. When enforcement is enabled, configure Auth0 as follows:
 
 1. Configure Auth0's hosted MFA policy to require MFA for administrators and users exercising delegated administrative permissions. Verify supported OTP or WebAuthn enrollment and login behavior with your tenant's plan and settings.
-2. Create a **Post Login Action** using [step-up-evidence.js](https://github.com/The-Dev-Desk/Identity/blob/main/infra/auth0/step-up-evidence.js).
+2. Create a **Post Login Action** using [step-up-evidence.js](https://github.com/The-Dev-Desk/identity/blob/main/infra/auth0/step-up-evidence.js).
 3. Add these Action secrets:
 
    | Action secret | Value |

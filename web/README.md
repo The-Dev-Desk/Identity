@@ -33,7 +33,7 @@ To replace the branding:
 
 Prerequisites: Node.js 26 and npm, the Identity API running at
 `https://localhost:7225`, and the API's SQL and Auth0 configuration described
-in the [local development guide](../docs/identity/local-development.md) and
+in the [local development guide](https://the-dev-desk.github.io/platform/identity/local-development/) and
 [Auth0 guide](../docs/identity/auth0.md). IAM routes are disabled until the
 API is configured.
 
@@ -91,6 +91,55 @@ disable certificate verification. The local HTTPS address is for loopback
 development only. Deployments need HTTPS, an SPA fallback for deep links, and
 a same-origin `/v1` reverse proxy; the Vite development proxy is not a
 production server.
+
+### Local Billing experiment
+
+The Subscriptions page has an opt-in experiment for local Vite
+development. Start the Billing API separately with its documented development
+prerequisites, then set `VITE_BILLING_ENABLED=true` in the Vite process
+environment and start the web app. Vite routes `/billing-api/v1` to the local
+Billing HTTPS API, separately from Identity's `/v1` proxy. Trust the local
+development certificate; do not disable upstream certificate verification.
+
+The experiment lists organizations on which Identity reports the Owner role,
+discovers an accessible payer, and allows explicit billing-account setup and
+organization linking. It shows provider subscription statuses and invoice
+amounts in the currency's smallest unit. Missing or inaccessible accounts
+cannot be distinguished from an unavailable Billing route. Subscription and
+invoice statuses do not prove payment or access.
+
+The payment-method and cancellation actions create short-lived hosted portal
+links only after confirmation. Each request creates a new session; failure
+does not prove none was created. The links are sensitive; the UI discards them
+when the dialog closes, although the browser or Stripe may retain them. For
+now, the UI accepts only the
+standard `billing.stripe.com` HTTPS host, not custom domains. Cancellation
+concerns the entire subscription, including all billed organizations and
+modules; opening a link does not establish that it was completed.
+
+Initial test-mode Checkout supports one module for the selected organization.
+The catalog does not show prices; review them in Stripe before paying. An
+attempt's operation and purchase parameters are retained in tab-scoped session
+storage so a retry in the same tab reuses them. Do not clear that storage or
+start another purchase while the outcome is uncertain. A missing proposal or
+session does not prove that no provider session exists. If the tab is closed,
+storage is lost, or an existing proposal cannot be matched, contact an
+operator for reconciliation rather than starting a replacement. Cross-device
+recovery and replacement Checkout are not implemented. Checkout links are
+sensitive and are not intentionally saved in browser storage; opening a link
+does not establish payment or access. The optional status check reads the
+recorded session's current Stripe status, but a missing result does not prove
+there is no provider session, and a reported status does not establish
+reconciliation or access.
+
+The experiment does not grant entitlements. Billing still requires recent MFA and independently checks
+authorization; this flag does not enable or bypass MFA. Use only a dedicated
+test environment.
+
+The flag is honored only by the Vite development server, not production
+builds or preview. The deployed web proxy does not route Billing. The
+authenticated browser lifecycle, deployment routing, and the remaining
+billing UI have not been verified.
 
 ### Session restoration
 
@@ -273,7 +322,8 @@ Invitations and authorized deep links take precedence. Organization cards show
 the name, optional description, and role. Role badges use the same style on
 organization pages and in the members table. Account navigation provides
 Organizations and a **Subscriptions** placeholder; it does not yet display real
-subscription data. Inside an organization, **Home**
+subscription data by default. The opt-in local read-only experiment is described
+above. Inside an organization, **Home**
 is separate from organization administration. The left navigation offers
 **General**, **Members**, and **Activity** according to the member's
 permissions. Members and Invitations are grouped as tabs under Members. The header breadcrumb links the logo to the organization list and
@@ -306,8 +356,8 @@ WebP up to 5,000,000 bytes; the server validates and normalizes them. To bound
 decoding, the server also limits each side to 8,192 pixels and the total to
 16 million pixels for photos or 8 million pixels for logos. Images exceeding
 those safety limits must be resized before uploading. For local setup and restart instructions, see
-[local blob storage](../docs/identity/local-development.md#local-blob-storage-emulator).
-See also [image storage operations](../docs/identity/operations.md#profile-and-organization-images).
+[local blob storage](https://the-dev-desk.github.io/platform/identity/local-development/#local-blob-storage-emulator).
+See also [image storage operations](https://the-dev-desk.github.io/platform/identity/operations/#profile-and-organization-images).
 
 Both appearances use the same typography scale: 16px body text and at least
 14px for navigation, field labels, and supporting controls at the browser's
@@ -401,7 +451,7 @@ these public values as environment variables at build time; they are embedded
 in the browser bundle and are not secrets. Keep server credentials in a secret
 manager, not in frontend build arguments or source control. CI tests with
 example values; the development release uses separately configured public
-environment variables. See [deployment automation](../docs/identity/operations.md#deployment-automation).
+environment variables. See [deployment automation](https://the-dev-desk.github.io/platform/identity/operations/#deployment-automation).
 
 Organization setup uses a server-persisted attempt associated with the signed-in
 provider identity. For 30 days, an unfinished setup or a completed result is

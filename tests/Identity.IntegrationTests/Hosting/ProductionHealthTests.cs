@@ -78,6 +78,23 @@ public sealed class ProductionHealthTests
         Assert.Contains("require IAM", exception.Message);
     }
 
+    /// <summary>Verifies production IAM cannot start with tenant MFA enforcement disabled.</summary>
+    [Fact]
+    public void ProductionIamRequiresTenantMfa()
+    {
+        using var factory = CreateFactory("8081", tenantMfaRequired: false);
+        var exception = Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
+        Assert.Contains("may be disabled only in Development", exception.Message);
+    }
+
+    /// <summary>Verifies Development can start with the documented test-only MFA exception.</summary>
+    [Fact]
+    public void DevelopmentMayDisableTenantMfaForTestData()
+    {
+        using var factory = CreateFactory(null, tenantMfaRequired: false, environment: "Development");
+        using var client = factory.CreateClient();
+    }
+
     /// <summary>Verifies production cannot opt into Azure CLI credentials for invitation keys.</summary>
     [Fact]
     public void ProductionRejectsAzureCliCredentialForInvitationKeys()
@@ -107,17 +124,23 @@ public sealed class ProductionHealthTests
         Assert.Equal((int)HttpStatusCode.NotFound, liveness.Response.StatusCode);
     }
 
-    private static WebApplicationFactory<Program> CreateFactory(string? port, bool healthyDatabase = false, bool iamEnabled = true) =>
+    private static WebApplicationFactory<Program> CreateFactory(
+        string? port, bool healthyDatabase = false, bool iamEnabled = true, bool tenantMfaRequired = true,
+        string environment = "Production") =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
-            builder.UseEnvironment("Production");
+            builder.UseEnvironment(environment);
             builder.UseSetting("Iam:Enabled", iamEnabled.ToString());
+            builder.UseSetting("Iam:TenantMfaRequired", tenantMfaRequired.ToString());
             builder.UseSetting("Iam:Issuer", "https://identity.example.invalid/");
             builder.UseSetting("Iam:Audience", "https://api.example.invalid/");
             builder.UseSetting("Iam:Auth0ClientId", "client");
             builder.UseSetting("Iam:Auth0ClientSecret", "test-secret");
             builder.UseSetting("Iam:TenantMfaClaimNamespace", "https://claims.example.invalid/auth/");
             builder.UseSetting("Iam:TenantMfaAllowedClients:0", "client");
+            builder.UseSetting("Images:Enabled", "false");
+            builder.UseSetting("Iam:EnterpriseSsoEnabled", "false");
+            builder.UseSetting("Iam:EnterpriseSsoSetupEnabled", "false");
             if (iamEnabled) builder.UseSetting("Iam:TrustedProxyNetworks:0", "10.2.0.0/16");
             builder.UseSetting("ConnectionStrings:Identity", "Server=127.0.0.1,1;Database=identity;User ID=test;Connect Timeout=1;Encrypt=True;TrustServerCertificate=False");
             if (port is not null) builder.UseSetting("Health:ManagementPort", port);

@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
 $script:migrationScript = Join-Path $PSScriptRoot 'run-dev-migration.ps1'
+$confirmationScript = Join-Path $PSScriptRoot 'verify-dev-migration-confirmation.ps1'
 $image = 'ghcr.io/example/identity-migrate@sha256:' + ('a' * 64)
 
 function global:az {
@@ -39,6 +40,14 @@ function Reset-Mock {
 }
 
 try {
+    & $confirmationScript -Confirmation 'APPLY'
+    foreach ($candidate in @('apply', '', 'APPLY-WITHOUT-VERIFIED-BACKUP')) {
+        $failed = $false
+        try { & $confirmationScript -Confirmation $candidate }
+        catch { $failed = $true }
+        if (!$failed) { throw 'An invalid migration confirmation must be rejected.' }
+    }
+
     Reset-Mock
     & $script:migrationScript -ResourceGroup test -JobName test-job -Image $image
     if (!$global:migrationMock.updated -or !$global:migrationMock.started) { throw 'The migration image was not updated and started.' }

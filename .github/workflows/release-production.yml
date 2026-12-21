@@ -1,0 +1,539 @@
+name: Production release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_sha:
+        description: Main-branch commit used to build the images
+        required: true
+        type: string
+      api_image:
+        description: Immutable GHCR API image reference including sha256 digest
+        required: true
+        type: string
+      worker_image:
+        description: Immutable GHCR worker image reference including sha256 digest
+        required: true
+        type: string
+      migration_image:
+        description: Immutable GHCR migration image reference including sha256 digest
+        required: true
+        type: string
+      confirmation:
+        description: Enter APPLY only after reviewing the migration and confirming a verified restorable backup
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+  packages: read
+
+concurrency:
+  group: production-release
+  cancel-in-progress: false
+
+jobs:
+  validate-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      packages: read
+    outputs:
+      release_sha: ${{ steps.validate.outputs.release_sha }}
+    steps:
+      - name: Validate release commit and immutable source images
+        id: validate
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          API_IMAGE: ${{ inputs.api_image }}
+          WORKER_IMAGE: ${{ inputs.worker_image }}
+          MIGRATION_IMAGE: ${{ inputs.migration_image }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Production releases must be dispatched from main."
+            exit 1
+          fi
+          if [[ ! "$RELEASE_SHA" =~ ^[a-f0-9]{40}$ ]]; then
+            echo "::error::release_sha must be a full lowercase Git commit SHA."
+            exit 1
+          fi
+          if [[ "$CONFIRMATION" != "APPLY" ]]; then
+            echo "::error::Enter APPLY only after migration review and backup verification."
+            exit 1
+          fi
+          comparison="$(gh api "repos/$GITHUB_REPOSITORY/compare/${RELEASE_SHA}...main" --jq '.status')"
+          if [[ "$comparison" != "ahead" && "$comparison" != "identical" ]]; then
+            echo "::error::The release commit must be reachable from main."
+            exit 1
+          fi
+          ci_success="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=${RELEASE_SHA}&event=push&status=completed" --jq '[.workflow_runs[] | select(.head_branch == "main" and .conclusion == "success")] | length')"
+          if [[ "$ci_success" == "0" ]]; then
+            echo "::error::A successful main-branch CI run for release_sha is required."
+            exit 1
+          fi
+
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          for name in api worker migrate; do
+            variable="${name^^}_IMAGE"
+            if [[ "$name" == migrate ]]; then variable=MIGRATION_IMAGE; fi
+            image="${!variable}"
+            expected="ghcr.io/${owner}/identity-${name}"
+            if [[ ! "$image" =~ ^ghcr\.io/[a-z0-9._-]+/identity-(api|web|worker|migrate)@sha256:[a-f0-9]{64}$ || "${image%@*}" != "$expected" ]]; then
+              echo "::error::${variable} must be the immutable GHCR digest for ${expected}."
+              exit 1
+            fi
+            docker pull "$image"
+            image_revision="$(docker image inspect "$image" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')"
+            if [[ "$image_revision" != "$RELEASE_SHA" ]]; then
+              echo "::error::${variable} was not built from release_sha."
+              exit 1
+            fi
+          done
+          echo "release_sha=${RELEASE_SHA}" >> "$GITHUB_OUTPUT"
+
+  build-production-web:
+    needs: validate-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production-build
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.publish.outputs.image }}
+    steps:
+      - name: Verify build environment protection and configuration
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VITE_AUTH0_DOMAIN: ${{ vars.VITE_AUTH0_DOMAIN }}
+          VITE_AUTH0_CLIENT_ID: ${{ vars.VITE_AUTH0_CLIENT_ID }}
+          VITE_AUTH0_AUDIENCE: ${{ vars.VITE_AUTH0_AUDIENCE }}
+          VITE_MANAGED_VERIFICATION_ENABLED: ${{ vars.VITE_MANAGED_VERIFICATION_ENABLED }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          environment="$(gh api "repos/$GITHUB_REPOSITORY/environments/production-build")"
+          if ! jq -e '.deployment_branch_policy.protected_branches == true and
+            any(.protection_rules[]; .type == "required_reviewers" and .prevent_self_review == true and (.reviewers | length) > 0)' <<< "$environment" >/dev/null; then
+            echo "::error::production-build must restrict deployments to protected branches and require a non-self approval."
+            exit 1
+          fi
+          for name in VITE_AUTH0_DOMAIN VITE_AUTH0_CLIENT_ID VITE_AUTH0_AUDIENCE; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing production-build variable: $name"
+              exit 1
+            fi
+          done
+          if [[ "$VITE_MANAGED_VERIFICATION_ENABLED" != "true" && "$VITE_MANAGED_VERIFICATION_ENABLED" != "false" ]]; then
+            echo "::error::VITE_MANAGED_VERIFICATION_ENABLED must be true or false."
+            exit 1
+          fi
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          ref: ${{ needs.validate-release.outputs.release_sha }}
+          persist-credentials: false
+      - name: Build production-configured web image
+        env:
+          RELEASE_SHA: ${{ needs.validate-release.outputs.release_sha }}
+          VITE_AUTH0_DOMAIN: ${{ vars.VITE_AUTH0_DOMAIN }}
+          VITE_AUTH0_CLIENT_ID: ${{ vars.VITE_AUTH0_CLIENT_ID }}
+          VITE_AUTH0_AUDIENCE: ${{ vars.VITE_AUTH0_AUDIENCE }}
+          VITE_MANAGED_VERIFICATION_ENABLED: ${{ vars.VITE_MANAGED_VERIFICATION_ENABLED }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          docker build --pull --no-cache --file web/Dockerfile --tag identity-web-production:release \
+            --label "org.opencontainers.image.revision=$RELEASE_SHA" \
+            --build-arg VITE_AUTH0_DOMAIN --build-arg VITE_AUTH0_CLIENT_ID \
+            --build-arg VITE_AUTH0_AUDIENCE --build-arg VITE_MANAGED_VERIFICATION_ENABLED .
+      - name: Scan production web image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: identity-web-production:release
+          version: v0.76.1
+          severity: HIGH,CRITICAL
+          ignore-unfixed: 'true'
+          exit-code: '1'
+      - name: Publish scanned production web image
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/identity-web-production"
+          tag="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker tag identity-web-production:release "${image}:${tag}"
+          output="$(docker push "${image}:${tag}")"
+          printf '%s\n' "$output"
+          digest="$(printf '%s\n' "$output" | awk -v tag="${tag}:" '$1 == tag && $2 == "digest:" && $4 == "size:" && NF == 5 && $5 ~ /^[0-9]+$/ { print $3 }')"
+          if [[ ! "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo "::error::Registry did not return a valid production web image digest."
+            exit 1
+          fi
+          echo "image=${image}@${digest}" >> "$GITHUB_OUTPUT"
+
+  migrate-production:
+    needs: [validate-release, build-production-web]
+    runs-on: [self-hosted, linux, identity-production-network]
+    timeout-minutes: 60
+    environment: production-migration
+    outputs:
+      acr_name: ${{ steps.promote.outputs.acr_name }}
+      acr_login_server: ${{ steps.promote.outputs.acr_login_server }}
+    permissions:
+      actions: read
+      contents: read
+      packages: read
+      id-token: write
+    env:
+      RELEASE_SHA: ${{ needs.validate-release.outputs.release_sha }}
+      SOURCE_IMAGE: ${{ inputs.migration_image }}
+      CONFIRMATION: ${{ inputs.confirmation }}
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_MIGRATION_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      RESOURCE_GROUP: ${{ vars.PRODUCTION_MIGRATION_RESOURCE_GROUP }}
+      ACR_NAME: ${{ vars.PRODUCTION_ACR_NAME }}
+      ACR_LOGIN_SERVER: ${{ vars.PRODUCTION_ACR_LOGIN_SERVER }}
+      MIGRATION_JOB_NAME: ${{ vars.PRODUCTION_MIGRATION_JOB_NAME }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Require migration environment approval and explicit target values
+        shell: pwsh
+        run: |
+          if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
+            throw 'The production runner must provide GitHub CLI for environment-protection verification.'
+          }
+          foreach ($name in @(
+            'AZURE_CLIENT_ID', 'AZURE_TENANT_ID', 'AZURE_SUBSCRIPTION_ID',
+            'RESOURCE_GROUP', 'ACR_NAME', 'ACR_LOGIN_SERVER', 'MIGRATION_JOB_NAME'
+          )) {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
+              throw "Missing production-migration environment value or secret: $name"
+            }
+          }
+          if ($env:ACR_LOGIN_SERVER -match '[/ :]') {
+            throw 'PRODUCTION_ACR_LOGIN_SERVER must be a hostname without scheme, path, or port.'
+          }
+          if ($env:RESOURCE_GROUP -notmatch '^[A-Za-z0-9_.()-]{1,90}$' -or
+              $env:MIGRATION_JOB_NAME -notmatch '^[A-Za-z0-9-]{1,32}$') {
+            throw 'Production migration resource names have an invalid format.'
+          }
+          $environmentJson = gh api "repos/$env:GITHUB_REPOSITORY/environments/production-migration"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not verify production-migration environment protection.' }
+          $environment = ConvertFrom-Json -InputObject ($environmentJson -join "`n")
+          $reviewers = @($environment.protection_rules | Where-Object {
+            $_.type -eq 'required_reviewers' -and $_.prevent_self_review -eq $true -and @($_.reviewers).Count -gt 0
+          })
+          if ($reviewers.Count -eq 0 -or $environment.deployment_branch_policy.protected_branches -ne $true) {
+            throw 'production-migration must restrict deployments to protected branches and require a non-self approval.'
+          }
+      - name: Authenticate to Azure
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
+        with:
+          client-id: ${{ secrets.AZURE_MIGRATION_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Promote migration image without changing its digest
+        id: promote
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($tool in @('az', 'docker', 'gh')) {
+            if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "Required production runner tool is missing: $tool" }
+          }
+          $actualLoginServer = az acr show --name $env:ACR_NAME --query loginServer --output tsv
+          if ($LASTEXITCODE -ne 0 -or $actualLoginServer.Trim() -ine $env:ACR_LOGIN_SERVER.Trim()) {
+            throw 'Configured ACR name and login server do not identify the same registry.'
+          }
+          $env:GH_TOKEN | docker login ghcr.io --username $env:GITHUB_ACTOR --password-stdin
+          if ($LASTEXITCODE -ne 0) { throw 'GHCR authentication failed.' }
+          az acr login --name $env:ACR_NAME
+          if ($LASTEXITCODE -ne 0) { throw 'Authentication to the configured production ACR failed.' }
+          if ($env:SOURCE_IMAGE -notmatch '^ghcr\.io/[a-z0-9._-]+/identity-migrate@sha256:([a-f0-9]{64})$') {
+            throw 'The migration source must be an immutable GHCR digest.'
+          }
+          $sourceDigest = 'sha256:{0}' -f $Matches[1]
+          $tag = '{0}-{1}' -f $env:RELEASE_SHA, $sourceDigest.Substring(7, 12)
+          $targetTag = '{0}/identity-migrate:{1}' -f $env:ACR_LOGIN_SERVER.Trim(), $tag
+          docker pull $env:SOURCE_IMAGE
+          if ($LASTEXITCODE -ne 0) { throw 'Could not pull the approved migration digest.' }
+          $existingDigest = az acr repository show --name $env:ACR_NAME --image "identity-migrate:$tag" --query digest --output tsv 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            if ($existingDigest.Trim() -cne $sourceDigest) { throw 'The immutable promotion tag already points to a different digest.' }
+          }
+          else {
+            docker tag $env:SOURCE_IMAGE $targetTag
+            if ($LASTEXITCODE -ne 0) { throw 'Could not tag the approved migration image for promotion.' }
+            docker push $targetTag
+            if ($LASTEXITCODE -ne 0) { throw 'Could not push the migration image to the configured production ACR.' }
+          }
+          $promotedDigest = az acr repository show --name $env:ACR_NAME --image "identity-migrate:$tag" --query digest --output tsv
+          if ($LASTEXITCODE -ne 0 -or $promotedDigest.Trim() -cne $sourceDigest) {
+            throw 'Production ACR did not preserve the source migration digest; refusing to run it.'
+          }
+          $image = '{0}/identity-migrate@{1}' -f $env:ACR_LOGIN_SERVER.Trim(), $sourceDigest
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "image=$image"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "acr_name=$env:ACR_NAME"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "acr_login_server=$($env:ACR_LOGIN_SERVER.Trim())"
+      - name: Verify and run the approved production migration
+        shell: pwsh
+        env:
+          IMAGE: ${{ steps.promote.outputs.image }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:CONFIRMATION -cne 'APPLY') { throw 'Migration confirmation must be APPLY.' }
+          $arguments = @('--resource-group', $env:RESOURCE_GROUP, '--name', $env:MIGRATION_JOB_NAME)
+          $query = '{trigger:properties.configuration.triggerType,parallelism:properties.configuration.manualTriggerConfig.parallelism,completions:properties.configuration.manualTriggerConfig.replicaCompletionCount,retries:properties.configuration.replicaRetryLimit,containers:properties.template.containers[].{name:name,image:image,command:command,args:args},init:properties.template.initContainers}'
+          $jobJson = az containerapp job show @arguments --query $query --output json
+          if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the explicitly configured production migration job.' }
+          $job = ConvertFrom-Json -InputObject ($jobJson -join "`n")
+          if ($job.trigger -ne 'Manual' -or $job.parallelism -ne 1 -or $job.completions -ne 1 -or $job.retries -ne 0 -or
+              @($job.containers).Count -ne 1 -or $job.containers[0].name -cne 'migrate' -or
+              @($job.init | Where-Object { $_ }).Count -ne 0 -or
+              @($job.containers[0].command | Where-Object { $_ }).Count -ne 0 -or
+              @($job.containers[0].args | Where-Object { $_ }).Count -ne 0) {
+            throw 'The production migration job must be manual, single-replica, without retries or command overrides.'
+          }
+          $statusesJson = az containerapp job execution list @arguments --query '[].properties.status' --output json
+          if ($LASTEXITCODE -ne 0) { throw 'Could not inspect existing production migration executions.' }
+          $statuses = @()
+          if (-not [string]::IsNullOrWhiteSpace(($statusesJson -join ''))) {
+            $statuses = @(ConvertFrom-Json -InputObject ($statusesJson -join "`n"))
+          }
+          if (@($statuses | Where-Object { $_ -notin @('Succeeded', 'Failed', 'Stopped') }).Count -ne 0) {
+            throw 'A production migration execution may still be active; inspect it before proceeding.'
+          }
+          if ($job.containers[0].image -cne $env:IMAGE) {
+            az containerapp job update @arguments --container-name migrate --image $env:IMAGE --output none
+            if ($LASTEXITCODE -ne 0) { throw 'Could not select the immutable promoted migration image.' }
+            $jobJson = az containerapp job show @arguments --query $query --output json
+            if ($LASTEXITCODE -ne 0) { throw 'Could not verify the selected migration image.' }
+            $job = ConvertFrom-Json -InputObject ($jobJson -join "`n")
+            if ($job.containers[0].image -cne $env:IMAGE) { throw 'Azure did not confirm the requested migration image.' }
+          }
+          $execution = az containerapp job start @arguments --query name --output tsv
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($execution)) {
+            throw 'Azure did not return a migration execution name; inspect the job before retrying.'
+          }
+          $deadline = [DateTime]::UtcNow.AddMinutes(40)
+          do {
+            $status = az containerapp job execution show @arguments --job-execution-name $execution --query properties.status --output tsv
+            if ($LASTEXITCODE -ne 0) { throw "Could not read migration execution $execution status." }
+            if ($status -eq 'Succeeded') {
+              Write-Output "Migration execution $execution succeeded. Verify the database before approving deployment."
+              exit 0
+            }
+            if ($status -in @('Failed', 'Stopped')) { throw "Migration execution $execution ended with status $status; inspect it before retrying." }
+            Start-Sleep -Seconds 10
+          } while ([DateTime]::UtcNow -lt $deadline)
+          throw "Migration execution $execution did not complete in time; inspect it before retrying."
+
+  deploy-production:
+    needs: [validate-release, build-production-web, migrate-production]
+    runs-on: [self-hosted, linux, identity-production-network]
+    timeout-minutes: 60
+    environment: production-deployment
+    permissions:
+      actions: read
+      contents: read
+      packages: read
+      id-token: write
+    env:
+      RELEASE_SHA: ${{ needs.validate-release.outputs.release_sha }}
+      API_SOURCE_IMAGE: ${{ inputs.api_image }}
+      WEB_SOURCE_IMAGE: ${{ needs.build-production-web.outputs.image }}
+      WORKER_SOURCE_IMAGE: ${{ inputs.worker_image }}
+      MIGRATED_ACR_NAME: ${{ needs.migrate-production.outputs.acr_name }}
+      MIGRATED_ACR_LOGIN_SERVER: ${{ needs.migrate-production.outputs.acr_login_server }}
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_DEPLOYMENT_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      RESOURCE_GROUP: ${{ vars.PRODUCTION_APP_RESOURCE_GROUP }}
+      ACR_NAME: ${{ vars.PRODUCTION_ACR_NAME }}
+      ACR_LOGIN_SERVER: ${{ vars.PRODUCTION_ACR_LOGIN_SERVER }}
+      API_APP_NAME: ${{ vars.PRODUCTION_API_APP_NAME }}
+      WEB_APP_NAME: ${{ vars.PRODUCTION_WEB_APP_NAME }}
+      WORKER_APP_NAME: ${{ vars.PRODUCTION_WORKER_APP_NAME }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Require deployment environment approval and explicit target values
+        shell: pwsh
+        run: |
+          if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
+            throw 'The production runner must provide GitHub CLI for environment-protection verification.'
+          }
+          foreach ($name in @(
+            'AZURE_CLIENT_ID', 'AZURE_TENANT_ID', 'AZURE_SUBSCRIPTION_ID',
+            'RESOURCE_GROUP', 'ACR_NAME', 'ACR_LOGIN_SERVER',
+            'API_APP_NAME', 'WEB_APP_NAME', 'WORKER_APP_NAME',
+            'MIGRATED_ACR_NAME', 'MIGRATED_ACR_LOGIN_SERVER'
+          )) {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
+              throw "Missing production-deployment environment value or secret: $name"
+            }
+          }
+          if ($env:ACR_LOGIN_SERVER -match '[/ :]') {
+            throw 'PRODUCTION_ACR_LOGIN_SERVER must be a hostname without scheme, path, or port.'
+          }
+          if ($env:ACR_NAME -cne $env:MIGRATED_ACR_NAME -or
+              $env:ACR_LOGIN_SERVER.Trim() -ine $env:MIGRATED_ACR_LOGIN_SERVER.Trim()) {
+            throw 'Production migration and deployment environments must target the same ACR.'
+          }
+          if ($env:RESOURCE_GROUP -notmatch '^[A-Za-z0-9_.()-]{1,90}$') {
+            throw 'PRODUCTION_APP_RESOURCE_GROUP has an invalid format.'
+          }
+          foreach ($name in @('API_APP_NAME', 'WEB_APP_NAME', 'WORKER_APP_NAME')) {
+            if ([Environment]::GetEnvironmentVariable($name) -notmatch '^[A-Za-z0-9-]{1,32}$') {
+              throw "Production app name has an invalid format: $name"
+            }
+          }
+          $appNames = @($env:API_APP_NAME, $env:WEB_APP_NAME, $env:WORKER_APP_NAME)
+          if (@($appNames | Select-Object -Unique).Count -ne 3) {
+            throw 'Production API, web, and worker app names must be distinct.'
+          }
+          $environmentJson = gh api "repos/$env:GITHUB_REPOSITORY/environments/production-deployment"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not verify production-deployment environment protection.' }
+          $environment = ConvertFrom-Json -InputObject ($environmentJson -join "`n")
+          $reviewers = @($environment.protection_rules | Where-Object {
+            $_.type -eq 'required_reviewers' -and $_.prevent_self_review -eq $true -and @($_.reviewers).Count -gt 0
+          })
+          if ($reviewers.Count -eq 0 -or $environment.deployment_branch_policy.protected_branches -ne $true) {
+            throw 'production-deployment must restrict deployments to protected branches and require a non-self approval.'
+          }
+      - name: Authenticate to Azure
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
+        with:
+          client-id: ${{ secrets.AZURE_DEPLOYMENT_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Promote API, web, and worker images without changing their digests
+        id: promote
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($tool in @('az', 'docker', 'gh')) {
+            if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "Required production runner tool is missing: $tool" }
+          }
+          $actualLoginServer = az acr show --name $env:ACR_NAME --query loginServer --output tsv
+          if ($LASTEXITCODE -ne 0 -or $actualLoginServer.Trim() -ine $env:ACR_LOGIN_SERVER.Trim()) {
+            throw 'Configured ACR name and login server do not identify the same registry.'
+          }
+          $env:GH_TOKEN | docker login ghcr.io --username $env:GITHUB_ACTOR --password-stdin
+          if ($LASTEXITCODE -ne 0) { throw 'GHCR authentication failed.' }
+          az acr login --name $env:ACR_NAME
+          if ($LASTEXITCODE -ne 0) { throw 'Authentication to the configured production ACR failed.' }
+          function Publish-DigestImage {
+            param([string]$SourceImage, [string]$Repository, [string]$OutputName)
+            if ($SourceImage -notmatch '^ghcr\.io/[a-z0-9._-]+/identity-(api|web-production|worker)@sha256:([a-f0-9]{64})$') {
+              throw "$OutputName source must be an immutable GHCR digest."
+            }
+            $sourceDigest = 'sha256:{0}' -f $Matches[2]
+            $tag = '{0}-{1}' -f $env:RELEASE_SHA, $sourceDigest.Substring(7, 12)
+            $targetTag = '{0}/{1}:{2}' -f $env:ACR_LOGIN_SERVER.Trim(), $Repository, $tag
+            docker pull $SourceImage
+            if ($LASTEXITCODE -ne 0) { throw "Could not pull the approved $OutputName digest." }
+            $existingDigest = az acr repository show --name $env:ACR_NAME --image "${Repository}:$tag" --query digest --output tsv 2>$null
+            if ($LASTEXITCODE -eq 0) {
+              if ($existingDigest.Trim() -cne $sourceDigest) { throw "The immutable promotion tag for $OutputName already points to a different digest." }
+            }
+            else {
+              docker tag $SourceImage $targetTag
+              if ($LASTEXITCODE -ne 0) { throw "Could not tag the $OutputName image for promotion." }
+              docker push $targetTag
+              if ($LASTEXITCODE -ne 0) { throw "Could not push $OutputName to the configured production ACR." }
+            }
+            $promotedDigest = az acr repository show --name $env:ACR_NAME --image "${Repository}:$tag" --query digest --output tsv
+            if ($LASTEXITCODE -ne 0 -or $promotedDigest.Trim() -cne $sourceDigest) {
+              throw "Production ACR did not preserve the $OutputName source digest."
+            }
+            $image = '{0}/{1}@{2}' -f $env:ACR_LOGIN_SERVER.Trim(), $Repository, $sourceDigest
+            Add-Content -Path $env:GITHUB_OUTPUT -Value "${OutputName}=$image"
+          }
+          Publish-DigestImage -SourceImage $env:API_SOURCE_IMAGE -Repository 'identity-api' -OutputName 'api_image'
+          Publish-DigestImage -SourceImage $env:WEB_SOURCE_IMAGE -Repository 'identity-web' -OutputName 'web_image'
+          Publish-DigestImage -SourceImage $env:WORKER_SOURCE_IMAGE -Repository 'identity-worker' -OutputName 'worker_image'
+      - name: Verify all production apps before changing any image
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $targets = @(
+            @{ Name = $env:API_APP_NAME; Container = 'api' },
+            @{ Name = $env:WEB_APP_NAME; Container = 'web' },
+            @{ Name = $env:WORKER_APP_NAME; Container = 'worker' }
+          )
+          $query = '{mode:properties.configuration.activeRevisionsMode,containers:properties.template.containers[].{name:name,image:image},latest:properties.latestRevisionName,ready:properties.latestReadyRevisionName,provisioning:properties.provisioningState}'
+          foreach ($target in $targets) {
+            $appJson = az containerapp show --resource-group $env:RESOURCE_GROUP --name $target.Name --query $query --output json
+            if ($LASTEXITCODE -ne 0) { throw "Could not inspect configured production app $($target.Name)." }
+            $app = ConvertFrom-Json -InputObject ($appJson -join "`n")
+            if ($app.mode -ne 'Single' -or $app.provisioning -ne 'Succeeded' -or
+                @($app.containers).Count -ne 1 -or $app.containers[0].name -cne $target.Container -or
+                $app.containers[0].image -notmatch ('^{0}/identity-{1}@sha256:[a-f0-9]{{64}}$' -f [regex]::Escape($env:ACR_LOGIN_SERVER.Trim()), $target.Container) -or
+                [string]::IsNullOrWhiteSpace($app.latest) -or $app.ready -cne $app.latest) {
+              throw "Production app $($target.Name) must be a healthy, provisioned, single-revision app with one digest-pinned container from the configured ACR."
+            }
+            $revisionJson = az containerapp revision show --resource-group $env:RESOURCE_GROUP --name $target.Name --revision $app.latest --query '{active:properties.active,health:properties.healthState,traffic:properties.trafficWeight}' --output json
+            if ($LASTEXITCODE -ne 0) { throw "Could not inspect current revision for $($target.Name)." }
+            $revision = ConvertFrom-Json -InputObject ($revisionJson -join "`n")
+            if (-not $revision.active -or $revision.health -ne 'Healthy' -or
+                ($target.Container -ne 'worker' -and $revision.traffic -ne 100)) {
+              throw "Current production revision for $($target.Name) is not healthy and receiving all traffic."
+            }
+          }
+      - name: Deploy API, worker, then web and verify each revision
+        shell: pwsh
+        env:
+          API_IMAGE: ${{ steps.promote.outputs.api_image }}
+          WEB_IMAGE: ${{ steps.promote.outputs.web_image }}
+          WORKER_IMAGE: ${{ steps.promote.outputs.worker_image }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $targets = @(
+            @{ Name = $env:API_APP_NAME; Container = 'api'; Image = $env:API_IMAGE },
+            @{ Name = $env:WORKER_APP_NAME; Container = 'worker'; Image = $env:WORKER_IMAGE },
+            @{ Name = $env:WEB_APP_NAME; Container = 'web'; Image = $env:WEB_IMAGE }
+          )
+          foreach ($target in $targets) {
+            az containerapp update --resource-group $env:RESOURCE_GROUP --name $target.Name --image $target.Image --no-wait --output none
+            if ($LASTEXITCODE -ne 0) { throw "Azure rejected the $($target.Container) image update; stop and inspect before continuing." }
+            $deadline = [DateTime]::UtcNow.AddMinutes(10)
+            $healthy = $false
+            do {
+              $query = '{containers:properties.template.containers[].{name:name,image:image},latest:properties.latestRevisionName,ready:properties.latestReadyRevisionName,provisioning:properties.provisioningState}'
+              $appJson = az containerapp show --resource-group $env:RESOURCE_GROUP --name $target.Name --query $query --output json
+              if ($LASTEXITCODE -ne 0) { throw "Could not inspect $($target.Container) deployment status." }
+              $app = ConvertFrom-Json -InputObject ($appJson -join "`n")
+              if ($app.provisioning -in @('Failed', 'Canceled')) { throw "Azure reported $($target.Container) provisioning state: $($app.provisioning)." }
+              if (@($app.containers).Count -eq 1 -and $app.containers[0].name -ceq $target.Container -and
+                  $app.containers[0].image -ceq $target.Image -and $app.provisioning -eq 'Succeeded' -and
+                  $app.latest -and $app.ready -ceq $app.latest) {
+                $revisionJson = az containerapp revision show --resource-group $env:RESOURCE_GROUP --name $target.Name --revision $app.latest --query '{active:properties.active,health:properties.healthState,traffic:properties.trafficWeight}' --output json
+                if ($LASTEXITCODE -ne 0) { throw "Could not inspect the new $($target.Container) revision." }
+                $revision = ConvertFrom-Json -InputObject ($revisionJson -join "`n")
+                if ($revision.active -and $revision.health -eq 'Healthy' -and
+                    ($target.Container -eq 'worker' -or $revision.traffic -eq 100)) {
+                  Write-Output "$($target.Container) revision $($app.latest) is healthy."
+                  $healthy = $true
+                  break
+                }
+              }
+              Start-Sleep -Seconds 5
+            } while ([DateTime]::UtcNow -lt $deadline)
+            if (-not $healthy) {
+              throw "Azure did not confirm the requested $($target.Container) digest, health, and traffic within 10 minutes. No automatic rollback was attempted."
+            }
+          }

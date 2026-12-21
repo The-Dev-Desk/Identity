@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, createApi } from './api'
+import { ApiError, createApi, createBillingApi } from './api'
 
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
 
@@ -18,6 +18,18 @@ describe('API client', () => {
     expect(options?.credentials).toBe('omit')
     expect(options?.redirect).toBe('error')
     expect(options?.body).toBe('{"email":"person@example.test"}')
+  })
+
+  it('sends Billing requests through the dedicated same-origin route', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }))
+    await createBillingApi(async () => 'access-token')('/billing-accounts/example')
+    const [url, options] = fetchMock.mock.calls[0]
+    expect(url).toBe('/billing-api/v1/billing-accounts/example')
+    const headers = options?.headers
+    expect(headers instanceof Headers ? headers.get('Authorization') : null).toBe('Bearer access-token')
+    expect(options?.credentials).toBe('omit')
+    expect(options?.cache).toBe('no-store')
+    expect(options?.redirect).toBe('error')
   })
 
   it('retains the problem type for MFA and verification errors', async () => {

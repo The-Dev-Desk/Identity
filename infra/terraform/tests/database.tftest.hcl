@@ -48,6 +48,11 @@ mock_provider "azurerm" {
       id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.Storage/storageAccounts/exampleimages/blobServices/default/containers/images"
     }
   }
+  mock_resource "azurerm_consumption_budget_resource_group" {
+    defaults = {
+      id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example-rg/providers/Microsoft.Consumption/budgets/example-prod-monthly-budget"
+    }
+  }
 }
 mock_provider "azapi" {}
 
@@ -67,6 +72,11 @@ variables {
   }
   database_admin_name      = "example-admin"
   database_admin_object_id = "00000000-0000-0000-0000-000000000001"
+  cost_budget = {
+    amount         = 500
+    start_date     = format("%s-01T00:00:00Z", formatdate("YYYY-MM", timestamp()))
+    contact_emails = ["mvp-alerts@example.invalid"]
+  }
 }
 
 run "development_database_uses_free_limit" {
@@ -123,6 +133,298 @@ run "image_storage_is_private_and_scoped" {
       azurerm_role_assignment.image_storage_api[0].role_definition_name == "Storage Blob Data Contributor"
     )
     error_message = "Image storage must require TLS and Entra authentication, disallow public blobs, and scope the API role to its container."
+  }
+
+  assert {
+    condition = (
+      !azurerm_storage_account.images[0].blob_properties[0].versioning_enabled &&
+      !azurerm_storage_account.images[0].blob_properties[0].change_feed_enabled &&
+      length(azurerm_storage_account.images[0].blob_properties[0].restore_policy) == 0
+    )
+    error_message = "Blob point-in-time restore must remain opt-in."
+  }
+}
+
+run "image_blob_recovery_is_opt_in" {
+  command = plan
+
+  variables {
+    environment                              = "development"
+    image_storage_enabled                    = true
+    image_blob_point_in_time_restore_enabled = true
+  }
+
+  assert {
+    condition = (
+      azurerm_storage_account.images[0].account_kind == "StorageV2" &&
+      azurerm_storage_account.images[0].account_tier == "Standard" &&
+      azurerm_storage_account.images[0].blob_properties[0].versioning_enabled &&
+      azurerm_storage_account.images[0].blob_properties[0].change_feed_enabled &&
+      azurerm_storage_account.images[0].blob_properties[0].change_feed_retention_in_days == 7 &&
+      azurerm_storage_account.images[0].blob_properties[0].delete_retention_policy[0].days == 7 &&
+      azurerm_storage_account.images[0].blob_properties[0].container_delete_retention_policy[0].days == 7 &&
+      azurerm_storage_account.images[0].blob_properties[0].restore_policy[0].days == 6
+    )
+    error_message = "Blob recovery requires versioning, change feed, and compatible soft-delete and restore retention."
+  }
+}
+
+run "image_blob_recovery_requires_storage" {
+  command = plan
+
+  variables {
+    environment                              = "development"
+    image_blob_point_in_time_restore_enabled = true
+  }
+
+  expect_failures = [var.image_blob_point_in_time_restore_enabled]
+}
+
+run "deletion_evidence_is_disabled_by_default" {
+  command = plan
+
+  variables {
+    environment = "production"
+  }
+
+  assert {
+    condition = (
+      length(azurerm_storage_container.deletion_evidence) == 0 &&
+      length(azurerm_storage_container_immutability_policy.deletion_evidence) == 0 &&
+      length(azurerm_storage_container.deletion_control) == 0 &&
+      length(azurerm_storage_container_immutability_policy.deletion_control) == 0 &&
+      length(azurerm_storage_container.deletion_provider_responses) == 0 &&
+      length(azurerm_storage_container_immutability_policy.deletion_provider_responses) == 0 &&
+      length(azurerm_role_assignment.deletion_evidence_api) == 0 &&
+      length(azurerm_role_assignment.deletion_evidence_worker) == 0 &&
+      length(azurerm_role_assignment.deletion_evidence_operator) == 0 &&
+      length(azurerm_role_assignment.deletion_control_api) == 0 &&
+      length(azurerm_role_assignment.deletion_control_worker) == 0 &&
+      length(azurerm_role_assignment.deletion_control_operator) == 0 &&
+      length(azurerm_role_assignment.deletion_provider_responses_api) == 0 &&
+      length(azurerm_role_assignment.deletion_provider_responses_worker) == 0 &&
+      length(azurerm_role_assignment.deletion_provider_responses_operator) == 0 &&
+      length(azurerm_monitor_activity_log_alert.evidence_legal_hold) == 0
+    )
+    error_message = "Deletion evidence must not add storage or permissions unless explicitly enabled."
+  }
+}
+
+run "deletion_evidence_requires_complete_setup" {
+  command = plan
+
+  variables {
+    environment                      = "development"
+    deletion_evidence_enabled        = true
+    image_storage_enabled            = true
+    deletion_evidence_retention_days = 365
+  }
+
+  expect_failures = [var.deletion_evidence_enabled]
+}
+
+run "deletion_evidence_uses_locked_storage_and_operator_access" {
+  command = plan
+
+  override_resource {
+    target          = azurerm_storage_container.deletion_evidence[0]
+    override_during = plan
+    values = {
+      id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.Storage/storageAccounts/exampleimages/blobServices/default/containers/deletion-evidence"
+    }
+  }
+
+  override_resource {
+    target          = azurerm_storage_container.deletion_control[0]
+    override_during = plan
+    values = {
+      id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.Storage/storageAccounts/exampleimages/blobServices/default/containers/deletion-control"
+    }
+  }
+
+  override_resource {
+    target          = azurerm_storage_container.deletion_provider_responses[0]
+    override_during = plan
+    values = {
+      id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.Storage/storageAccounts/exampleimages/blobServices/default/containers/deletion-provider-responses"
+    }
+  }
+
+  variables {
+    environment                          = "development"
+    image_storage_enabled                = true
+    deletion_evidence_enabled            = true
+    deletion_evidence_retention_days     = 365
+    deletion_evidence_operator_object_id = "00000000-0000-0000-0000-000000000099"
+    iam = {
+      issuer                  = "https://example.auth0.com/"
+      audience                = "example-api"
+      auth0_client_id         = "example-client"
+      mfa_claim_namespace     = "https://example.invalid/claims/"
+      allowed_client_ids      = ["example-client"]
+      trusted_proxy_network   = "10.0.0.0/8"
+      mfa_required            = true
+      database_secret_name    = "api-db"
+      database_secret_version = "11111111111111111111111111111111"
+      auth0_secret_name       = "api-auth"
+      auth0_secret_version    = "22222222222222222222222222222222"
+    }
+    worker = {
+      database_secret_name    = "worker-db"
+      database_secret_version = "33333333333333333333333333333333"
+      monitoring_enabled      = true
+    }
+    operations_alert = {
+      action_group_id       = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.Insights/actionGroups/example-ops"
+      health_window_minutes = 15
+      backlog_age_seconds   = 300
+      failure_threshold     = 1
+    }
+    development_registry = {
+      server                  = "ghcr.io"
+      username                = "example"
+      password_secret_name    = "registry-password"
+      password_secret_version = "44444444444444444444444444444444"
+    }
+    app_images = {
+      api       = "ghcr.io/example/api@sha256:${join("", [for _ in range(64) : "a"])}"
+      web       = "ghcr.io/example/web@sha256:${join("", [for _ in range(64) : "b"])}"
+      worker    = "ghcr.io/example/worker@sha256:${join("", [for _ in range(64) : "c"])}"
+      migration = "ghcr.io/example/migration@sha256:${join("", [for _ in range(64) : "d"])}"
+    }
+  }
+
+  assert {
+    condition = (
+      azurerm_storage_container.deletion_evidence[0].name == "deletion-evidence" &&
+      azurerm_storage_container.deletion_evidence[0].container_access_type == "private" &&
+      azurerm_storage_container_immutability_policy.deletion_evidence[0].locked &&
+      azurerm_storage_container_immutability_policy.deletion_evidence[0].immutability_period_in_days == 365 &&
+      azurerm_storage_container_immutability_policy.deletion_evidence[0].protected_append_writes_enabled &&
+      azurerm_storage_container.deletion_control[0].name == "deletion-control" &&
+      azurerm_storage_container.deletion_control[0].container_access_type == "private" &&
+      azurerm_storage_container.deletion_control[0].id != azurerm_storage_container.deletion_evidence[0].id &&
+      azurerm_storage_container_immutability_policy.deletion_control[0].locked &&
+      azurerm_storage_container_immutability_policy.deletion_control[0].immutability_period_in_days == 365 &&
+      azurerm_storage_container_immutability_policy.deletion_control[0].protected_append_writes_enabled &&
+      azurerm_role_assignment.deletion_control_api[0].scope == azurerm_storage_container.deletion_control[0].id &&
+      azurerm_role_assignment.deletion_control_api[0].role_definition_name == "Storage Blob Data Reader" &&
+      azurerm_role_assignment.deletion_control_worker[0].scope == azurerm_storage_container.deletion_control[0].id &&
+      azurerm_role_assignment.deletion_control_worker[0].role_definition_name == "Storage Blob Data Reader" &&
+      azurerm_role_assignment.deletion_control_operator[0].scope == azurerm_storage_container.deletion_control[0].id &&
+      azurerm_role_assignment.deletion_control_operator[0].role_definition_name == "Storage Blob Data Contributor" &&
+      azurerm_role_assignment.deletion_control_operator[0].principal_id == var.deletion_evidence_operator_object_id &&
+      azurerm_storage_container.deletion_provider_responses[0].name == "deletion-provider-responses" &&
+      azurerm_storage_container.deletion_provider_responses[0].container_access_type == "private" &&
+      azurerm_storage_container.deletion_provider_responses[0].id != azurerm_storage_container.deletion_control[0].id &&
+      azurerm_storage_container.deletion_provider_responses[0].id != azurerm_storage_container.deletion_evidence[0].id &&
+      azurerm_storage_container_immutability_policy.deletion_provider_responses[0].locked &&
+      azurerm_storage_container_immutability_policy.deletion_provider_responses[0].immutability_period_in_days == 365 &&
+      azurerm_storage_container_immutability_policy.deletion_provider_responses[0].protected_append_writes_enabled &&
+      azurerm_role_assignment.deletion_provider_responses_api[0].scope == azurerm_storage_container.deletion_provider_responses[0].id &&
+      azurerm_role_assignment.deletion_provider_responses_api[0].role_definition_name == "Storage Blob Data Reader" &&
+      azurerm_role_assignment.deletion_provider_responses_worker[0].scope == azurerm_storage_container.deletion_provider_responses[0].id &&
+      azurerm_role_assignment.deletion_provider_responses_worker[0].role_definition_name == "Storage Blob Data Contributor" &&
+      azurerm_role_assignment.deletion_provider_responses_operator[0].scope == azurerm_storage_container.deletion_provider_responses[0].id &&
+      azurerm_role_assignment.deletion_provider_responses_operator[0].role_definition_name == "Storage Blob Data Contributor" &&
+      azurerm_role_assignment.deletion_provider_responses_operator[0].principal_id == var.deletion_evidence_operator_object_id &&
+      length(azurerm_monitor_activity_log_alert.evidence_legal_hold) == 1 &&
+      azurerm_monitor_activity_log_alert.evidence_legal_hold[0].enabled &&
+      contains(azurerm_monitor_activity_log_alert.evidence_legal_hold[0].scopes, "/subscriptions/${var.subscription_id}/resourceGroups/${var.resource_group_name}") &&
+      azurerm_monitor_activity_log_alert.evidence_legal_hold[0].criteria[0].category == "Administrative" &&
+      azurerm_monitor_activity_log_alert.evidence_legal_hold[0].criteria[0].operation_name == "Microsoft.Storage/storageAccounts/blobServices/containers/clearLegalHold/action" &&
+      azurerm_monitor_activity_log_alert.evidence_legal_hold[0].action[0].action_group_id == var.operations_alert.action_group_id &&
+      azurerm_role_assignment.deletion_evidence_api[0].scope == azurerm_storage_container.deletion_evidence[0].id &&
+      azurerm_role_assignment.deletion_evidence_worker[0].scope == azurerm_storage_container.deletion_evidence[0].id &&
+      azurerm_role_assignment.deletion_evidence_operator[0].scope == azurerm_storage_container.deletion_evidence[0].id &&
+      azurerm_role_assignment.deletion_evidence_operator[0].principal_id == var.deletion_evidence_operator_object_id
+    )
+    error_message = "Deletion evidence must use private, append-protected locked storage with narrowly scoped runtime access."
+  }
+}
+
+run "deletion_evidence_requires_image_storage" {
+  command = plan
+
+  variables {
+    environment                      = "production"
+    deletion_evidence_enabled        = true
+    deletion_evidence_retention_days = 365
+  }
+
+  expect_failures = [var.deletion_evidence_enabled]
+}
+
+run "deletion_evidence_requires_explicit_retention" {
+  command = plan
+
+  variables {
+    environment                          = "development"
+    image_storage_enabled                = true
+    deletion_evidence_enabled            = true
+    deletion_evidence_operator_object_id = "00000000-0000-0000-0000-000000000099"
+    iam = {
+      issuer                  = "https://example.auth0.com/"
+      audience                = "example-api"
+      auth0_client_id         = "example-client"
+      mfa_claim_namespace     = "https://example.invalid/claims/"
+      allowed_client_ids      = ["example-client"]
+      trusted_proxy_network   = "10.0.0.0/8"
+      mfa_required            = true
+      database_secret_name    = "api-db"
+      database_secret_version = "11111111111111111111111111111111"
+      auth0_secret_name       = "api-auth"
+      auth0_secret_version    = "22222222222222222222222222222222"
+    }
+    worker = {
+      database_secret_name    = "worker-db"
+      database_secret_version = "33333333333333333333333333333333"
+    }
+    development_registry = {
+      server                  = "ghcr.io"
+      username                = "example"
+      password_secret_name    = "registry-password"
+      password_secret_version = "44444444444444444444444444444444"
+    }
+    app_images = {
+      api       = "ghcr.io/example/api@sha256:${join("", [for _ in range(64) : "a"])}"
+      web       = "ghcr.io/example/web@sha256:${join("", [for _ in range(64) : "b"])}"
+      worker    = "ghcr.io/example/worker@sha256:${join("", [for _ in range(64) : "c"])}"
+      migration = "ghcr.io/example/migration@sha256:${join("", [for _ in range(64) : "d"])}"
+    }
+  }
+
+  expect_failures = [var.deletion_evidence_retention_days]
+}
+
+run "production_deletion_evidence_rejects_90_day_retention" {
+  command = plan
+
+  variables {
+    environment                      = "production"
+    deletion_evidence_retention_days = 90
+  }
+
+  expect_failures = [var.deletion_evidence_retention_days]
+}
+
+run "development_deletion_evidence_rejects_119_day_retention" {
+  command = plan
+
+  variables {
+    environment                      = "development"
+    deletion_evidence_retention_days = 119
+  }
+
+  expect_failures = [var.deletion_evidence_retention_days]
+}
+
+run "production_deletion_evidence_accepts_120_day_retention" {
+  command = plan
+
+  variables {
+    environment                      = "production"
+    deletion_evidence_retention_days = 120
   }
 }
 
@@ -203,6 +505,175 @@ run "production_database_uses_provisioned_compute" {
     )
     error_message = "Production SQL, vault, and registry must be private; the Container Apps environment must support the public web ingress."
   }
+}
+
+run "production_resource_group_has_monthly_cost_alerts" {
+  command = plan
+
+  variables {
+    environment = "production"
+  }
+
+  assert {
+    condition = (
+      length(azurerm_consumption_budget_resource_group.monthly) == 1 &&
+      azurerm_consumption_budget_resource_group.monthly[0].resource_group_id == "/subscriptions/${var.subscription_id}/resourceGroups/${var.resource_group_name}" &&
+      azurerm_consumption_budget_resource_group.monthly[0].amount == var.cost_budget.amount &&
+      azurerm_consumption_budget_resource_group.monthly[0].time_grain == "Monthly" &&
+      length(azurerm_consumption_budget_resource_group.monthly[0].notification) == 4 &&
+      alltrue([
+        for notification in azurerm_consumption_budget_resource_group.monthly[0].notification :
+        notification.enabled && contains(notification.contact_emails, "mvp-alerts@example.invalid")
+      ]) &&
+      contains([for notification in azurerm_consumption_budget_resource_group.monthly[0].notification : notification.threshold], 50) &&
+      contains([for notification in azurerm_consumption_budget_resource_group.monthly[0].notification : notification.threshold], 80) &&
+      contains([for notification in azurerm_consumption_budget_resource_group.monthly[0].notification : notification.threshold], 100) &&
+      contains([for notification in azurerm_consumption_budget_resource_group.monthly[0].notification : notification.threshold_type], "Forecasted")
+    )
+    error_message = "Production must configure a monthly resource-group budget with actual and forecasted cost alerts."
+  }
+}
+
+run "production_requires_an_explicit_cost_budget" {
+  command = plan
+
+  variables {
+    environment = "production"
+    cost_budget = null
+  }
+
+  expect_failures = [var.cost_budget]
+}
+
+run "production_rejects_a_nonpositive_budget" {
+  command = plan
+
+  variables {
+    environment = "production"
+    cost_budget = {
+      amount         = 0
+      start_date     = format("%s-01T00:00:00Z", formatdate("YYYY-MM", timestamp()))
+      contact_emails = ["mvp-alerts@example.invalid"]
+    }
+  }
+
+  expect_failures = [var.cost_budget]
+}
+
+run "production_rejects_invalid_budget_alert_emails" {
+  command = plan
+
+  variables {
+    environment = "production"
+    cost_budget = {
+      amount         = 500
+      start_date     = format("%s-01T00:00:00Z", formatdate("YYYY-MM", timestamp()))
+      contact_emails = ["not-an-email"]
+    }
+  }
+
+  expect_failures = [var.cost_budget]
+}
+
+run "production_rejects_nonfirst_day_budget_start" {
+  command = plan
+
+  variables {
+    environment = "production"
+    cost_budget = {
+      amount         = 500
+      start_date     = format("%s-02T00:00:00Z", formatdate("YYYY-MM", timestamp()))
+      contact_emails = ["mvp-alerts@example.invalid"]
+    }
+  }
+
+  expect_failures = [var.cost_budget]
+}
+
+run "development_does_not_create_a_cost_budget" {
+  command = plan
+
+  variables {
+    environment = "development"
+  }
+
+  assert {
+    condition     = length(azurerm_consumption_budget_resource_group.monthly) == 0
+    error_message = "Development must not create production resource-group budget alerts."
+  }
+}
+
+run "worker_operations_alerts_cover_health_backlog_and_delivery_failures" {
+  command = plan
+
+  variables {
+    environment = "development"
+    app_images = {
+      api       = "ghcr.io/example/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      web       = "ghcr.io/example/web@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      worker    = "ghcr.io/example/worker@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      migration = "ghcr.io/example/migration@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+    development_registry = {
+      server                  = "ghcr.io"
+      username                = "example"
+      password_secret_name    = "registry-password"
+      password_secret_version = "00000000000000000000000000000000"
+    }
+    worker = {
+      database_secret_name    = "worker-database"
+      database_secret_version = "33333333333333333333333333333333"
+      monitoring_enabled      = true
+    }
+    operations_alert = {
+      action_group_id       = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.Insights/actionGroups/example-ops"
+      health_window_minutes = 15
+      backlog_age_seconds   = 300
+      failure_threshold     = 1
+    }
+  }
+
+  assert {
+    condition = (
+      length(azurerm_monitor_scheduled_query_rules_alert_v2.worker_health) == 1 &&
+      azurerm_monitor_scheduled_query_rules_alert_v2.worker_health[0].window_duration == "PT15M" &&
+      strcontains(azurerm_monitor_scheduled_query_rules_alert_v2.worker_health[0].criteria[0].query, "Queue ") &&
+      length(azurerm_monitor_activity_log_alert.evidence_legal_hold) == 0 &&
+      length(azurerm_monitor_scheduled_query_rules_alert_v2.worker_backlog) == 1 &&
+      strcontains(azurerm_monitor_scheduled_query_rules_alert_v2.worker_backlog[0].criteria[0].query, "OldestDueSeconds >= 300") &&
+      length(azurerm_monitor_scheduled_query_rules_alert_v2.worker_failures) == 1 &&
+      strcontains(azurerm_monitor_scheduled_query_rules_alert_v2.worker_failures[0].criteria[0].query, "Invitation delivery ended with outcome DeadLettered") &&
+      strcontains(azurerm_monitor_scheduled_query_rules_alert_v2.worker_failures[0].criteria[0].query, "Provider log retrieval failed") &&
+      alltrue([
+        for alert in [
+          azurerm_monitor_scheduled_query_rules_alert_v2.worker_health[0],
+          azurerm_monitor_scheduled_query_rules_alert_v2.worker_backlog[0],
+          azurerm_monitor_scheduled_query_rules_alert_v2.worker_failures[0]
+        ] : contains(alert.action[0].action_groups, var.operations_alert.action_group_id)
+      ])
+    )
+    error_message = "Worker health, backlog, delivery, and provider failures must alert through the configured action group and explicit thresholds."
+  }
+}
+
+run "production_worker_requires_operations_alert_configuration" {
+  command = plan
+
+  variables {
+    environment = "production"
+    app_images = {
+      api       = "example.azurecr.io/identity-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      web       = "example.azurecr.io/identity-web@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      worker    = "example.azurecr.io/identity-worker@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      migration = "example.azurecr.io/identity-migration@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+    worker = {
+      database_secret_name    = "worker-database"
+      database_secret_version = "33333333333333333333333333333333"
+    }
+  }
+
+  expect_failures = [var.operations_alert]
 }
 
 run "reject_unknown_environment" {
@@ -329,6 +800,9 @@ run "enabled_iam_uses_versioned_secrets_and_management_probes" {
   assert {
     condition = (
       length(azurerm_role_assignment.api_secrets) == 2 &&
+      !anytrue([for value in azurerm_container_app.api[0].template[0].container[0].env : value.name == "Iam__ManagedVerificationEnabled"]) &&
+      !anytrue([for value in azurerm_container_app.api[0].template[0].container[0].env : value.name == "Iam__SharedRateLimitingEnabled"]) &&
+      !anytrue([for value in azurerm_container_app.api[0].template[0].container[0].env : value.name == "Iam__EnterpriseSsoEnabled"]) &&
       endswith(azurerm_role_assignment.api_secrets["database"].scope, "/secrets/api-database") &&
       endswith(azurerm_role_assignment.api_secrets["auth0"].scope, "/secrets/auth0-client") &&
       one([for value in azurerm_container_app.api[0].template[0].container[0].env : value.value if value.name == "Iam__Auth0ManagementIssuer"]) == "https://tenant.example.invalid/" &&
@@ -399,17 +873,18 @@ run "invitation_delivery_is_private_and_secret_scoped" {
       password_secret_version = "00000000000000000000000000000000"
     }
     iam = {
-      issuer                  = "https://example.invalid/"
-      audience                = "https://api.example.invalid"
-      auth0_client_id         = "example-client"
-      mfa_claim_namespace     = "https://claims.example.invalid/"
-      allowed_client_ids      = ["example-spa"]
-      trusted_proxy_network   = "10.0.0.1/32"
-      mfa_required            = true
-      database_secret_name    = "api-database"
-      database_secret_version = "11111111111111111111111111111111"
-      auth0_secret_name       = "auth0-client"
-      auth0_secret_version    = "22222222222222222222222222222222"
+      issuer                      = "https://example.invalid/"
+      auth0_invitation_connection = "example-users"
+      audience                    = "https://api.example.invalid"
+      auth0_client_id             = "example-client"
+      mfa_claim_namespace         = "https://claims.example.invalid/"
+      allowed_client_ids          = ["example-spa"]
+      trusted_proxy_network       = "10.0.0.1/32"
+      mfa_required                = true
+      database_secret_name        = "api-database"
+      database_secret_version     = "11111111111111111111111111111111"
+      auth0_secret_name           = "auth0-client"
+      auth0_secret_version        = "22222222222222222222222222222222"
     }
     worker = {
       database_secret_name    = "worker-database"
@@ -424,6 +899,26 @@ run "invitation_delivery_is_private_and_secret_scoped" {
       sender_email            = "invites@example.invalid"
       sendgrid_template_id    = "d-f43daeeaef504760851f727007e0b5d0"
       acceptance_uri          = "https://web.example.invalid/invitations/accept"
+    }
+    managed_verification = {
+      encryption_secret_name  = "invitation-key"
+      auth0_client_id         = "verification-client"
+      auth0_secret_name       = "verification-auth0"
+      auth0_secret_version    = "66666666666666666666666666666666"
+      sendgrid_secret_name    = "verification-sendgrid"
+      sendgrid_secret_version = "77777777777777777777777777777777"
+      sender_email            = "verify@example.invalid"
+      sendgrid_template_id    = "d-aabbcc"
+      spa_origin              = "https://web.example.invalid"
+    }
+    enterprise_sso = {
+      client_id      = "sso-client"
+      secret_name    = "sso-auth0"
+      secret_version = "99999999999999999999999999999999"
+      setup = {
+        profile_id    = "sso-profile"
+        spa_client_id = "example-spa"
+      }
     }
     migration = {
       connection_secret_name    = "migration-database"
@@ -444,6 +939,28 @@ run "invitation_delivery_is_private_and_secret_scoped" {
       azurerm_container_app.worker[0].template[0].container[0].memory == "1Gi" &&
       anytrue([for env in azurerm_container_app.worker[0].template[0].container[0].env : env.name == "Worker__SendGridTemplateId" && env.value == "d-f43daeeaef504760851f727007e0b5d0"]) &&
       length(azurerm_role_assignment.invitation_key) == 2 &&
+      endswith(azurerm_role_assignment.invitation_key["api"].scope, "/secrets/invitation-key") &&
+      endswith(azurerm_role_assignment.api_secrets["verification-auth0"].scope, "/secrets/verification-auth0") &&
+      endswith(azurerm_role_assignment.api_secrets["verification-sendgrid"].scope, "/secrets/verification-sendgrid") &&
+      endswith(azurerm_role_assignment.api_secrets["sso-auth0"].scope, "/secrets/sso-auth0") &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__EnterpriseSsoEnabled"]) == "true" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__EnterpriseSsoClientId"]) == "sso-client" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__EnterpriseSsoSetupEnabled"]) == "true" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__EnterpriseSsoProfileId"]) == "sso-profile" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__EnterpriseSsoSpaClientId"]) == "example-spa" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.secret_name if env.name == "Iam__EnterpriseSsoClientSecret"]) == "sso-auth0" &&
+      endswith(one([for secret in azurerm_container_app.api[0].secret : secret.key_vault_secret_id if secret.name == "sso-auth0"]), "/secrets/sso-auth0/99999999999999999999999999999999") &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__ManagedVerificationEnabled"]) == "true" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__VerificationSpaOrigin"]) == "https://web.example.invalid" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__VerificationAuth0ClientId"]) == "verification-client" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__VerificationSenderEmail"]) == "verify@example.invalid" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__VerificationTemplateId"]) == "d-aabbcc" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__KeyVaultUri"]) == azurerm_key_vault.main.vault_uri &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__KeyVaultManagedIdentityClientId"]) == azurerm_user_assigned_identity.runtime["api"].client_id &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.secret_name if env.name == "Iam__VerificationAuth0ClientSecret"]) == "verification-auth0" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.secret_name if env.name == "Iam__VerificationSendGridApiKey"]) == "verification-sendgrid" &&
+      endswith(one([for secret in azurerm_container_app.api[0].secret : secret.key_vault_secret_id if secret.name == "verification-auth0"]), "/secrets/verification-auth0/66666666666666666666666666666666") &&
+      endswith(one([for secret in azurerm_container_app.api[0].secret : secret.key_vault_secret_id if secret.name == "verification-sendgrid"]), "/secrets/verification-sendgrid/77777777777777777777777777777777") &&
       length(azurerm_role_assignment.worker_secrets) == 2 &&
       length(azurerm_role_assignment.development_registry_secret) == 4 &&
       azapi_resource.migration_job[0].body.properties.configuration.triggerType == "Manual" &&
@@ -454,6 +971,468 @@ run "invitation_delivery_is_private_and_secret_scoped" {
     )
     error_message = "The private worker and manual migration job must use isolated identities and secret-level grants."
   }
+}
+
+run "managed_verification_without_invitations_uses_api_key_access_only" {
+  command = plan
+
+  variables {
+    environment = "development"
+    app_images = {
+      api       = "ghcr.io/example/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      web       = "ghcr.io/example/web@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      worker    = "ghcr.io/example/worker@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      migration = "ghcr.io/example/migration@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+    development_registry = {
+      server                  = "ghcr.io"
+      username                = "example"
+      password_secret_name    = "registry-password"
+      password_secret_version = "00000000000000000000000000000000"
+    }
+    iam = {
+      issuer                  = "https://example.invalid/"
+      audience                = "https://api.example.invalid"
+      auth0_client_id         = "profile-client"
+      mfa_claim_namespace     = "https://claims.example.invalid/"
+      allowed_client_ids      = ["example-spa"]
+      trusted_proxy_network   = "10.0.0.1/32"
+      mfa_required            = true
+      database_secret_name    = "api-database"
+      database_secret_version = "11111111111111111111111111111111"
+      auth0_secret_name       = "auth0-client"
+      auth0_secret_version    = "22222222222222222222222222222222"
+    }
+    managed_verification = {
+      encryption_secret_name  = "verification-key"
+      auth0_client_id         = "verification-client"
+      auth0_secret_name       = "verification-auth0"
+      auth0_secret_version    = "66666666666666666666666666666666"
+      sendgrid_secret_name    = "verification-sendgrid"
+      sendgrid_secret_version = "77777777777777777777777777777777"
+      sender_email            = "verify@example.invalid"
+      sendgrid_template_id    = "d-aabbcc"
+      spa_origin              = "https://web.example.invalid"
+    }
+  }
+
+  assert {
+    condition = (
+      length(azurerm_role_assignment.invitation_key) == 1 &&
+      endswith(azurerm_role_assignment.invitation_key["api"].scope, "/secrets/verification-key") &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__KeyVaultInvitationKeySecretName"]) == "verification-key" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__InvitationsEnabled"]) == "false" &&
+      length(azurerm_container_app.worker) == 0
+    )
+    error_message = "Verification without invitations must give only the API access to its encryption key."
+  }
+}
+
+run "invitation_delivery_works_without_managed_verification" {
+  command = plan
+
+  variables {
+    environment = "development"
+    app_images = {
+      api       = "ghcr.io/example/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      web       = "ghcr.io/example/web@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      worker    = "ghcr.io/example/worker@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      migration = "ghcr.io/example/migration@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+    development_registry = {
+      server                  = "ghcr.io"
+      username                = "example"
+      password_secret_name    = "registry-password"
+      password_secret_version = "00000000000000000000000000000000"
+    }
+    iam = {
+      issuer                  = "https://example.invalid/"
+      audience                = "https://api.example.invalid"
+      auth0_client_id         = "profile-client"
+      mfa_claim_namespace     = "https://claims.example.invalid/"
+      allowed_client_ids      = ["example-spa"]
+      trusted_proxy_network   = "10.0.0.1/32"
+      mfa_required            = true
+      database_secret_name    = "api-database"
+      database_secret_version = "11111111111111111111111111111111"
+      auth0_secret_name       = "auth0-client"
+      auth0_secret_version    = "22222222222222222222222222222222"
+    }
+    worker = {
+      database_secret_name    = "worker-database"
+      database_secret_version = "33333333333333333333333333333333"
+    }
+    invitation_delivery = {
+      encryption_secret_name  = "invitation-key"
+      sendgrid_secret_name    = "invitation-sendgrid"
+      sendgrid_secret_version = "44444444444444444444444444444444"
+      sender_email            = "invites@example.invalid"
+      sendgrid_template_id    = "d-aabbcc"
+      acceptance_uri          = "https://web.example.invalid/invitations/accept"
+    }
+  }
+
+  assert {
+    condition = (
+      length(azurerm_role_assignment.invitation_key) == 2 &&
+      endswith(azurerm_role_assignment.invitation_key["api"].scope, "/secrets/invitation-key") &&
+      endswith(azurerm_role_assignment.invitation_key["worker"].scope, "/secrets/invitation-key") &&
+      !anytrue([for env in azurerm_container_app.api[0].template[0].container[0].env : env.name == "Iam__ManagedVerificationEnabled" || startswith(env.name, "Iam__Verification")]) &&
+      !anytrue([for secret in azurerm_container_app.api[0].secret : startswith(secret.name, "verification-")])
+    )
+    error_message = "Invitation-only deployments must retain both key grants without enabling verification."
+  }
+}
+
+run "managed_verification_requires_iam_and_images" {
+  command = plan
+
+  variables {
+    environment = "development"
+    managed_verification = {
+      encryption_secret_name  = "verification-key"
+      auth0_client_id         = "verification-client"
+      auth0_secret_name       = "verification-auth0"
+      auth0_secret_version    = "66666666666666666666666666666666"
+      sendgrid_secret_name    = "verification-sendgrid"
+      sendgrid_secret_version = "77777777777777777777777777777777"
+      sender_email            = "verify@example.invalid"
+      sendgrid_template_id    = "d-aabbcc"
+      spa_origin              = "https://web.example.invalid"
+    }
+  }
+
+  expect_failures = [var.managed_verification]
+}
+
+run "managed_verification_rejects_shared_provider_credentials" {
+  command = plan
+
+  variables {
+    environment = "development"
+    app_images = {
+      api       = "ghcr.io/example/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      web       = "ghcr.io/example/web@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      worker    = "ghcr.io/example/worker@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      migration = "ghcr.io/example/migration@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+    development_registry = {
+      server                  = "ghcr.io"
+      username                = "example"
+      password_secret_name    = "registry-password"
+      password_secret_version = "00000000000000000000000000000000"
+    }
+    iam = {
+      issuer                  = "https://example.invalid/"
+      audience                = "https://api.example.invalid"
+      auth0_client_id         = "profile-client"
+      mfa_claim_namespace     = "https://claims.example.invalid/"
+      allowed_client_ids      = ["example-spa"]
+      trusted_proxy_network   = "10.0.0.1/32"
+      mfa_required            = true
+      database_secret_name    = "api-database"
+      database_secret_version = "11111111111111111111111111111111"
+      auth0_secret_name       = "auth0-client"
+      auth0_secret_version    = "22222222222222222222222222222222"
+    }
+    managed_verification = {
+      encryption_secret_name  = "verification-key"
+      auth0_client_id         = "verification-client"
+      auth0_secret_name       = "AUTH0-CLIENT"
+      auth0_secret_version    = "22222222222222222222222222222222"
+      sendgrid_secret_name    = "verification-sendgrid"
+      sendgrid_secret_version = "77777777777777777777777777777777"
+      sender_email            = "verify@example.invalid"
+      sendgrid_template_id    = "d-aabbcc"
+      spa_origin              = "https://web.example.invalid"
+    }
+  }
+
+  expect_failures = [var.managed_verification]
+}
+
+run "production_managed_verification_requires_maintenance" {
+  command = plan
+
+  variables {
+    environment = "production"
+    app_images = {
+      api       = "example.azurecr.io/identity-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      web       = "example.azurecr.io/identity-web@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      worker    = "example.azurecr.io/identity-worker@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      migration = "example.azurecr.io/identity-migration@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+    iam = {
+      issuer                  = "https://example.invalid/"
+      audience                = "https://api.example.invalid"
+      auth0_client_id         = "profile-client"
+      mfa_claim_namespace     = "https://claims.example.invalid/"
+      allowed_client_ids      = ["example-spa"]
+      trusted_proxy_network   = "10.0.0.1/32"
+      mfa_required            = true
+      database_secret_name    = "api-database"
+      database_secret_version = "11111111111111111111111111111111"
+      auth0_secret_name       = "auth0-client"
+      auth0_secret_version    = "22222222222222222222222222222222"
+    }
+    managed_verification = {
+      encryption_secret_name  = "verification-key"
+      auth0_client_id         = "verification-client"
+      auth0_secret_name       = "verification-auth0"
+      auth0_secret_version    = "66666666666666666666666666666666"
+      sendgrid_secret_name    = "verification-sendgrid"
+      sendgrid_secret_version = "77777777777777777777777777777777"
+      sender_email            = "verify@example.invalid"
+      sendgrid_template_id    = "d-aabbcc"
+      spa_origin              = "https://web.example.invalid"
+    }
+  }
+
+  expect_failures = [var.managed_verification]
+}
+
+run "managed_verification_rejects_a_different_invitation_key" {
+  command = plan
+
+  variables {
+    environment = "development"
+    app_images = {
+      api       = "ghcr.io/example/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      web       = "ghcr.io/example/web@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      worker    = "ghcr.io/example/worker@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      migration = "ghcr.io/example/migration@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+    development_registry = {
+      server                  = "ghcr.io"
+      username                = "example"
+      password_secret_name    = "registry-password"
+      password_secret_version = "00000000000000000000000000000000"
+    }
+    iam = {
+      issuer                  = "https://example.invalid/"
+      audience                = "https://api.example.invalid"
+      auth0_client_id         = "profile-client"
+      mfa_claim_namespace     = "https://claims.example.invalid/"
+      allowed_client_ids      = ["example-spa"]
+      trusted_proxy_network   = "10.0.0.1/32"
+      mfa_required            = true
+      database_secret_name    = "api-database"
+      database_secret_version = "11111111111111111111111111111111"
+      auth0_secret_name       = "auth0-client"
+      auth0_secret_version    = "22222222222222222222222222222222"
+    }
+    worker = {
+      database_secret_name    = "worker-database"
+      database_secret_version = "33333333333333333333333333333333"
+    }
+    invitation_delivery = {
+      encryption_secret_name  = "invitation-key"
+      sendgrid_secret_name    = "invitation-sendgrid"
+      sendgrid_secret_version = "44444444444444444444444444444444"
+      sender_email            = "invites@example.invalid"
+      sendgrid_template_id    = "d-aabbcc"
+      acceptance_uri          = "https://web.example.invalid/invitations/accept"
+    }
+    managed_verification = {
+      encryption_secret_name  = "different-key"
+      auth0_client_id         = "verification-client"
+      auth0_secret_name       = "verification-auth0"
+      auth0_secret_version    = "66666666666666666666666666666666"
+      sendgrid_secret_name    = "verification-sendgrid"
+      sendgrid_secret_version = "77777777777777777777777777777777"
+      sender_email            = "verify@example.invalid"
+      sendgrid_template_id    = "d-aabbcc"
+      spa_origin              = "https://web.example.invalid"
+    }
+  }
+
+  expect_failures = [var.managed_verification]
+}
+
+run "shared_rate_limiting_requires_iam_and_images" {
+  command = plan
+
+  variables {
+    environment = "development"
+    shared_rate_limiting = {
+      hash_secret_name    = "rate-limit-key"
+      hash_secret_version = "88888888888888888888888888888888"
+    }
+  }
+
+  expect_failures = [var.shared_rate_limiting]
+}
+
+run "enterprise_sso_requires_invitations" {
+  command = plan
+
+  variables {
+    environment = "development"
+    enterprise_sso = {
+      client_id      = "sso-client"
+      secret_name    = "sso-auth0"
+      secret_version = "99999999999999999999999999999999"
+    }
+  }
+
+  expect_failures = [var.enterprise_sso]
+}
+
+run "enterprise_sso_guard_can_run_without_setup" {
+  command = plan
+
+  variables {
+    environment = "development"
+    app_images = {
+      api       = "ghcr.io/example/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      web       = "ghcr.io/example/web@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      worker    = "ghcr.io/example/worker@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      migration = "ghcr.io/example/migration@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+    development_registry = {
+      server                  = "ghcr.io"
+      username                = "example"
+      password_secret_name    = "registry-password"
+      password_secret_version = "00000000000000000000000000000000"
+    }
+    iam = {
+      issuer                      = "https://example.invalid/"
+      auth0_invitation_connection = "example-users"
+      audience                    = "https://api.example.invalid"
+      auth0_client_id             = "profile-client"
+      mfa_claim_namespace         = "https://claims.example.invalid/"
+      allowed_client_ids          = ["example-spa"]
+      trusted_proxy_network       = "10.0.0.1/32"
+      mfa_required                = true
+      database_secret_name        = "api-database"
+      database_secret_version     = "11111111111111111111111111111111"
+      auth0_secret_name           = "auth0-client"
+      auth0_secret_version        = "22222222222222222222222222222222"
+    }
+    worker = {
+      database_secret_name    = "worker-database"
+      database_secret_version = "33333333333333333333333333333333"
+    }
+    invitation_delivery = {
+      encryption_secret_name  = "invitation-key"
+      sendgrid_secret_name    = "invitation-sendgrid"
+      sendgrid_secret_version = "44444444444444444444444444444444"
+      sender_email            = "invites@example.invalid"
+      sendgrid_template_id    = "d-aabbcc"
+      acceptance_uri          = "https://web.example.invalid/invitations/accept"
+    }
+    enterprise_sso = {
+      client_id      = "sso-client"
+      secret_name    = "sso-auth0"
+      secret_version = "99999999999999999999999999999999"
+    }
+  }
+
+  assert {
+    condition = (
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__EnterpriseSsoEnabled"]) == "true" &&
+      !anytrue([for env in azurerm_container_app.api[0].template[0].container[0].env : env.name == "Iam__EnterpriseSsoSetupEnabled"]) &&
+      endswith(azurerm_role_assignment.api_secrets["sso-auth0"].scope, "/secrets/sso-auth0")
+    )
+    error_message = "The experimental SSO guard must not enable hosted setup implicitly."
+  }
+}
+
+run "enterprise_sso_setup_requires_allowed_client" {
+  command = plan
+
+  variables {
+    environment = "development"
+    app_images = {
+      api       = "ghcr.io/example/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      web       = "ghcr.io/example/web@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      worker    = "ghcr.io/example/worker@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      migration = "ghcr.io/example/migration@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+    development_registry = {
+      server                  = "ghcr.io"
+      username                = "example"
+      password_secret_name    = "registry-password"
+      password_secret_version = "00000000000000000000000000000000"
+    }
+    iam = {
+      issuer                      = "https://example.invalid/"
+      auth0_invitation_connection = "example-users"
+      audience                    = "https://api.example.invalid"
+      auth0_client_id             = "profile-client"
+      mfa_claim_namespace         = "https://claims.example.invalid/"
+      allowed_client_ids          = ["example-spa"]
+      trusted_proxy_network       = "10.0.0.1/32"
+      mfa_required                = true
+      database_secret_name        = "api-database"
+      database_secret_version     = "11111111111111111111111111111111"
+      auth0_secret_name           = "auth0-client"
+      auth0_secret_version        = "22222222222222222222222222222222"
+    }
+    worker = {
+      database_secret_name    = "worker-database"
+      database_secret_version = "33333333333333333333333333333333"
+    }
+    invitation_delivery = {
+      encryption_secret_name  = "invitation-key"
+      sendgrid_secret_name    = "invitation-sendgrid"
+      sendgrid_secret_version = "44444444444444444444444444444444"
+      sender_email            = "invites@example.invalid"
+      sendgrid_template_id    = "d-aabbcc"
+      acceptance_uri          = "https://web.example.invalid/invitations/accept"
+    }
+    enterprise_sso = {
+      client_id      = "sso-client"
+      secret_name    = "sso-auth0"
+      secret_version = "99999999999999999999999999999999"
+      setup = {
+        profile_id    = "sso-profile"
+        spa_client_id = "unapproved-client"
+      }
+    }
+  }
+
+  expect_failures = [var.enterprise_sso]
+}
+
+run "shared_rate_limiting_rejects_invalid_limit" {
+  command = plan
+
+  variables {
+    environment = "development"
+    app_images = {
+      api       = "ghcr.io/example/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      web       = "ghcr.io/example/web@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      worker    = "ghcr.io/example/worker@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      migration = "ghcr.io/example/migration@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+    development_registry = {
+      server                  = "ghcr.io"
+      username                = "example"
+      password_secret_name    = "registry-password"
+      password_secret_version = "00000000000000000000000000000000"
+    }
+    iam = {
+      issuer                  = "https://example.invalid/"
+      audience                = "https://api.example.invalid"
+      auth0_client_id         = "profile-client"
+      mfa_claim_namespace     = "https://claims.example.invalid/"
+      allowed_client_ids      = ["example-spa"]
+      trusted_proxy_network   = "10.0.0.1/32"
+      mfa_required            = true
+      database_secret_name    = "api-database"
+      database_secret_version = "11111111111111111111111111111111"
+      auth0_secret_name       = "auth0-client"
+      auth0_secret_version    = "22222222222222222222222222222222"
+    }
+    shared_rate_limiting = {
+      hash_secret_name    = "rate-limit-key"
+      hash_secret_version = "88888888888888888888888888888888"
+      global_limit        = 10001
+    }
+  }
+
+  expect_failures = [var.shared_rate_limiting]
 }
 
 run "worker_can_remain_idle_during_adoption" {
@@ -557,9 +1536,56 @@ run "production_apps_use_private_registry" {
       worker    = "example.azurecr.io/identity-worker@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
       migration = "example.azurecr.io/identity-migration@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
     }
+    iam = {
+      issuer                  = "https://example.invalid/"
+      audience                = "https://api.example.invalid"
+      auth0_client_id         = "profile-client"
+      mfa_claim_namespace     = "https://claims.example.invalid/"
+      allowed_client_ids      = ["example-spa"]
+      trusted_proxy_network   = "10.0.0.1/32"
+      mfa_required            = true
+      database_secret_name    = "api-database"
+      database_secret_version = "11111111111111111111111111111111"
+      auth0_secret_name       = "auth0-client"
+      auth0_secret_version    = "22222222222222222222222222222222"
+    }
+    managed_verification = {
+      encryption_secret_name  = "verification-key"
+      auth0_client_id         = "verification-client"
+      auth0_secret_name       = "verification-auth0"
+      auth0_secret_version    = "66666666666666666666666666666666"
+      sendgrid_secret_name    = "verification-sendgrid"
+      sendgrid_secret_version = "77777777777777777777777777777777"
+      sender_email            = "verify@example.invalid"
+      sendgrid_template_id    = "d-aabbcc"
+      spa_origin              = "https://web.example.invalid"
+    }
+    shared_rate_limiting = {
+      hash_secret_name             = "rate-limit-key"
+      hash_secret_version          = "88888888888888888888888888888888"
+      anonymous_limit              = 15
+      authenticated_limit          = 25
+      mutation_anonymous_limit     = 11
+      mutation_authenticated_limit = 21
+      read_anonymous_limit         = 12
+      read_authenticated_limit     = 80
+      global_limit                 = 900
+    }
     migration = {
       connection_secret_name    = "migration-database"
       connection_secret_version = "55555555555555555555555555555555"
+    }
+    worker = {
+      database_secret_name    = "worker-database"
+      database_secret_version = "33333333333333333333333333333333"
+      maintenance_enabled     = true
+      monitoring_enabled      = true
+    }
+    operations_alert = {
+      action_group_id       = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.Insights/actionGroups/example-ops"
+      health_window_minutes = 15
+      backlog_age_seconds   = 300
+      failure_threshold     = 1
     }
   }
 
@@ -576,6 +1602,28 @@ run "production_apps_use_private_registry" {
       azurerm_container_app.web[0].template[0].container[0].memory == "1Gi" &&
       one([for value in azurerm_container_app.web[0].template[0].container[0].env : value.value if value.name == "API_FORWARDED_FOR_HEADER"]) == "\"\"" &&
       azurerm_container_app.api[0].registry[0].server == "example.azurecr.io" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__ManagedVerificationEnabled"]) == "true" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__SharedRateLimitingEnabled"]) == "true" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__AnonymousPermitLimit"]) == "15" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__AuthenticatedPermitLimit"]) == "25" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__MutationAnonymousPermitLimit"]) == "11" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__MutationAuthenticatedPermitLimit"]) == "21" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__ReadAnonymousPermitLimit"]) == "12" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__ReadAuthenticatedPermitLimit"]) == "80" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__SharedGlobalPermitLimit"]) == "900" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.secret_name if env.name == "Iam__SharedRateLimitHashKey"]) == "rate-limit-hash" &&
+      endswith(azurerm_role_assignment.api_secrets["rate-limit-hash"].scope, "/secrets/rate-limit-key") &&
+      endswith(one([for secret in azurerm_container_app.api[0].secret : secret.key_vault_secret_id if secret.name == "rate-limit-hash"]), "/secrets/rate-limit-key/88888888888888888888888888888888") &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "API_SECRET_REFERENCES_REVISION"]) == sha256(jsonencode({
+        registry              = null
+        database              = ["api-database", "11111111111111111111111111111111"]
+        auth0                 = ["auth0-client", "22222222222222222222222222222222"]
+        verification_auth0    = ["verification-auth0", "66666666666666666666666666666666"]
+        verification_sendgrid = ["verification-sendgrid", "77777777777777777777777777777777"]
+        rate_limit_hash       = ["rate-limit-key", "88888888888888888888888888888888"]
+        sso_auth0             = null
+      })) &&
+      endswith(azurerm_role_assignment.invitation_key["api"].scope, "/secrets/verification-key") &&
       length(azurerm_role_assignment.registry_pull) == 4 &&
       azapi_resource.migration_job[0].body.properties.configuration.triggerType == "Manual"
     )

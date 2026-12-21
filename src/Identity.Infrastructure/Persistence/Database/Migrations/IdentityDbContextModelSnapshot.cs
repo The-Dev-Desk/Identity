@@ -354,6 +354,11 @@ namespace Identity.Infrastructure.Persistence.Database.Migrations
 
             modelBuilder.Entity("Identity.Infrastructure.Persistence.Entities.OrganizationDeletionMarker", b =>
                 {
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetimeoffset")
+                        .HasDefaultValueSql("TODATETIMEOFFSET(SYSUTCDATETIME(), '+00:00')");
+
                     b.Property<Guid>("OperationId")
                         .HasColumnType("uniqueidentifier");
 
@@ -364,6 +369,8 @@ namespace Identity.Infrastructure.Persistence.Database.Migrations
 
                     b.HasIndex("OrganizationId")
                         .IsUnique();
+
+                    b.HasIndex("CompletedAt");
 
                     b.ToTable("OrganizationDeletionMarkers", (string)null);
                 });
