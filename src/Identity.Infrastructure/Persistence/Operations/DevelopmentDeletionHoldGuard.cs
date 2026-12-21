@@ -90,6 +90,19 @@ internal static class DevelopmentDeletionHoldGuard
         await AssertEvidenceAsync(connection, journal, recoveryGeneration, rejectActiveExternalHolds: true, cancellationToken);
     }
 
+    /// <summary>Revalidates the barrier and recovery generation without rejecting active legal holds.</summary>
+    /// <param name="connection">The session holding the recovery barrier.</param>
+    /// <param name="journal">The external deletion evidence.</param>
+    /// <param name="recoveryGeneration">The generation captured by the operation.</param>
+    /// <param name="cancellationToken">A token for cancelling the check.</param>
+    /// <returns>A task completed only when the barrier and generation remain valid.</returns>
+    internal static async Task EnsureRecoveryHeldAsync(SqlConnection connection, IDeletionJournal journal,
+        long recoveryGeneration, CancellationToken cancellationToken)
+    {
+        await EnsureHeldAsync(connection, cancellationToken);
+        await AssertEvidenceAsync(connection, journal, recoveryGeneration, rejectActiveExternalHolds: false, cancellationToken);
+    }
+
     private static async Task AssertEvidenceAsync(SqlConnection connection, IDeletionJournal? journal,
         long recoveryGeneration, bool rejectActiveExternalHolds, CancellationToken cancellationToken)
     {

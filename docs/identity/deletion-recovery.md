@@ -54,6 +54,10 @@ starting evidence-enabled hosts.
 6. Reconcile legal holds from their independent evidence using the operator
    reconciliation command. Resolve any pending deletion or image-purge evidence
    before exposing the database; the normal startup recovery checks must pass.
+   Hold release and reconciliation require the SQL generation to match external
+   evidence. A hold placement against an unsynchronized database records its
+   external evidence but fails before updating SQL; synchronize and reconcile
+   that evidence before resuming deletion.
 7. Start the new API and worker revisions. Keep old revisions inactive. As part of
    the rehearsal, resume a host that captured the previous generation before the
    restore and verify it cannot pass the deletion barrier.

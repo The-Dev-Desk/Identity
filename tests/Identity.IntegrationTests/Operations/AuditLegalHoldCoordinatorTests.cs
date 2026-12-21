@@ -1,3 +1,5 @@
+using Azure.Core;
+using Azure.Core.Pipeline;
 using Azure.Storage.Blobs;
 using Identity.Infrastructure.Persistence.Database;
 using Identity.Infrastructure.Persistence.Operations;
@@ -91,6 +93,97 @@ public sealed class AuditLegalHoldCoordinatorTests(DatabaseFixture fixture)
         }
     }
 
+    /// <summary>Retains new hold evidence but refuses stale-database hold changes until recovery is synchronized.</summary>
+    [Fact]
+    public async Task HoldChangesRequireSynchronizedRecoveryGeneration()
+    {
+        await using var db = await CreateDatabaseAsync();
+        await using var azurite = new AzuriteBuilder(AzuriteImage).WithCommand("--disableTelemetry").Build();
+        try
+        {
+            await azurite.StartAsync();
+            var container = new BlobContainerClient(azurite.GetConnectionString(), "deletion-evidence");
+            await container.CreateAsync();
+            var control = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control");
+            await control.CreateAsync();
+            var journal = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
+            var coordinator = new AuditLegalHoldCoordinator(db.Database.GetConnectionString()!, journal);
+            var existingHold = Guid.NewGuid();
+            var newHold = Guid.NewGuid();
+            await coordinator.PlaceAsync(existingHold, "global", null, "existing hold", CancellationToken.None);
+            Assert.Equal(1, journal.AdvanceRecoveryGeneration());
+
+            var placeError = await Assert.ThrowsAsync<SqlException>(() =>
+                coordinator.PlaceAsync(newHold, "global", null, "new hold", CancellationToken.None));
+            Assert.Equal(51462, placeError.Number);
+            Assert.Null(Assert.Single(journal.ReadHolds(), item => item.HoldId == newHold).ReleasedAt);
+            Assert.Equal(0, await db.Database.SqlQuery<int>(
+                $"SELECT COUNT(*) AS [Value] FROM dbo.AuditLegalHolds WHERE Id={newHold}").SingleAsync());
+
+            Assert.Equal(51462, (await Assert.ThrowsAsync<SqlException>(() =>
+                coordinator.ReleaseAsync(existingHold, "release", CancellationToken.None))).Number);
+            Assert.Null(Assert.Single(journal.ReadHolds(), item => item.HoldId == existingHold).ReleaseRequestedAt);
+            Assert.Null(await ReadReleasedAtAsync(db, existingHold));
+            Assert.Equal(51462, (await Assert.ThrowsAsync<SqlException>(() =>
+                coordinator.ReconcileAsync("reconcile", CancellationToken.None))).Number);
+
+            var recovery = new DeletionRecoveryGenerationCoordinator(
+                db.Database.GetConnectionString()!, journal, skipValidation: true);
+            Assert.Equal(1, await recovery.SynchronizeAfterRestoreAsync(CancellationToken.None));
+            Assert.Equal(2, await coordinator.ReconcileAsync("synchronized", CancellationToken.None));
+            await coordinator.ReleaseAsync(existingHold, "release after synchronization", CancellationToken.None);
+            Assert.NotNull(await ReadReleasedAtAsync(db, existingHold));
+            Assert.Null(await ReadReleasedAtAsync(db, newHold));
+        }
+        finally
+        {
+            await db.Database.EnsureDeletedAsync();
+        }
+    }
+
+    /// <summary>Keeps a hold active if the external generation changes during its release.</summary>
+    [Fact]
+    public async Task GenerationChangeDuringReleaseKeepsHoldActive()
+    {
+        await using var db = await CreateDatabaseAsync();
+        await using var azurite = new AzuriteBuilder(AzuriteImage).WithCommand("--disableTelemetry").Build();
+        try
+        {
+            await azurite.StartAsync();
+            var container = new BlobContainerClient(azurite.GetConnectionString(), "deletion-evidence");
+            await container.CreateAsync();
+            var control = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control");
+            await control.CreateAsync();
+            var external = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
+            var callbackCount = 0;
+            var options = new BlobClientOptions();
+            options.AddPolicy(new AfterReleaseRequestedPolicy(() =>
+            {
+                callbackCount++;
+                external.AdvanceRecoveryGeneration();
+            }), HttpPipelinePosition.PerCall);
+            var guardedControl = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control", options);
+            var journal = new BlobDeletionJournal(new(container, guardedControl), 365, skipPolicyValidation: true);
+            var coordinator = new AuditLegalHoldCoordinator(db.Database.GetConnectionString()!, journal);
+            var holdId = Guid.NewGuid();
+            await coordinator.PlaceAsync(holdId, "global", null, "hold", CancellationToken.None);
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                coordinator.ReleaseAsync(holdId, "release", CancellationToken.None));
+
+            Assert.Contains("stale", error.Message);
+            Assert.Equal(1, callbackCount);
+            var hold = Assert.Single(journal.ReadHolds());
+            Assert.NotNull(hold.ReleaseRequestedAt);
+            Assert.Null(hold.ReleasedAt);
+            Assert.Null(await ReadReleasedAtAsync(db, holdId));
+        }
+        finally
+        {
+            await db.Database.EnsureDeletedAsync();
+        }
+    }
+
     /// <summary>Requires the session barrier and limits coordinated hold procedures to their operator role.</summary>
     [Fact]
     public async Task HoldProceduresRequireBarrierAndDedicatedRole()
@@ -133,6 +226,12 @@ public sealed class AuditLegalHoldCoordinatorTests(DatabaseFixture fixture)
                     await db.Database.ExecuteSqlRawAsync("EXEC dbo.usp_AcquireAuditHoldBarrier");
                     Assert.Equal("Exclusive", await db.Database.SqlQueryRaw<string>(
                         "SELECT APPLOCK_MODE(N'public', N'Identity.AuditRetention', N'Session') AS [Value]").SingleAsync());
+                    await using var generationCommand = db.Database.GetDbConnection().CreateCommand();
+                    generationCommand.CommandText = "EXEC dbo.usp_AssertDeletionRecoveryGeneration @ExpectedGeneration = 0";
+                    Assert.Equal(true, await generationCommand.ExecuteScalarAsync());
+                    generationCommand.CommandText = "SELECT Generation FROM dbo.DeletionRecoveryState";
+                    Assert.Equal(229, (await Assert.ThrowsAsync<SqlException>(() =>
+                        generationCommand.ExecuteScalarAsync())).Number);
                     await db.Database.ExecuteSqlInterpolatedAsync(
                         $"EXEC dbo.usp_PlaceAuditLegalHoldCoordinated @Id={holdId}, @Scope={"user"}, @SubjectId={userId}, @ExpectedReleased={false}, @Reason={"operator test"}");
                 }
@@ -243,4 +342,15 @@ public sealed class AuditLegalHoldCoordinatorTests(DatabaseFixture fixture)
     private static async Task<DateTimeOffset?> ReadReleasedAtAsync(IdentityDbContext db, Guid holdId) =>
         await db.Database.SqlQuery<DateTimeOffset?>(
             $"SELECT ReleasedAt AS [Value] FROM dbo.AuditLegalHolds WHERE Id={holdId}").SingleOrDefaultAsync();
+
+    private sealed class AfterReleaseRequestedPolicy(Action callback) : HttpPipelineSynchronousPolicy
+    {
+        public override void OnReceivedResponse(HttpMessage message)
+        {
+            if (message.Request.Method == RequestMethod.Put &&
+                message.Request.Uri.ToUri().AbsolutePath.EndsWith("/release-requested.json", StringComparison.Ordinal) &&
+                message.Response.Status is >= 200 and < 300)
+                callback();
+        }
+    }
 }
