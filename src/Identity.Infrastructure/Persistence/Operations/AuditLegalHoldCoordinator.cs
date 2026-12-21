@@ -49,10 +49,11 @@ public sealed class AuditLegalHoldCoordinator
         if (journal.ReadHolds().Any(hold => hold.HoldId == holdId && hold.ReleasedAt is not null))
             throw new InvalidOperationException("A released legal hold cannot be placed again with the same identifier.");
         journal.PlaceHold(holdId, scope, subjectId);
-        await DevelopmentDeletionHoldGuard.EnsureHeldAsync(connection, cancellationToken);
+        var generation = journal.GetRecoveryGeneration();
+        await DevelopmentDeletionHoldGuard.EnsureRecoveryHeldAsync(connection, journal, generation, cancellationToken);
         await ExecuteHoldProcedureAsync(connection, "dbo.usp_PlaceAuditLegalHoldCoordinated", holdId, reason,
             scope, subjectId, expectedReleased: false, cancellationToken: cancellationToken);
-        await DevelopmentDeletionHoldGuard.EnsureHeldAsync(connection, cancellationToken);
+        await DevelopmentDeletionHoldGuard.EnsureRecoveryHeldAsync(connection, journal, generation, cancellationToken);
     }
 
     /// <summary>Records a release request, updates SQL, and records release completion last.</summary>
@@ -68,16 +69,17 @@ public sealed class AuditLegalHoldCoordinator
         using var coordination = await journal.AcquireLockAsync(cancellationToken);
         await using var connection = await OpenConnectionAsync(cancellationToken);
         await AcquireBarrierAsync(connection, cancellationToken);
-        await DevelopmentDeletionHoldGuard.EnsureHeldAsync(connection, cancellationToken);
+        var generation = journal.GetRecoveryGeneration();
+        await DevelopmentDeletionHoldGuard.EnsureRecoveryHeldAsync(connection, journal, generation, cancellationToken);
         var hold = journal.ReadHolds().SingleOrDefault(item => item.HoldId == holdId)
             ?? throw new InvalidDataException("The legal hold is not present in external evidence.");
         journal.RequestHoldRelease(holdId);
-        await DevelopmentDeletionHoldGuard.EnsureHeldAsync(connection, cancellationToken);
+        await DevelopmentDeletionHoldGuard.EnsureRecoveryHeldAsync(connection, journal, generation, cancellationToken);
         await ExecuteHoldProcedureAsync(connection, "dbo.usp_ReleaseAuditLegalHoldCoordinated", holdId, reason,
             hold.Scope, hold.SubjectId, expectedReleased: false, cancellationToken: cancellationToken);
-        await DevelopmentDeletionHoldGuard.EnsureHeldAsync(connection, cancellationToken);
+        await DevelopmentDeletionHoldGuard.EnsureRecoveryHeldAsync(connection, journal, generation, cancellationToken);
         journal.ConfirmHoldReleased(holdId);
-        await DevelopmentDeletionHoldGuard.EnsureHeldAsync(connection, cancellationToken);
+        await DevelopmentDeletionHoldGuard.EnsureRecoveryHeldAsync(connection, journal, generation, cancellationToken);
     }
 
     /// <summary>Replays every protected hold state into SQL before a restored database is exposed.</summary>
@@ -90,24 +92,25 @@ public sealed class AuditLegalHoldCoordinator
         using var coordination = await journal.AcquireLockAsync(cancellationToken);
         await using var connection = await OpenConnectionAsync(cancellationToken);
         await AcquireBarrierAsync(connection, cancellationToken);
-        await DevelopmentDeletionHoldGuard.EnsureHeldAsync(connection, cancellationToken);
+        var generation = journal.GetRecoveryGeneration();
+        await DevelopmentDeletionHoldGuard.EnsureRecoveryHeldAsync(connection, journal, generation, cancellationToken);
         var holds = journal.ReadHolds();
         foreach (var hold in holds)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            await DevelopmentDeletionHoldGuard.EnsureHeldAsync(connection, cancellationToken);
+            await DevelopmentDeletionHoldGuard.EnsureRecoveryHeldAsync(connection, journal, generation, cancellationToken);
             await ExecuteHoldProcedureAsync(connection, "dbo.usp_PlaceAuditLegalHoldCoordinated", hold.HoldId,
                 reason, hold.Scope, hold.SubjectId, expectedReleased: hold.ReleasedAt is not null,
                 cancellationToken: cancellationToken);
             if (hold.ReleasedAt is not null)
             {
-                await DevelopmentDeletionHoldGuard.EnsureHeldAsync(connection, cancellationToken);
+                await DevelopmentDeletionHoldGuard.EnsureRecoveryHeldAsync(connection, journal, generation, cancellationToken);
                 await ExecuteHoldProcedureAsync(connection, "dbo.usp_ReleaseAuditLegalHoldCoordinated",
                     hold.HoldId, reason, hold.Scope, hold.SubjectId, expectedReleased: true,
                     cancellationToken: cancellationToken);
             }
         }
-        await DevelopmentDeletionHoldGuard.EnsureHeldAsync(connection, cancellationToken);
+        await DevelopmentDeletionHoldGuard.EnsureRecoveryHeldAsync(connection, journal, generation, cancellationToken);
         return holds.Count;
     }
 
