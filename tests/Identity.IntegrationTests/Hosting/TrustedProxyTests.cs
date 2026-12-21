@@ -91,6 +91,7 @@ public sealed class TrustedProxyTests
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Development");
+            builder.UseSetting("Images:Enabled", "false");
             builder.UseSetting("Iam:Enabled", "true");
             builder.UseSetting("Iam:Issuer", "https://identity.example.invalid/");
             builder.UseSetting("Iam:Audience", "https://api.example.invalid/");
@@ -98,6 +99,10 @@ public sealed class TrustedProxyTests
             builder.UseSetting("Iam:Auth0ClientSecret", "dummy");
             builder.UseSetting("Iam:TenantMfaClaimNamespace", "https://claims.example.invalid/auth/");
             builder.UseSetting("Iam:TenantMfaAllowedClients:0", "test-client");
+            builder.UseSetting("Iam:InvitationsEnabled", "false");
+            builder.UseSetting("Iam:ManagedVerificationEnabled", "false");
+            builder.UseSetting("Iam:EnterpriseSsoEnabled", "false");
+            builder.UseSetting("Iam:EnterpriseSsoSetupEnabled", "false");
             builder.UseSetting("ConnectionStrings:Identity", "Server=127.0.0.1;Database=identity;User ID=dummy;Encrypt=True;TrustServerCertificate=True");
             if (network is not null) builder.UseSetting("Iam:TrustedProxyNetworks:0", network);
             if (forwardLimit is not null) builder.UseSetting("Iam:ForwardLimit", forwardLimit);

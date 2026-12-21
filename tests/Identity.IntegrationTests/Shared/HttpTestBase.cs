@@ -69,6 +69,7 @@ public abstract class HttpTestBase(DatabaseFixture fixture)
         return new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Development");
+            builder.UseSetting("Images:Enabled", "false");
             builder.UseSetting("Iam:Enabled", "true");
             builder.UseSetting("Iam:Issuer", Issuer);
             builder.UseSetting("Iam:Audience", Audience);
@@ -87,6 +88,7 @@ public abstract class HttpTestBase(DatabaseFixture fixture)
             builder.UseSetting("ConnectionStrings:Identity", connectionString ?? Fixture.ConnectionString);
             builder.UseSetting("Iam:InvitationsEnabled", "false");
             builder.UseSetting("Iam:ManagedVerificationEnabled", "false");
+            builder.UseSetting("Iam:EnterpriseSsoSetupEnabled", "false");
             builder.UseSetting("Iam:Auth0InvitationConnection", "test-connection");
             builder.UseSetting("Iam:EnterpriseSsoEnabled", enterpriseSsoEnabled.ToString());
             if (enterpriseSsoEnabled)

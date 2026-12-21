@@ -411,6 +411,7 @@ public sealed class ImageSlotMigrationTests(DatabaseFixture fixture)
             var rollback = await Assert.ThrowsAsync<SqlException>(() =>
                 db.GetService<IMigrator>().MigrateAsync("20261218235400_RestrictMemberDirectory"));
             Assert.Equal(51307, rollback.Number);
+            await db.Database.MigrateAsync();
 
             await db.Database.ExecuteSqlInterpolatedAsync($"""
                 EXEC dbo.usp_UpdateOrganization @OrganizationId={organization}, @ExpectedVersion={version + 1},

@@ -174,29 +174,6 @@ public sealed class AuditRetentionCleanupTests(DatabaseFixture fixture)
         finally { await db.Database.EnsureDeletedAsync(); }
     }
 
-    /// <summary>Conservatively marks an older policy schema when installing cleanup.</summary>
-    [Fact]
-    public async Task LegacyPolicyUpgradePreservesUncertainHistory()
-    {
-        await using var db = await CreateDatabaseAsync();
-        try
-        {
-            var migrator = db.GetService<IMigrator>();
-            await migrator.MigrateAsync("20261220010000_AuditRetentionPolicy");
-            await db.Database.ExecuteSqlRawAsync("""
-                ALTER TABLE dbo.AuditRetentionPolicy DROP CONSTRAINT DF_AuditRetentionPolicy_PolicyEverChanged;
-                ALTER TABLE dbo.AuditRetentionPolicy DROP COLUMN PolicyEverChanged;
-                """);
-            await migrator.MigrateAsync();
-            Assert.Equal(1, await db.Database.SqlQueryRaw<int>("""
-                SELECT CONVERT(int, PolicyEverChanged) AS [Value] FROM dbo.AuditRetentionPolicy WHERE Id = 1
-                """).SingleAsync());
-            var error = await Assert.ThrowsAsync<SqlException>(() => migrator.MigrateAsync("20261220010000_AuditRetentionPolicy"));
-            Assert.Equal(51406, error.Number);
-        }
-        finally { await db.Database.EnsureDeletedAsync(); }
-    }
-
     /// <summary>Rolls back deletion and trigger disablement if audit or policy validation fails.</summary>
     [Fact]
     public async Task CleanupFailsClosedAndRollsBackOnAuditFailure()

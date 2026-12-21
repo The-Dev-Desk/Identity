@@ -56,3 +56,93 @@ resource "azurerm_role_assignment" "image_storage_api" {
   role_definition_name = "Storage Blob Data Contributor"
   principal_id         = azurerm_user_assigned_identity.runtime["api"].principal_id
 }
+
+resource "azurerm_storage_container" "deletion_evidence" {
+  count                 = var.deletion_evidence_enabled ? 1 : 0
+  name                  = "deletion-evidence"
+  storage_account_id    = azurerm_storage_account.images[0].id
+  container_access_type = "private"
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "azurerm_storage_container" "deletion_control" {
+  count                 = var.deletion_evidence_enabled ? 1 : 0
+  name                  = "deletion-control"
+  storage_account_id    = azurerm_storage_account.images[0].id
+  container_access_type = "private"
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "azurerm_storage_container_immutability_policy" "deletion_evidence" {
+  count = var.deletion_evidence_enabled ? 1 : 0
+
+  storage_container_resource_manager_id = azurerm_storage_container.deletion_evidence[0].id
+  immutability_period_in_days           = var.deletion_evidence_retention_days
+  protected_append_writes_enabled       = true
+  locked                                = true
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "azurerm_storage_container_immutability_policy" "deletion_control" {
+  count = var.deletion_evidence_enabled ? 1 : 0
+
+  storage_container_resource_manager_id = azurerm_storage_container.deletion_control[0].id
+  immutability_period_in_days           = var.deletion_evidence_retention_days
+  protected_append_writes_enabled       = true
+  locked                                = true
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "azurerm_role_assignment" "deletion_evidence_api" {
+  count                = var.deletion_evidence_enabled ? 1 : 0
+  scope                = azurerm_storage_container.deletion_evidence[0].id
+  role_definition_name = "Storage Blob Data Contributor"
+  principal_id         = azurerm_user_assigned_identity.runtime["api"].principal_id
+}
+
+resource "azurerm_role_assignment" "deletion_evidence_worker" {
+  count                = var.deletion_evidence_enabled ? 1 : 0
+  scope                = azurerm_storage_container.deletion_evidence[0].id
+  role_definition_name = "Storage Blob Data Contributor"
+  principal_id         = azurerm_user_assigned_identity.runtime["worker"].principal_id
+}
+
+resource "azurerm_role_assignment" "deletion_evidence_operator" {
+  count                = var.deletion_evidence_enabled ? 1 : 0
+  scope                = azurerm_storage_container.deletion_evidence[0].id
+  role_definition_name = "Storage Blob Data Contributor"
+  principal_id         = var.deletion_evidence_operator_object_id
+}
+
+resource "azurerm_role_assignment" "deletion_control_api" {
+  count                = var.deletion_evidence_enabled ? 1 : 0
+  scope                = azurerm_storage_container.deletion_control[0].id
+  role_definition_name = "Storage Blob Data Reader"
+  principal_id         = azurerm_user_assigned_identity.runtime["api"].principal_id
+}
+
+resource "azurerm_role_assignment" "deletion_control_worker" {
+  count                = var.deletion_evidence_enabled ? 1 : 0
+  scope                = azurerm_storage_container.deletion_control[0].id
+  role_definition_name = "Storage Blob Data Reader"
+  principal_id         = azurerm_user_assigned_identity.runtime["worker"].principal_id
+}
+
+resource "azurerm_role_assignment" "deletion_control_operator" {
+  count                = var.deletion_evidence_enabled ? 1 : 0
+  scope                = azurerm_storage_container.deletion_control[0].id
+  role_definition_name = "Storage Blob Data Contributor"
+  principal_id         = var.deletion_evidence_operator_object_id
+}

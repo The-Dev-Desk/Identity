@@ -24,14 +24,6 @@ public class Program
         var builder = WebApplication.CreateBuilder(args);
         using var enrollment = DevelopmentDeletionEnrollment.OpenHost(builder.Environment.IsDevelopment());
         DevelopmentDeletionRuntime? deletionRuntime = null;
-        if (enrollment.IsEnrolled)
-        {
-            deletionRuntime = new DevelopmentDeletionRuntime(
-                builder.Configuration.GetConnectionString("Identity")!,
-                builder.Configuration.GetConnectionString("IdentityOrganizationRecovery")!,
-                builder.Configuration.GetConnectionString("IdentityAccountRecovery")!, enrollment);
-            deletionRuntime.EnsureSafeAsync(CancellationToken.None).GetAwaiter().GetResult();
-        }
         builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
         builder.Logging.AddFilter<OpenTelemetryLoggerProvider>("Identity.Api.Middleware.SecurityFailureMonitoringMiddleware", LogLevel.None);
         builder.AddServiceDefaults();
@@ -54,6 +46,26 @@ public class Program
         if (iamEnabled && !builder.Configuration.GetValue("Iam:TenantMfaRequired", true) &&
             !builder.Environment.IsDevelopment())
             throw new InvalidOperationException("Iam:TenantMfaRequired may be disabled only in Development.");
+        var deletionEvidenceEnabled = builder.Configuration.GetValue<bool>("DeletionEvidence:Enabled");
+        var evidenceRetentionDays = deletionEvidenceEnabled
+            ? builder.Configuration.GetValue<int>("DeletionEvidence:MinimumRetentionDays") : (int?)null;
+        var evidenceContainer = deletionEvidenceEnabled
+            ? DeletionEvidenceStorageClient.Create(builder.Configuration, builder.Environment) : null;
+        if (deletionEvidenceEnabled)
+        {
+            if (!iamEnabled)
+                throw new InvalidOperationException("Deletion evidence storage requires IAM.");
+            builder.Services.AddDeletionEvidenceStorage(evidenceContainer!, evidenceRetentionDays!.Value);
+        }
+        if (enrollment.IsEnrolled)
+        {
+            deletionRuntime = new DevelopmentDeletionRuntime(
+                builder.Configuration.GetConnectionString("Identity")!,
+                builder.Configuration.GetConnectionString("IdentityOrganizationRecovery")!,
+                builder.Configuration.GetConnectionString("IdentityAccountRecovery")!, enrollment,
+                evidenceContainer, evidenceRetentionDays);
+            deletionRuntime.EnsureSafeAsync(CancellationToken.None).GetAwaiter().GetResult();
+        }
         var imagesEnabled = builder.Configuration.GetValue<bool>("Images:Enabled");
         if (imagesEnabled && !iamEnabled)
             throw new InvalidOperationException("Image storage requires IAM.");

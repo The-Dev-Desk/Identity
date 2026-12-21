@@ -1,0 +1,45 @@
+name: Monitor production TLS certificate
+
+on:
+  schedule:
+    - cron: '17 8 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect-certificate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify configured public hostname and certificate expiry
+        env:
+          DOMAIN: ${{ vars.PRODUCTION_CUSTOM_DOMAIN }}
+          WARNING_DAYS: '30'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$DOMAIN" ]]; then
+            echo "::error::Set the repository variable PRODUCTION_CUSTOM_DOMAIN to the production HTTPS hostname."
+            exit 1
+          fi
+          if [[ ! "$DOMAIN" =~ ^[A-Za-z0-9.-]+$ ]]; then
+            echo "::error::PRODUCTION_CUSTOM_DOMAIN must be a hostname without a scheme, port, or path."
+            exit 1
+          fi
+
+          certificate="$(openssl s_client \
+            -connect "${DOMAIN}:443" \
+            -servername "$DOMAIN" \
+            -verify_hostname "$DOMAIN" \
+            -verify_return_error \
+            </dev/null 2>/dev/null | openssl x509 -noout -enddate)"
+          not_after="${certificate#notAfter=}"
+          expiry_epoch="$(date -u -d "$not_after" +%s)"
+          warning_epoch="$(( $(date -u +%s) + WARNING_DAYS * 24 * 60 * 60 ))"
+          echo "Certificate for ${DOMAIN} expires ${not_after}." >> "$GITHUB_STEP_SUMMARY"
+          if (( expiry_epoch <= warning_epoch )); then
+            echo "::error::The certificate expires within ${WARNING_DAYS} days; renew and verify it using the configured certificate provider."
+            exit 1
+          fi

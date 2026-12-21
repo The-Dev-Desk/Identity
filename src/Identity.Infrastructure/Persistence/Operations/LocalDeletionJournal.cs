@@ -5,9 +5,10 @@ namespace Identity.Infrastructure.Persistence.Operations;
 
 /// <summary>Records development deletion intents separately from the database backup.</summary>
 /// <remarks>This local file is not a production-grade deletion journal. A pending intent must be reconciled before a restored database is exposed.</remarks>
-internal sealed class LocalDeletionJournal
+internal sealed class LocalDeletionJournal : IDeletionJournal
 {
     private const string Header = "Identity.LocalDeletionJournal.v1\n";
+    private const string GenerationHeader = "Identity.LocalDeletionRecoveryGeneration.v1\n";
     private const long MaximumBytes = 8 * 1024 * 1024;
     private static readonly UTF8Encoding Encoding = new(false, true);
     private readonly string path;
@@ -58,6 +59,46 @@ internal sealed class LocalDeletionJournal
         return Parse(stream).Values.ToArray();
     }
 
+    /// <inheritdoc />
+    public async Task<IDisposable> AcquireLockAsync(CancellationToken cancellationToken) =>
+        await DevelopmentDeletionJournalLock.AcquireAsync(path, cancellationToken);
+
+    /// <inheritdoc />
+    public void EnsureReady() { }
+
+    /// <inheritdoc />
+    public long GetRecoveryGeneration()
+    {
+        try
+        {
+            using var stream = new FileStream(GenerationPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            return ParseGeneration(stream);
+        }
+        catch (FileNotFoundException)
+        {
+            return 0;
+        }
+    }
+
+    /// <inheritdoc />
+    public long AdvanceRecoveryGeneration()
+    {
+        using var stream = new FileStream(GenerationPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        if (stream.Length == 0)
+        {
+            stream.Write(Encoding.GetBytes(GenerationHeader));
+            stream.Flush(true);
+        }
+        var next = checked(ParseGeneration(stream) + 1);
+        var bytes = Encoding.GetBytes(next.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\n");
+        if (stream.Length + bytes.Length > MaximumBytes)
+            throw new InvalidDataException("The local deletion recovery generation history exceeds its size limit.");
+        stream.Position = stream.Length;
+        stream.Write(bytes);
+        stream.Flush(true);
+        return next;
+    }
+
     private void Append(JournalEvent entry)
     {
         Validate(entry);
@@ -96,6 +137,30 @@ internal sealed class LocalDeletionJournal
             Encoding.GetByteCount(JsonSerializer.Serialize(new JournalEvent(operationId, kind, resourceId, "cancelled")) + "\n"));
 
     private FileStream Open() => new(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+
+    private string GenerationPath => path + ".generation";
+
+    private static long ParseGeneration(FileStream stream)
+    {
+        if (stream.Length > MaximumBytes)
+            throw new InvalidDataException("The local deletion recovery generation history exceeds its size limit.");
+        stream.Position = 0;
+        using var reader = new StreamReader(stream, Encoding, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+        var content = reader.ReadToEnd();
+        if (!content.StartsWith(GenerationHeader, StringComparison.Ordinal) || !content.EndsWith('\n'))
+            throw new InvalidDataException("The local deletion recovery generation history is incomplete or invalid.");
+        var lines = content[GenerationHeader.Length..].Split('\n');
+        var generation = 0L;
+        foreach (var line in lines[..^1])
+        {
+            if (!long.TryParse(line, System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture, out var value) ||
+                value != generation + 1)
+                throw new InvalidDataException("The local deletion recovery generation history is invalid.");
+            generation = value;
+        }
+        return generation;
+    }
 
     private static Dictionary<Guid, LocalDeletionOperation> Parse(FileStream stream)
     {

@@ -1,9 +1,11 @@
+using Azure.Storage.Blobs;
 using Identity.Infrastructure.Persistence.Auditing;
 using Identity.Infrastructure.Persistence.Database;
 using Identity.Infrastructure.Persistence.Operations;
 using Identity.Infrastructure.Persistence.Organizations.Deletion;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Testcontainers.Azurite;
 using Xunit;
 
 namespace Identity.IntegrationTests.Features.Organizations;
@@ -37,6 +39,40 @@ public sealed class OrganizationDeletionCoordinatorTests(DatabaseFixture fixture
             await db.Database.ExecuteSqlInterpolatedAsync($"EXEC dbo.usp_ReleaseAuditLegalHold @Id={hold}, @Reason={"test"}");
             await coordinator.DeleteAsync(operation, organization, 1, CancellationToken.None);
             Assert.False(await db.Organizations.AnyAsync(x => x.Id == organization));
+        }
+        finally { DeleteJournal(path); }
+    }
+
+    /// <summary>An active external organization hold blocks purge before a deletion intent is written.</summary>
+    [Fact]
+    public async Task BlobHoldEvidenceBlocksOrganizationPurge()
+    {
+        var path = NewJournal();
+        await using var azurite = new AzuriteBuilder(
+            "mcr.microsoft.com/azure-storage/azurite:3.38.0@sha256:c26024d62bf4a5b88a40968afd217234c00e1fc9a4790dc6105d1ca7979f6eec")
+            .WithCommand("--disableTelemetry")
+            .Build();
+        try
+        {
+            await azurite.StartAsync();
+            var container = new BlobContainerClient(azurite.GetConnectionString(), "deletion-evidence");
+            await container.CreateAsync();
+            var control = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control");
+            await control.CreateAsync();
+            var journal = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
+            await using var database = await IsolatedDatabase.CreateAsync(fixture);
+            var db = database.Context;
+            var (organization, _) = await SeedAsync(db);
+            journal.PlaceHold(Guid.NewGuid(), "organization", organization);
+            var coordinator = new OrganizationDeletionCoordinator(
+                db, TimeProvider.System, path, evidenceJournal: journal);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                coordinator.DeleteAsync(Guid.NewGuid(), organization, 1, CancellationToken.None));
+
+            Assert.Empty(journal.Read());
+            Assert.Single(journal.ReadHolds());
+            Assert.True(await db.Organizations.AnyAsync(x => x.Id == organization));
         }
         finally { DeleteJournal(path); }
     }
@@ -162,6 +198,52 @@ public sealed class OrganizationDeletionCoordinatorTests(DatabaseFixture fixture
             Assert.True(await db.Organizations.AnyAsync(x => x.Id == organization));
             File.Delete(path);
             await Assert.ThrowsAsync<FileNotFoundException>(() => coordinator.EnsureSafeAsync(CancellationToken.None));
+        }
+        finally { DeleteJournal(path); }
+    }
+
+    /// <summary>A restored SQL database cannot replay pending or committed organization Blob evidence.</summary>
+    /// <param name="committed">Whether the original database completed the purge.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RestoredDatabaseRejectsBlobDeletionEvidence(bool committed)
+    {
+        var path = NewJournal();
+        await using var azurite = new AzuriteBuilder(
+            "mcr.microsoft.com/azure-storage/azurite:3.38.0@sha256:c26024d62bf4a5b88a40968afd217234c00e1fc9a4790dc6105d1ca7979f6eec")
+            .WithCommand("--disableTelemetry")
+            .Build();
+        try
+        {
+            await azurite.StartAsync();
+            var container = new BlobContainerClient(azurite.GetConnectionString(), "deletion-evidence");
+            await container.CreateAsync();
+            var control = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control");
+            await control.CreateAsync();
+            var journal = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
+            await using var original = await IsolatedDatabase.CreateAsync(fixture);
+            await using var restored = await IsolatedDatabase.CreateAsync(fixture);
+            var originalDb = original.Context;
+            var (organization, _) = await SeedAsync(originalDb);
+            var operation = Guid.NewGuid();
+            var coordinator = new OrganizationDeletionCoordinator(
+                originalDb, TimeProvider.System, path, evidenceJournal: journal);
+
+            if (committed)
+                await coordinator.DeleteAsync(operation, organization, 1, CancellationToken.None);
+            else
+                journal.Begin(operation, "organization", organization);
+
+            var restoredCoordinator = new OrganizationDeletionCoordinator(
+                restored.Context, TimeProvider.System, path, evidenceJournal: journal);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                restoredCoordinator.EnsureSafeAsync(CancellationToken.None));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                restoredCoordinator.DeleteAsync(operation, organization, 1, CancellationToken.None));
+
+            Assert.Equal(committed ? "committed" : "pending", Assert.Single(journal.Read()).Phase);
+            Assert.False(await restored.Context.Organizations.AnyAsync(x => x.Id == organization));
         }
         finally { DeleteJournal(path); }
     }

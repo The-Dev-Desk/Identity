@@ -19,6 +19,8 @@ public sealed class DevelopmentDeletionRuntime
     private readonly string accountRecoveryConnection;
     private readonly string journalPath;
     private readonly DevelopmentDeletionEnrollment enrollment;
+    private readonly IDeletionJournal journal;
+    private readonly long recoveryGeneration;
     private (string Server, string Database)? verifiedIdentity;
 
     /// <summary>Creates a runtime for the enrolled user's fixed journal.</summary>
@@ -26,8 +28,11 @@ public sealed class DevelopmentDeletionRuntime
     /// <param name="organizationRecoveryConnection">The read-only organization recovery connection.</param>
     /// <param name="accountRecoveryConnection">The read-only account recovery connection.</param>
     /// <param name="enrollment">The host's active enrollment handle.</param>
+    /// <param name="evidenceContainer">The independently protected evidence containers, when enabled.</param>
+    /// <param name="minimumRetentionDays">The required locked retention period when evidence storage is enabled.</param>
     public DevelopmentDeletionRuntime(string applicationConnection, string organizationRecoveryConnection,
-        string accountRecoveryConnection, DevelopmentDeletionEnrollment enrollment)
+        string accountRecoveryConnection, DevelopmentDeletionEnrollment enrollment, DeletionEvidenceContainers? evidenceContainer = null,
+        int? minimumRetentionDays = null)
     {
         if (!enrollment.IsEnrolled || !enrollment.IsActive)
             throw new InvalidOperationException("Development deletion has not been enrolled.");
@@ -36,7 +41,18 @@ public sealed class DevelopmentDeletionRuntime
         this.organizationRecoveryConnection = Required(organizationRecoveryConnection);
         this.accountRecoveryConnection = Required(accountRecoveryConnection);
         journalPath = enrollment.JournalPath;
+        if (evidenceContainer is not null && minimumRetentionDays is null)
+            throw new ArgumentException("Evidence storage requires its minimum retention period.", nameof(minimumRetentionDays));
+        if (evidenceContainer is null && minimumRetentionDays is not null)
+            throw new ArgumentException("A retention period requires evidence storage.", nameof(evidenceContainer));
+        journal = evidenceContainer is null
+            ? new LocalDeletionJournal(journalPath)
+            : new BlobDeletionJournal(evidenceContainer, minimumRetentionDays!.Value);
+        recoveryGeneration = journal.GetRecoveryGeneration();
     }
+
+    /// <summary>Gets the generation the host must present for deletion operations.</summary>
+    public long RecoveryGeneration => recoveryGeneration;
 
     /// <summary>Verifies the enrolled journal and both deletion inventories before host exposure.</summary>
     /// <param name="cancellationToken">The cancellation token.</param>
@@ -49,7 +65,8 @@ public sealed class DevelopmentDeletionRuntime
         await using var organizations = Context(organizationRecoveryConnection);
         await using var accounts = Context(accountRecoveryConnection);
         await EnsureSameDatabaseAsync(application, organizations, cancellationToken);
-        await new DevelopmentDeletionRecoveryGuard(organizations, accounts, journalPath).EnsureSafeAsync(cancellationToken);
+        await new DevelopmentDeletionRecoveryGuard(organizations, accounts, journalPath, journal, recoveryGeneration)
+            .EnsureSafeAsync(cancellationToken);
         verifiedIdentity = await DevelopmentDeletionRecoveryGuard.DatabaseIdentityAsync(application, cancellationToken);
     }
 
@@ -83,12 +100,13 @@ public sealed class DevelopmentDeletionRuntime
     }
 
     /// <summary>Checks whether the journal contains a pending account intent before host startup.</summary>
+    /// <param name="cancellationToken">A token for cancelling the journal read.</param>
     /// <returns>True when account recovery must be attempted before the shared guard.</returns>
-    public bool HasPendingAccounts()
+    public async Task<bool> HasPendingAccountsAsync(CancellationToken cancellationToken)
     {
         EnsureActive();
-        using var coordination = new FileStream(journalPath + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-        return new LocalDeletionJournal(journalPath).Read().Any(x => x.Kind == "user" && x.Phase == "pending");
+        using var coordination = await journal.AcquireLockAsync(cancellationToken);
+        return journal.Read().Any(x => x.Kind == "user" && x.Phase == "pending");
     }
 
     /// <summary>Replays proven organization image purges before exposing the enrolled database.</summary>
@@ -118,7 +136,7 @@ public sealed class DevelopmentDeletionRuntime
         await EnsureSameDatabaseAsync(application, mutation, cancellationToken);
         var imageStore = new SqlImagePurgeStore(mutation, ImageOwnerKind.Organization);
         var coordinator = new OrganizationDeletionCoordinator(mutation, timeProvider, journalPath, accounts,
-            new OrganizationImagePurge(imageStore, new ImageBlobStore(container)));
+            new OrganizationImagePurge(imageStore, new ImageBlobStore(container)), journal, recoveryGeneration);
         foreach (var intent in intents)
         {
             EnsureActive();
@@ -209,7 +227,8 @@ public sealed class DevelopmentDeletionRuntime
         await EnsureSameDatabaseAsync(application, mutation, cancellationToken);
         var imageCleanup = imageContainer is null ? null :
             new OrganizationImagePurge(new SqlImagePurgeStore(mutation, ImageOwnerKind.Organization), new ImageBlobStore(imageContainer));
-        var coordinator = new OrganizationDeletionCoordinator(mutation, timeProvider, journalPath, accounts, imageCleanup);
+        var coordinator = new OrganizationDeletionCoordinator(
+            mutation, timeProvider, journalPath, accounts, imageCleanup, journal, recoveryGeneration);
         if (!await coordinator.IsPurgeSafeAsync(cancellationToken))
             return 0;
         var candidates = await ListCandidatesAsync(mutation, timeProvider.GetUtcNow(), limit, cancellationToken);

@@ -40,6 +40,7 @@ public sealed class ApplicationRegistrationTests
         using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Development");
+            builder.UseSetting("Images:Enabled", "false");
             builder.UseSetting("Iam:Enabled", "true");
             builder.UseSetting("Iam:Issuer", "https://identity.example.invalid/");
             builder.UseSetting("Iam:Audience", "https://api.example.invalid/");
@@ -50,6 +51,8 @@ public sealed class ApplicationRegistrationTests
             builder.UseSetting("ConnectionStrings:Identity", "Server=127.0.0.1,1;Database=identity;User ID=test;Connect Timeout=1;Encrypt=True;TrustServerCertificate=True");
             builder.UseSetting("Iam:InvitationsEnabled", invitationsEnabled.ToString());
             builder.UseSetting("Iam:ManagedVerificationEnabled", "false");
+            builder.UseSetting("Iam:EnterpriseSsoEnabled", "false");
+            builder.UseSetting("Iam:EnterpriseSsoSetupEnabled", "false");
             if (invitationsEnabled)
             {
                 builder.UseSetting("Iam:KeyVaultUri", "https://example.vault.azure.net/");
@@ -103,6 +106,9 @@ public sealed class ApplicationRegistrationTests
         {
             builder.UseEnvironment("Development");
             builder.UseSetting("Iam:Enabled", "false");
+            builder.UseSetting("Images:Enabled", "false");
+            builder.UseSetting("Iam:EnterpriseSsoEnabled", "false");
+            builder.UseSetting("Iam:EnterpriseSsoSetupEnabled", "false");
         });
         using var client = factory.CreateClient();
         var endpoints = factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>();

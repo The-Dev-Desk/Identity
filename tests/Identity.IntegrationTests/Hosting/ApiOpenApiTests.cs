@@ -278,6 +278,7 @@ public sealed class ApiOpenApiTests
         builder.UseSetting("Iam:Enabled", iamEnabled.ToString());
         builder.UseSetting("Images:Enabled", "false");
         builder.UseSetting("Iam:EnterpriseSsoEnabled", "false");
+        builder.UseSetting("Iam:EnterpriseSsoSetupEnabled", "false");
         builder.UseSetting("Iam:Issuer", "https://identity.example.invalid/");
         builder.UseSetting("Iam:Audience", "https://api.example.invalid/");
         builder.UseSetting("Iam:Auth0ClientId", "test-client");

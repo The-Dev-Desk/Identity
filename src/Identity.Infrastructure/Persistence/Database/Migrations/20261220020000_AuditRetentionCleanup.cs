@@ -11,11 +11,6 @@ public sealed class AuditRetentionCleanup : Migration
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
     {
-        migrationBuilder.Sql("""
-            IF COL_LENGTH(N'dbo.AuditRetentionPolicy', N'PolicyEverChanged') IS NULL
-                ALTER TABLE dbo.AuditRetentionPolicy ADD PolicyEverChanged bit NOT NULL
-                    CONSTRAINT DF_AuditRetentionPolicy_PolicyEverChanged DEFAULT 1;
-            """);
         migrationBuilder.Sql($"EXEC(N'{AuditRetentionPolicy.SetPolicyProcedure.Replace("'", "''", StringComparison.Ordinal)}');");
         migrationBuilder.Sql("CREATE ROLE AuditCleanupOperator AUTHORIZATION dbo;");
         var eligibility = """

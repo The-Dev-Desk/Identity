@@ -34,7 +34,7 @@ internal static class DevelopmentAccountDeletionWorkerHosting
         var connections = new DevelopmentAccountDeletionConnections(
             Required("ConnectionStrings:IdentityAccountDeletion"),
             Required("ConnectionStrings:IdentityAccountRecovery"),
-            Required("ConnectionStrings:IdentityOrganizationRecovery"), enrollment.JournalPath);
+            Required("ConnectionStrings:IdentityOrganizationRecovery"), enrollment.JournalPath, runtime.RecoveryGeneration);
         await connections.VerifyMutationTargetAsync(runtime, cancellationToken);
         var settings = new Auth0Settings(Required("Worker:Auth0Issuer"), Required("Worker:Auth0ClientId"),
             Required("Worker:Auth0ClientSecret"), builder.Configuration["Worker:Auth0ManagementIssuer"]);

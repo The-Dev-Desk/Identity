@@ -19,17 +19,22 @@ public sealed class DevelopmentAccountDeletionConnections
     /// <param name="accountRecovery">The account recovery connection string.</param>
     /// <param name="organizationRecovery">The organization recovery connection string.</param>
     /// <param name="journalPath">The absolute path of the existing external journal.</param>
-    public DevelopmentAccountDeletionConnections(string mutation, string accountRecovery, string organizationRecovery, string journalPath)
+    /// <param name="recoveryGeneration">The generation configured for this host.</param>
+    public DevelopmentAccountDeletionConnections(string mutation, string accountRecovery, string organizationRecovery,
+        string journalPath, long recoveryGeneration = 0)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(mutation);
         ArgumentException.ThrowIfNullOrWhiteSpace(accountRecovery);
         ArgumentException.ThrowIfNullOrWhiteSpace(organizationRecovery);
         if (string.IsNullOrWhiteSpace(journalPath) || !Path.IsPathFullyQualified(journalPath))
             throw new ArgumentException("The existing journal path must be absolute.", nameof(journalPath));
+        if (recoveryGeneration < 0)
+            throw new ArgumentOutOfRangeException(nameof(recoveryGeneration));
         Mutation = mutation;
         AccountRecovery = accountRecovery;
         OrganizationRecovery = organizationRecovery;
         JournalPath = Path.GetFullPath(journalPath);
+        RecoveryGeneration = recoveryGeneration;
     }
 
     /// <summary>Gets the account mutation connection string.</summary>
@@ -43,6 +48,9 @@ public sealed class DevelopmentAccountDeletionConnections
 
     /// <summary>Gets the external deletion journal path.</summary>
     internal string JournalPath { get; }
+
+    /// <summary>Gets the generation the deletion host must present.</summary>
+    internal long RecoveryGeneration { get; }
 
     /// <summary>Verifies the mutation principal targets the guarded database and can execute its required procedures.</summary>
     /// <param name="cancellationToken">A token for cancelling the operation.</param>
@@ -82,7 +90,8 @@ public static class DevelopmentAccountDeletionRegistration
     {
         Validate(services, environment, connections);
         services.AddScoped<DevelopmentAccountDeletionRuntime>(provider => new DevelopmentAccountDeletionRuntime(
-            connections, provider.GetRequiredService<IDevelopmentAccountDeletionGate>(), null));
+            connections, provider.GetRequiredService<IDevelopmentAccountDeletionGate>(), null, null,
+            provider.GetService<IDeletionJournal>()));
         services.AddScoped<IDevelopmentAccountDeletionQueue>(provider => provider.GetRequiredService<DevelopmentAccountDeletionRuntime>());
         return services;
     }
@@ -100,7 +109,8 @@ public static class DevelopmentAccountDeletionRegistration
         Validate(services, environment, connections);
         services.AddScoped<DevelopmentAccountDeletionRuntime>(provider => new DevelopmentAccountDeletionRuntime(
             connections, provider.GetRequiredService<IDevelopmentAccountDeletionGate>(),
-            provider.GetRequiredService<IIdentityDeletionProvider>(), imageContainer));
+            provider.GetRequiredService<IIdentityDeletionProvider>(), imageContainer,
+            provider.GetService<IDeletionJournal>()));
         services.AddScoped<IDevelopmentAccountDeletionQueue>(provider => provider.GetRequiredService<DevelopmentAccountDeletionRuntime>());
         services.AddScoped<IDevelopmentAccountDeletionRecovery>(provider => provider.GetRequiredService<DevelopmentAccountDeletionRuntime>());
         return services;
@@ -132,8 +142,10 @@ internal sealed class DevelopmentAccountDeletionRuntime : IDevelopmentAccountDel
     /// <param name="gate">The deletion and recovery guard.</param>
     /// <param name="provider">The identity deletion provider, when available.</param>
     /// <param name="imageContainer">The image container when image storage is enabled.</param>
+    /// <param name="evidenceJournal">The external journal when protected evidence storage is enabled.</param>
     public DevelopmentAccountDeletionRuntime(DevelopmentAccountDeletionConnections connections,
-        IDevelopmentAccountDeletionGate gate, IIdentityDeletionProvider? provider, BlobContainerClient? imageContainer = null)
+        IDevelopmentAccountDeletionGate gate, IIdentityDeletionProvider? provider, BlobContainerClient? imageContainer = null,
+        IDeletionJournal? evidenceJournal = null)
     {
         this.gate = gate;
         mutation = Context(connections.Mutation);
@@ -142,7 +154,7 @@ internal sealed class DevelopmentAccountDeletionRuntime : IDevelopmentAccountDel
         var imageCleanup = imageContainer is null ? null :
             new ImagePurge(new SqlImagePurgeStore(mutation, ImageOwnerKind.User), new ImageBlobStore(imageContainer));
         coordinator = new AccountDeletionCoordinator(mutation, accountRecovery, organizationRecovery, provider, connections.JournalPath,
-            imageCleanup);
+            imageCleanup, evidenceJournal, connections.RecoveryGeneration);
     }
 
     /// <inheritdoc />
