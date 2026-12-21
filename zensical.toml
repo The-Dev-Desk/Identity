@@ -8,7 +8,7 @@ edit_uri = "edit/main/docs/"
 extra_css = ["assets/portal.css"]
 nav = [
   { "Home" = "index.md" },
-  { "Billing Service" = "billing.md" },
+  { "Billing Service" = "https://docs.thedevdesk.com/billing/" },
   { "Identity Platform" = [
     "identity/index.md",
     { "Getting started" = [
