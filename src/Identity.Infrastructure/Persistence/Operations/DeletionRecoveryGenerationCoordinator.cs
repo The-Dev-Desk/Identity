@@ -44,6 +44,8 @@ public sealed class DeletionRecoveryGenerationCoordinator
         await AcquireBarrierAsync(connection, cancellationToken);
         var current = journal.GetRecoveryGeneration();
         await AssertGenerationAsync(connection, current, cancellationToken);
+        if (journal.Read().Any(operation => operation.Phase == "pending"))
+            throw new InvalidOperationException("Pending deletion evidence must be resolved before preparing a restore.");
         var next = journal.AdvanceRecoveryGeneration();
         return await SetGenerationAsync(connection, next, cancellationToken);
     }
