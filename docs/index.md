@@ -12,7 +12,7 @@ Explore setup guides, API references, and operational documentation for
 open-source projects from The Dev Desk.
 
 [Explore Identity](identity/index.md){ .md-button .md-button--primary }
-[Explore Billing](billing.md){ .md-button }
+[Explore Billing](https://docs.thedevdesk.com/billing/){ .md-button }
 [View on GitHub](https://github.com/The-Dev-Desk/identity){ .md-button }
 
 </div>
@@ -35,6 +35,6 @@ open-source projects from The Dev Desk.
     Documentation for the Billing Service API, including its Stripe sandbox
     setup, architecture, and local development guide.
 
-    [Start with Billing](billing.md)
+    [Start with Billing](https://docs.thedevdesk.com/billing/)
 
 </div>
