@@ -32,6 +32,7 @@ public sealed class AuditLegalHoldCoordinatorTests(DatabaseFixture fixture)
             var control = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control");
             await control.CreateAsync();
             var journal = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
+            journal.InitializeCoordinationLock();
             var coordinator = new AuditLegalHoldCoordinator(db.Database.GetConnectionString()!, journal);
             var holdId = Guid.NewGuid();
             var userId = Guid.NewGuid();
@@ -107,6 +108,7 @@ public sealed class AuditLegalHoldCoordinatorTests(DatabaseFixture fixture)
             var control = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control");
             await control.CreateAsync();
             var journal = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
+            journal.InitializeCoordinationLock();
             var coordinator = new AuditLegalHoldCoordinator(db.Database.GetConnectionString()!, journal);
             var existingHold = Guid.NewGuid();
             var newHold = Guid.NewGuid();
@@ -164,6 +166,7 @@ public sealed class AuditLegalHoldCoordinatorTests(DatabaseFixture fixture)
             }), HttpPipelinePosition.PerCall);
             var guardedControl = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control", options);
             var journal = new BlobDeletionJournal(new(container, guardedControl), 365, skipPolicyValidation: true);
+            journal.InitializeCoordinationLock();
             var coordinator = new AuditLegalHoldCoordinator(db.Database.GetConnectionString()!, journal);
             var holdId = Guid.NewGuid();
             await coordinator.PlaceAsync(holdId, "global", null, "hold", CancellationToken.None);
@@ -265,6 +268,7 @@ public sealed class AuditLegalHoldCoordinatorTests(DatabaseFixture fixture)
             var control = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control");
             await control.CreateAsync();
             var journal = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
+            journal.InitializeCoordinationLock();
             var holdId = Guid.NewGuid();
             await new AuditLegalHoldCoordinator(db.Database.GetConnectionString()!, journal)
                 .PlaceAsync(holdId, "global", null, "startup verification", CancellationToken.None);

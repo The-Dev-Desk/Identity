@@ -50,6 +50,7 @@ public sealed class BlobDeletionJournalTests
         var control = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control");
         await control.CreateAsync();
         var journal = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
+        journal.InitializeCoordinationLock();
         using var coordination = await journal.AcquireLockAsync(CancellationToken.None);
         var operation = Guid.NewGuid();
         var user = Guid.NewGuid();
@@ -66,6 +67,47 @@ public sealed class BlobDeletionJournalTests
         Assert.NotEmpty(container.GetBlobs(BlobTraits.None, BlobStates.None, "v1/", CancellationToken.None));
         Assert.Throws<InvalidDataException>(() => journal.Cancel(operation, "user", user));
         Assert.Throws<InvalidDataException>(() => journal.Begin(operation, "user", Guid.NewGuid()));
+    }
+
+    /// <summary>Serializes independent journal instances until the holder releases its shared lock.</summary>
+    [Fact]
+    public async Task SharedLockSerializesJournalInstances()
+    {
+        await using var azurite = new AzuriteBuilder(AzuriteImage).Build();
+        await azurite.StartAsync();
+        var container = new BlobContainerClient(azurite.GetConnectionString(), "deletion-evidence");
+        await container.CreateAsync();
+        var control = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control");
+        await control.CreateAsync();
+        var first = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
+        var second = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
+        first.InitializeCoordinationLock();
+
+        using (await first.AcquireLockAsync(CancellationToken.None))
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => second.AcquireLockAsync(timeout.Token));
+        }
+
+        using var acquired = await second.AcquireLockAsync(CancellationToken.None);
+    }
+
+    /// <summary>Refuses to silently recreate a missing operator-initialized coordination blob.</summary>
+    [Fact]
+    public async Task MissingCoordinationBlobFailsClosed()
+    {
+        await using var azurite = new AzuriteBuilder(AzuriteImage).Build();
+        await azurite.StartAsync();
+        var container = new BlobContainerClient(azurite.GetConnectionString(), "deletion-evidence");
+        await container.CreateAsync();
+        var control = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control");
+        await control.CreateAsync();
+        var journal = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
+
+        var error = await Assert.ThrowsAsync<RequestFailedException>(() => journal.AcquireLockAsync(CancellationToken.None));
+
+        Assert.Equal(404, error.Status);
+        Assert.False(await container.GetBlobClient("_system/coordination-lock").ExistsAsync());
     }
 
     /// <summary>Refuses either evidence container when its immutability policy is missing despite an active legal hold.</summary>

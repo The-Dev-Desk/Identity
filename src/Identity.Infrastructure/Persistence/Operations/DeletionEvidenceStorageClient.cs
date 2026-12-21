@@ -73,12 +73,15 @@ public static class DeletionEvidenceStorageClient
                 managedIdentityClientId: null, containerName: controlName, useAzureCliCredential: true));
     }
 
-    /// <summary>Initializes the operator-controlled retention probe and verifies both evidence policies.</summary>
+    /// <summary>Initializes the control retention probe and shared coordination blob and verifies evidence policies.</summary>
+    /// <remarks>All hosts must be stopped and in-flight work accounted for before initialization.</remarks>
     /// <param name="configuration">The operator command configuration.</param>
     public static void InitializeForOperator(IConfiguration configuration)
     {
         var containers = CreateForOperator(configuration, out var retentionDays);
-        new BlobDeletionJournal(containers, retentionDays, initializeControl: true).EnsureReady();
+        var journal = new BlobDeletionJournal(containers, retentionDays, initializeControl: true);
+        journal.EnsureReady();
+        journal.InitializeCoordinationLock();
     }
 
     /// <summary>Registers the journal and makes its immutable-retention policy a host-startup prerequisite.</summary>

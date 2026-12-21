@@ -334,8 +334,11 @@ or a hold is active or unreconciled. Clearing and eventual cleanup require a
 separately reviewed procedure and legal/privacy approval. Then initialize and
 verify both retention policies with
 `dotnet run --project src/Identity.Worker -- --initialize-deletion-evidence`.
-Repeat initialization if the configured minimum changes. Supply the audit
-reason interactively for hold operations. For example:
+Initialization also creates the shared coordination blob. Stop all deletion
+and recovery hosts before initialization or reinitialization; never recreate a
+missing coordination blob or break its lease while a host or external request
+may still be active. Repeat initialization if the configured minimum changes.
+Supply the audit reason interactively for hold operations. For example:
 
 ```text
 dotnet run --project src/Identity.Worker -- --place-audit-hold HOLD_GUID organization ORGANIZATION_GUID

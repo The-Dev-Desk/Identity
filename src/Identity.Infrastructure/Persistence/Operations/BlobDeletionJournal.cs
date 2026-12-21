@@ -1,7 +1,9 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Azure;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
+using Azure.Storage.Blobs.Specialized;
 
 namespace Identity.Infrastructure.Persistence.Operations;
 
@@ -9,13 +11,14 @@ namespace Identity.Infrastructure.Persistence.Operations;
 /// <remarks>
 /// Both containers must have locked time-based immutability policies with protected append writes enabled.
 /// The control container must also have an independently managed legal hold.
-/// Callers must also hold the SQL deletion/hold barrier while changing evidence.
+/// Callers must hold the shared Blob lease and SQL deletion/hold barrier while changing evidence.
 /// </remarks>
 internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvidence
 {
     private const string Prefix = "v1/";
     private const string HoldPrefix = "holds/";
     private const string GenerationPrefix = "control/recovery-generation/";
+    private const string CoordinationBlobName = "_system/coordination-lock";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly BlobContainerClient container;
     private readonly BlobContainerClient control;
@@ -143,10 +146,51 @@ internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvide
     }
 
     /// <inheritdoc />
-    public Task<IDisposable> AcquireLockAsync(CancellationToken cancellationToken)
+    public async Task<IDisposable> AcquireLockAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult<IDisposable>(NoopLock.Instance);
+        EnsureReady();
+        var blob = container.GetBlobClient(CoordinationBlobName);
+        await blob.GetPropertiesAsync(cancellationToken: cancellationToken);
+        var elapsed = Stopwatch.StartNew();
+        var lease = blob.GetBlobLeaseClient(Guid.NewGuid().ToString());
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                await lease.AcquireAsync(TimeSpan.FromSeconds(-1), cancellationToken: cancellationToken);
+                return new CoordinationLease(lease);
+            }
+            catch (RequestFailedException exception) when (exception.Status == 409 && exception.ErrorCode == "LeaseAlreadyPresent")
+            {
+                if (elapsed.Elapsed >= TimeSpan.FromSeconds(60))
+                    throw new TimeoutException("Timed out acquiring the deletion evidence coordination lease.", exception);
+                await Task.Delay(TimeSpan.FromMilliseconds(100), cancellationToken);
+            }
+        }
+    }
+
+    /// <summary>Creates the permanent coordination blob without replacing existing evidence.</summary>
+    /// <remarks>Only an operator may initialize it after stopping all hosts and accounting for in-flight work.</remarks>
+    internal void InitializeCoordinationLock()
+    {
+        var blob = container.GetBlobClient(CoordinationBlobName);
+        if (blob.Exists())
+            return;
+        try
+        {
+            blob.Upload(BinaryData.FromString("{}"), new BlobUploadOptions
+            {
+                Conditions = new BlobRequestConditions { IfNoneMatch = ETag.All }
+            });
+        }
+        catch (RequestFailedException exception) when (
+            (exception.Status == 409 && exception.ErrorCode == "BlobAlreadyExists") ||
+            (exception.Status == 412 && exception.ErrorCode is "ConditionNotMet" or "LeaseIdMissing"))
+        {
+            blob.GetProperties();
+        }
     }
 
     /// <inheritdoc />
@@ -468,9 +512,16 @@ internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvide
     private sealed record HoldEvent(Guid HoldId, string Scope, Guid? SubjectId, string Phase, DateTimeOffset OccurredAt);
     private sealed record RecoveryGenerationEvent(long Generation);
 
-    private sealed class NoopLock : IDisposable
+    private sealed class CoordinationLease(BlobLeaseClient lease) : IDisposable
     {
-        internal static NoopLock Instance { get; } = new();
-        public void Dispose() { }
+        private bool disposed;
+
+        public void Dispose()
+        {
+            if (disposed)
+                return;
+            lease.Release();
+            disposed = true;
+        }
     }
 }
