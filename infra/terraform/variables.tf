@@ -280,6 +280,59 @@ variable "invitation_delivery" {
   }
 }
 
+variable "shared_rate_limiting" {
+  description = "Optional shared SQL rate limiter and versioned Key Vault hash-key reference. Null leaves per-replica limits in place."
+  type = object({
+    hash_secret_name             = string
+    hash_secret_version          = string
+    anonymous_limit              = optional(number, 10)
+    authenticated_limit          = optional(number, 20)
+    mutation_anonymous_limit     = optional(number, 10)
+    mutation_authenticated_limit = optional(number, 20)
+    read_anonymous_limit         = optional(number, 10)
+    read_authenticated_limit     = optional(number, 120)
+    global_limit                 = optional(number, 1000)
+  })
+  default = null
+
+  validation {
+    condition = var.shared_rate_limiting == null ? true : (
+      var.iam != null &&
+      var.app_images != null &&
+      can(regex("^[a-zA-Z0-9-]+$", var.shared_rate_limiting.hash_secret_name)) &&
+      can(regex("^[a-fA-F0-9]{32}$", var.shared_rate_limiting.hash_secret_version)) &&
+      alltrue([
+        for limit in [
+          var.shared_rate_limiting.anonymous_limit,
+          var.shared_rate_limiting.authenticated_limit,
+          var.shared_rate_limiting.mutation_anonymous_limit,
+          var.shared_rate_limiting.mutation_authenticated_limit,
+          var.shared_rate_limiting.read_anonymous_limit,
+          var.shared_rate_limiting.read_authenticated_limit,
+          var.shared_rate_limiting.global_limit
+        ] : limit >= 1 && limit <= 10000 && floor(limit) == limit
+      ]) &&
+      !contains([
+        for name in [
+          var.iam == null ? "" : var.iam.database_secret_name,
+          var.iam == null ? "" : var.iam.auth0_secret_name,
+          var.worker == null ? "" : var.worker.database_secret_name,
+          var.worker == null ? "" : (var.worker.provider_logs == null ? "" : var.worker.provider_logs.database_secret_name),
+          var.worker == null ? "" : (var.worker.provider_logs == null ? "" : var.worker.provider_logs.auth0_secret_name),
+          var.invitation_delivery == null ? "" : var.invitation_delivery.encryption_secret_name,
+          var.invitation_delivery == null ? "" : var.invitation_delivery.sendgrid_secret_name,
+          var.managed_verification == null ? "" : var.managed_verification.encryption_secret_name,
+          var.managed_verification == null ? "" : var.managed_verification.auth0_secret_name,
+          var.managed_verification == null ? "" : var.managed_verification.sendgrid_secret_name,
+          var.development_registry == null ? "" : var.development_registry.password_secret_name,
+          var.migration == null ? "" : var.migration.connection_secret_name
+        ] : lower(name)
+      ], lower(var.shared_rate_limiting.hash_secret_name))
+    )
+    error_message = "Shared rate limiting requires IAM, images, a distinct versioned hash-key secret, and whole-number limits from 1 to 10000."
+  }
+}
+
 variable "managed_verification" {
   description = "Optional managed verification configuration using existing Key Vault secrets. Null leaves the flow disabled."
   type = object({

@@ -759,6 +759,7 @@ run "enabled_iam_uses_versioned_secrets_and_management_probes" {
     condition = (
       length(azurerm_role_assignment.api_secrets) == 2 &&
       !anytrue([for value in azurerm_container_app.api[0].template[0].container[0].env : value.name == "Iam__ManagedVerificationEnabled"]) &&
+      !anytrue([for value in azurerm_container_app.api[0].template[0].container[0].env : value.name == "Iam__SharedRateLimitingEnabled"]) &&
       endswith(azurerm_role_assignment.api_secrets["database"].scope, "/secrets/api-database") &&
       endswith(azurerm_role_assignment.api_secrets["auth0"].scope, "/secrets/auth0-client") &&
       one([for value in azurerm_container_app.api[0].template[0].container[0].env : value.value if value.name == "Iam__Auth0ManagementIssuer"]) == "https://tenant.example.invalid/" &&
@@ -1091,6 +1092,60 @@ run "managed_verification_rejects_a_different_invitation_key" {
   expect_failures = [var.managed_verification]
 }
 
+run "shared_rate_limiting_requires_iam_and_images" {
+  command = plan
+
+  variables {
+    environment = "development"
+    shared_rate_limiting = {
+      hash_secret_name    = "rate-limit-key"
+      hash_secret_version = "88888888888888888888888888888888"
+    }
+  }
+
+  expect_failures = [var.shared_rate_limiting]
+}
+
+run "shared_rate_limiting_rejects_invalid_limit" {
+  command = plan
+
+  variables {
+    environment = "development"
+    app_images = {
+      api       = "ghcr.io/example/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      web       = "ghcr.io/example/web@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      worker    = "ghcr.io/example/worker@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      migration = "ghcr.io/example/migration@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+    development_registry = {
+      server                  = "ghcr.io"
+      username                = "example"
+      password_secret_name    = "registry-password"
+      password_secret_version = "00000000000000000000000000000000"
+    }
+    iam = {
+      issuer                  = "https://example.invalid/"
+      audience                = "https://api.example.invalid"
+      auth0_client_id         = "profile-client"
+      mfa_claim_namespace     = "https://claims.example.invalid/"
+      allowed_client_ids      = ["example-spa"]
+      trusted_proxy_network   = "10.0.0.1/32"
+      mfa_required            = true
+      database_secret_name    = "api-database"
+      database_secret_version = "11111111111111111111111111111111"
+      auth0_secret_name       = "auth0-client"
+      auth0_secret_version    = "22222222222222222222222222222222"
+    }
+    shared_rate_limiting = {
+      hash_secret_name    = "rate-limit-key"
+      hash_secret_version = "88888888888888888888888888888888"
+      global_limit        = 10001
+    }
+  }
+
+  expect_failures = [var.shared_rate_limiting]
+}
+
 run "worker_can_remain_idle_during_adoption" {
   command = plan
 
@@ -1216,6 +1271,17 @@ run "production_apps_use_private_registry" {
       sendgrid_template_id    = "d-aabbcc"
       spa_origin              = "https://web.example.invalid"
     }
+    shared_rate_limiting = {
+      hash_secret_name             = "rate-limit-key"
+      hash_secret_version          = "88888888888888888888888888888888"
+      anonymous_limit              = 15
+      authenticated_limit          = 25
+      mutation_anonymous_limit     = 11
+      mutation_authenticated_limit = 21
+      read_anonymous_limit         = 12
+      read_authenticated_limit     = 80
+      global_limit                 = 900
+    }
     migration = {
       connection_secret_name    = "migration-database"
       connection_secret_version = "55555555555555555555555555555555"
@@ -1248,6 +1314,17 @@ run "production_apps_use_private_registry" {
       one([for value in azurerm_container_app.web[0].template[0].container[0].env : value.value if value.name == "API_FORWARDED_FOR_HEADER"]) == "\"\"" &&
       azurerm_container_app.api[0].registry[0].server == "example.azurecr.io" &&
       one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__ManagedVerificationEnabled"]) == "true" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__SharedRateLimitingEnabled"]) == "true" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__AnonymousPermitLimit"]) == "15" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__AuthenticatedPermitLimit"]) == "25" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__MutationAnonymousPermitLimit"]) == "11" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__MutationAuthenticatedPermitLimit"]) == "21" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__ReadAnonymousPermitLimit"]) == "12" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__ReadAuthenticatedPermitLimit"]) == "80" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__SharedGlobalPermitLimit"]) == "900" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.secret_name if env.name == "Iam__SharedRateLimitHashKey"]) == "rate-limit-hash" &&
+      endswith(azurerm_role_assignment.api_secrets["rate-limit-hash"].scope, "/secrets/rate-limit-key") &&
+      endswith(one([for secret in azurerm_container_app.api[0].secret : secret.key_vault_secret_id if secret.name == "rate-limit-hash"]), "/secrets/rate-limit-key/88888888888888888888888888888888") &&
       endswith(azurerm_role_assignment.invitation_key["api"].scope, "/secrets/verification-key") &&
       length(azurerm_role_assignment.registry_pull) == 4 &&
       azapi_resource.migration_job[0].body.properties.configuration.triggerType == "Manual"

@@ -34,6 +34,15 @@ cost_budget = {
 
 # Production uses paid resources. Review the cost estimate and release gates.
 
+# Optional shared SQL rate limiting. Provision a base64-encoded 32-byte random
+# key in Key Vault and replace the placeholders; never put the key here. Omitted
+# limits use application defaults and must be reviewed for the deployment.
+# shared_rate_limiting = {
+#   hash_secret_name    = "YOUR_RATE_LIMIT_HASH_KEY_SECRET_NAME"
+#   hash_secret_version = "YOUR_RATE_LIMIT_HASH_KEY_SECRET_VERSION"
+#   global_limit        = 1000
+# }
+
 # Optional managed verification. Provision the Key Vault secrets and their
 # versions first; never put credential values in this file. When invitations
 # are enabled, encryption_secret_name must match their encryption key name.

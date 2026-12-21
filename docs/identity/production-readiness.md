@@ -190,6 +190,11 @@ Follow the detailed [SSO rollout guidance](auth0.md#sso-rollout-prerequisites).
   development limits are per replica and anonymous callers can share a source
   bucket; verification-email resend has a separate budget. See
   [shared rate limiting](https://docs.thedevdesk.com/platform/identity/operations/#shared-rate-limiting).
+  Terraform's optional `shared_rate_limiting` object configures the API and a
+  versioned, secret-scoped Key Vault reference. Provision a base64-encoded
+  32-byte random key separately and use the same key and limits across all
+  replicas; coordinate rotations. Apply the required SQL migration and validate
+  the agreed limits and failure behavior before relying on the control.
 
 ### Invitations, secrets, and data
 

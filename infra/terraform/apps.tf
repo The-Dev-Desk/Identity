@@ -17,6 +17,9 @@ locals {
     var.managed_verification == null ? {} : {
       verification-auth0    = var.managed_verification.auth0_secret_name
       verification-sendgrid = var.managed_verification.sendgrid_secret_name
+    },
+    var.shared_rate_limiting == null ? {} : {
+      rate-limit-hash = var.shared_rate_limiting.hash_secret_name
     }
   )
 }
@@ -75,6 +78,9 @@ resource "azurerm_container_app" "api" {
       var.managed_verification == null ? {} : {
         verification-auth0    = "${azurerm_key_vault.main.vault_uri}secrets/${var.managed_verification.auth0_secret_name}/${var.managed_verification.auth0_secret_version}"
         verification-sendgrid = "${azurerm_key_vault.main.vault_uri}secrets/${var.managed_verification.sendgrid_secret_name}/${var.managed_verification.sendgrid_secret_version}"
+      },
+      var.shared_rate_limiting == null ? {} : {
+        rate-limit-hash = "${azurerm_key_vault.main.vault_uri}secrets/${var.shared_rate_limiting.hash_secret_name}/${var.shared_rate_limiting.hash_secret_version}"
       }
     )
     content {
@@ -147,6 +153,16 @@ resource "azurerm_container_app" "api" {
             Iam__VerificationTemplateId     = var.managed_verification.sendgrid_template_id
             Iam__VerificationAuth0ClientId  = var.managed_verification.auth0_client_id
           },
+          var.shared_rate_limiting == null ? {} : {
+            Iam__SharedRateLimitingEnabled        = "true"
+            Iam__AnonymousPermitLimit             = tostring(var.shared_rate_limiting.anonymous_limit)
+            Iam__AuthenticatedPermitLimit         = tostring(var.shared_rate_limiting.authenticated_limit)
+            Iam__MutationAnonymousPermitLimit     = tostring(var.shared_rate_limiting.mutation_anonymous_limit)
+            Iam__MutationAuthenticatedPermitLimit = tostring(var.shared_rate_limiting.mutation_authenticated_limit)
+            Iam__ReadAnonymousPermitLimit         = tostring(var.shared_rate_limiting.read_anonymous_limit)
+            Iam__ReadAuthenticatedPermitLimit     = tostring(var.shared_rate_limiting.read_authenticated_limit)
+            Iam__SharedGlobalPermitLimit          = tostring(var.shared_rate_limiting.global_limit)
+          },
           var.image_uploads_enabled && var.image_storage_enabled ? {
             Images__Enabled                 = "true"
             Images__ServiceUri              = "https://${azurerm_storage_account.images[0].name}.blob.core.windows.net/"
@@ -174,6 +190,9 @@ resource "azurerm_container_app" "api" {
           var.managed_verification == null ? {} : {
             Iam__VerificationAuth0ClientSecret = "verification-auth0"
             Iam__VerificationSendGridApiKey    = "verification-sendgrid"
+          },
+          var.shared_rate_limiting == null ? {} : {
+            Iam__SharedRateLimitHashKey = "rate-limit-hash"
           }
         )
         content {
