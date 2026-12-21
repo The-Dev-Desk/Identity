@@ -30,12 +30,13 @@ Obtain privacy/legal review before applying them to customer production data.
   manual and approval-based; do not schedule it for the MVP.
 - An active legal hold has no automatic expiry. It blocks audit cleanup and
   covered deletion. Only an authorized, audited release ends the hold.
-- This rule is not yet a durable restore guarantee: the SQL hold row has no
-  expiry, but the external Blob evidence retention is finite (120–2,555 days).
-  An active hold that outlives that window may lack independent evidence after
-  a database restore. Do not rely on the current Development mechanism for
-  production hold recovery until the active-hold evidence lifetime is solved
-  and tested.
+- Control evidence requires an independently managed container-level Azure
+  legal hold in addition to finite locked retention (120–2,555 days). This
+  protects all control evidence while the Azure hold remains active, including
+  released-hold metadata and recovery generations. The application refuses
+  evidence operations when the container hold is absent. Live Azure behavior,
+  permissions, monitoring, and the controlled release and cleanup process
+  still require verification and legal/privacy review before production use.
 - Keep released hold metadata for 12 months after release, then make it
   eligible for cleanup only after independently reconciling the hold registry
   and evidence. This metadata cleanup is not implemented.

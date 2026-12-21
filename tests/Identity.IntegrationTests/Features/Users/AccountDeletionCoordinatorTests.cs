@@ -243,6 +243,56 @@ public sealed class AccountDeletionCoordinatorTests(DatabaseFixture fixture)
         finally { DeleteJournal(path); }
     }
 
+    /// <summary>Stops finalization if external hold or recovery evidence changes during provider deletion.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ChangedExternalEvidenceStopsAccountFinalization(bool placeHold)
+    {
+        var path = NewJournal();
+        await using var azurite = new AzuriteBuilder(
+            "mcr.microsoft.com/azure-storage/azurite:3.38.0@sha256:c26024d62bf4a5b88a40968afd217234c00e1fc9a4790dc6105d1ca7979f6eec")
+            .WithCommand("--disableTelemetry")
+            .Build();
+        try
+        {
+            await azurite.StartAsync();
+            var container = new BlobContainerClient(azurite.GetConnectionString(), "deletion-evidence");
+            await container.CreateAsync();
+            var control = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control");
+            await control.CreateAsync();
+            var journal = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
+            await using var database = await IsolatedDatabase.CreateAsync(fixture);
+            var db = database.Context;
+            var (_, organization, _, _) = await SeedOwnerAsync(db);
+            var (user, issuer, subject) = await SeedMemberAsync(db, organization);
+            var provider = new FakeProvider
+            {
+                OnDelete = () =>
+                {
+                    if (placeHold)
+                        journal.PlaceHold(Guid.NewGuid(), "user", user);
+                    else
+                        journal.AdvanceRecoveryGeneration();
+                    return Task.CompletedTask;
+                }
+            };
+            provider.Existing.Add((issuer, subject));
+            var operation = Guid.NewGuid();
+            var coordinator = new AccountDeletionCoordinator(db, db, db, provider, path, evidenceJournal: journal);
+            await coordinator.PrepareAsync(operation, user, issuer, subject, "changed-evidence", CancellationToken.None);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                coordinator.RetryAsync(operation, user, "changed-evidence", CancellationToken.None));
+
+            Assert.Single(provider.Calls);
+            Assert.Equal("pending", Assert.Single(journal.Read()).Phase);
+            Assert.NotEqual(Verification.Completed,
+                await new AccountDeletionStore(db).VerifyAsync(operation, user, CancellationToken.None));
+        }
+        finally { DeleteJournal(path); }
+    }
+
     /// <summary>A restored SQL database cannot replay a committed deletion from Blob evidence alone.</summary>
     [Theory]
     [InlineData(false)]

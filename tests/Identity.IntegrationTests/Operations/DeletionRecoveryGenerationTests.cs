@@ -80,6 +80,18 @@ public sealed class DeletionRecoveryGenerationTests(DatabaseFixture fixture)
             var resumedStaleHost = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 DevelopmentDeletionHoldGuard.AcquireAsync(db, CancellationToken.None, journal, recoveryGeneration: 0));
             Assert.Contains("stale", resumedStaleHost.Message, StringComparison.OrdinalIgnoreCase);
+
+            Assert.Equal(2, journal.AdvanceRecoveryGeneration());
+            Assert.Equal(1, await ReadGenerationAsync(db));
+            var partialPreparation = await Assert.ThrowsAsync<SqlException>(() =>
+                coordinator.PrepareRestoreAsync(CancellationToken.None));
+            Assert.Equal(51462, partialPreparation.Number);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                DevelopmentDeletionHoldGuard.AcquireAsync(db, CancellationToken.None, journal, recoveryGeneration: 1));
+
+            Assert.Equal(2, await coordinator.SynchronizeAfterRestoreAsync(CancellationToken.None));
+            Assert.Equal(3, await coordinator.PrepareRestoreAsync(CancellationToken.None));
+            Assert.Equal(3, await ReadGenerationAsync(db));
         }
         finally
         {

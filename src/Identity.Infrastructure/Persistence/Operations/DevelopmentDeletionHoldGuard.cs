@@ -52,13 +52,7 @@ internal static class DevelopmentDeletionHoldGuard
             };
             if (await command.ExecuteScalarAsync(cancellationToken) is not true)
                 throw new InvalidOperationException("The development deletion hold guard returned an unexpected result.");
-            if (rejectActiveExternalHolds && (journal as IDeletionHoldEvidence)?.ReadHolds()
-                .Any(hold => hold.ReleasedAt is null) == true)
-                throw new InvalidOperationException("An independently recorded legal hold blocks development deletion.");
-            var storedGeneration = journal?.GetRecoveryGeneration() ?? 0;
-            if (storedGeneration != recoveryGeneration)
-                throw new InvalidOperationException("The host deletion recovery generation is stale.");
-            await AssertRecoveryGenerationAsync(connection, recoveryGeneration, cancellationToken);
+            await AssertEvidenceAsync(connection, journal, recoveryGeneration, rejectActiveExternalHolds, cancellationToken);
             return connection;
         }
         catch
@@ -81,6 +75,31 @@ internal static class DevelopmentDeletionHoldGuard
         if (await command.ExecuteScalarAsync(cancellationToken) is not string mode ||
             !string.Equals(mode, "Exclusive", StringComparison.Ordinal))
             throw new InvalidOperationException("The development deletion hold guard is no longer held.");
+    }
+
+    /// <summary>Revalidates the barrier, external holds, and recovery generation before continuing deletion.</summary>
+    /// <param name="connection">The session holding the deletion barrier.</param>
+    /// <param name="journal">The external deletion evidence.</param>
+    /// <param name="recoveryGeneration">The generation captured by this host.</param>
+    /// <param name="cancellationToken">A token for cancelling the check.</param>
+    /// <returns>A task completed only when all deletion safeguards remain valid.</returns>
+    internal static async Task EnsureDeletionHeldAsync(SqlConnection connection, IDeletionJournal journal,
+        long recoveryGeneration, CancellationToken cancellationToken)
+    {
+        await EnsureHeldAsync(connection, cancellationToken);
+        await AssertEvidenceAsync(connection, journal, recoveryGeneration, rejectActiveExternalHolds: true, cancellationToken);
+    }
+
+    private static async Task AssertEvidenceAsync(SqlConnection connection, IDeletionJournal? journal,
+        long recoveryGeneration, bool rejectActiveExternalHolds, CancellationToken cancellationToken)
+    {
+        if (rejectActiveExternalHolds && (journal as IDeletionHoldEvidence)?.ReadHolds()
+            .Any(hold => hold.ReleasedAt is null) == true)
+            throw new InvalidOperationException("An independently recorded legal hold blocks development deletion.");
+        var storedGeneration = journal?.GetRecoveryGeneration() ?? 0;
+        if (storedGeneration != recoveryGeneration)
+            throw new InvalidOperationException("The host deletion recovery generation is stale.");
+        await AssertRecoveryGenerationAsync(connection, recoveryGeneration, cancellationToken);
     }
 
     private static async Task AssertRecoveryGenerationAsync(

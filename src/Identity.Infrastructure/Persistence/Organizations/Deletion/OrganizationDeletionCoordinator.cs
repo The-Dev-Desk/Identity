@@ -90,13 +90,13 @@ internal sealed class OrganizationDeletionCoordinator(IdentityDbContext db, Time
         var operation = journal.Read().Single(x => x.OperationId == operationId);
         if (operation.ResourceId != organizationId)
             throw new InvalidOperationException("The organization image purge target conflicts with the journal.");
-        await DevelopmentDeletionHoldGuard.EnsureHeldAsync(holdGuard, cancellationToken);
+        await DevelopmentDeletionHoldGuard.EnsureDeletionHeldAsync(holdGuard, journal, generation, cancellationToken);
         if (!await imageCleanup.PrepareAsync(organizationId, expectedVersion, operationId, timeProvider.GetUtcNow(), cancellationToken))
             throw new InvalidOperationException("The organization image purge is no longer eligible.");
-        await DevelopmentDeletionHoldGuard.EnsureHeldAsync(holdGuard, cancellationToken);
+        await DevelopmentDeletionHoldGuard.EnsureDeletionHeldAsync(holdGuard, journal, generation, cancellationToken);
         if (!await store.DeleteAsync(organizationId, expectedVersion, operationId, cancellationToken))
             throw new InvalidOperationException("The reserved organization purge could not be completed.");
-        await DevelopmentDeletionHoldGuard.EnsureHeldAsync(holdGuard, cancellationToken);
+        await DevelopmentDeletionHoldGuard.EnsureDeletionHeldAsync(holdGuard, journal, generation, cancellationToken);
         journal.Commit(operationId, "organization", organizationId);
     }
 
@@ -127,14 +127,14 @@ internal sealed class OrganizationDeletionCoordinator(IdentityDbContext db, Time
 
         cancellationToken.ThrowIfCancellationRequested();
         journal.Begin(operationId, "organization", organizationId);
-        await DevelopmentDeletionHoldGuard.EnsureHeldAsync(holdGuard, cancellationToken);
+        await DevelopmentDeletionHoldGuard.EnsureDeletionHeldAsync(holdGuard, journal, generation, cancellationToken);
         if (imageCleanup is not null &&
             !await imageCleanup.PrepareAsync(organizationId, expectedVersion, operationId, timeProvider.GetUtcNow(), cancellationToken))
         {
             journal.Cancel(operationId, "organization", organizationId);
             return OrganizationPurgeResult.NotEligible;
         }
-        await DevelopmentDeletionHoldGuard.EnsureHeldAsync(holdGuard, cancellationToken);
+        await DevelopmentDeletionHoldGuard.EnsureDeletionHeldAsync(holdGuard, journal, generation, cancellationToken);
         if (!await store.DeleteAsync(organizationId, expectedVersion, operationId, cancellationToken))
         {
             if (imageCleanup is not null)
@@ -142,7 +142,7 @@ internal sealed class OrganizationDeletionCoordinator(IdentityDbContext db, Time
             journal.Cancel(operationId, "organization", organizationId);
             return OrganizationPurgeResult.NotEligible;
         }
-        await DevelopmentDeletionHoldGuard.EnsureHeldAsync(holdGuard, cancellationToken);
+        await DevelopmentDeletionHoldGuard.EnsureDeletionHeldAsync(holdGuard, journal, generation, cancellationToken);
         journal.Commit(operationId, "organization", organizationId);
         return OrganizationPurgeResult.Deleted;
     }
