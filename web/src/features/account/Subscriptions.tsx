@@ -5,8 +5,9 @@ import { ApiError, isEmailNotVerified, type ApiRequest } from '../../shared/api'
 import { ErrorAlert } from '../../shared/ErrorAlert'
 import { TransitionLoading } from '../../shared/TransitionLoading'
 import { getAccountProfile } from './accountProfile'
+import { BillingSubscriptions } from './BillingSubscriptions'
 
-export function Subscriptions({ api, subject }: { api: ApiRequest; subject: string }) {
+export function Subscriptions({ api, billingApi, subject }: { api: ApiRequest; billingApi?: ApiRequest; subject: string }) {
   const profile = useQuery({
     queryKey: ['profile', subject],
     queryFn: () => getAccountProfile(api, false),
@@ -21,6 +22,8 @@ export function Subscriptions({ api, subject }: { api: ApiRequest; subject: stri
 
   return <Stack spacing={2} sx={{ alignItems: 'flex-start' }}>
     <Typography component="h1" variant="h4">Subscriptions</Typography>
-    <Typography color="text.secondary">Subscription management is coming soon. Your subscriptions will appear here when available.</Typography>
+    {billingApi
+      ? <BillingSubscriptions api={api} billingApi={billingApi} subject={subject} />
+      : <Typography color="text.secondary">Subscription management is coming soon. Your subscriptions will appear here when available.</Typography>}
   </Stack>
 }
