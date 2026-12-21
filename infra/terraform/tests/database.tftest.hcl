@@ -760,6 +760,7 @@ run "enabled_iam_uses_versioned_secrets_and_management_probes" {
       length(azurerm_role_assignment.api_secrets) == 2 &&
       !anytrue([for value in azurerm_container_app.api[0].template[0].container[0].env : value.name == "Iam__ManagedVerificationEnabled"]) &&
       !anytrue([for value in azurerm_container_app.api[0].template[0].container[0].env : value.name == "Iam__SharedRateLimitingEnabled"]) &&
+      !anytrue([for value in azurerm_container_app.api[0].template[0].container[0].env : value.name == "Iam__EnterpriseSsoEnabled"]) &&
       endswith(azurerm_role_assignment.api_secrets["database"].scope, "/secrets/api-database") &&
       endswith(azurerm_role_assignment.api_secrets["auth0"].scope, "/secrets/auth0-client") &&
       one([for value in azurerm_container_app.api[0].template[0].container[0].env : value.value if value.name == "Iam__Auth0ManagementIssuer"]) == "https://tenant.example.invalid/" &&
@@ -830,17 +831,18 @@ run "invitation_delivery_is_private_and_secret_scoped" {
       password_secret_version = "00000000000000000000000000000000"
     }
     iam = {
-      issuer                  = "https://example.invalid/"
-      audience                = "https://api.example.invalid"
-      auth0_client_id         = "example-client"
-      mfa_claim_namespace     = "https://claims.example.invalid/"
-      allowed_client_ids      = ["example-spa"]
-      trusted_proxy_network   = "10.0.0.1/32"
-      mfa_required            = true
-      database_secret_name    = "api-database"
-      database_secret_version = "11111111111111111111111111111111"
-      auth0_secret_name       = "auth0-client"
-      auth0_secret_version    = "22222222222222222222222222222222"
+      issuer                      = "https://example.invalid/"
+      auth0_invitation_connection = "example-users"
+      audience                    = "https://api.example.invalid"
+      auth0_client_id             = "example-client"
+      mfa_claim_namespace         = "https://claims.example.invalid/"
+      allowed_client_ids          = ["example-spa"]
+      trusted_proxy_network       = "10.0.0.1/32"
+      mfa_required                = true
+      database_secret_name        = "api-database"
+      database_secret_version     = "11111111111111111111111111111111"
+      auth0_secret_name           = "auth0-client"
+      auth0_secret_version        = "22222222222222222222222222222222"
     }
     worker = {
       database_secret_name    = "worker-database"
@@ -867,6 +869,15 @@ run "invitation_delivery_is_private_and_secret_scoped" {
       sendgrid_template_id    = "d-aabbcc"
       spa_origin              = "https://web.example.invalid"
     }
+    enterprise_sso = {
+      client_id      = "sso-client"
+      secret_name    = "sso-auth0"
+      secret_version = "99999999999999999999999999999999"
+      setup = {
+        profile_id    = "sso-profile"
+        spa_client_id = "example-spa"
+      }
+    }
     migration = {
       connection_secret_name    = "migration-database"
       connection_secret_version = "55555555555555555555555555555555"
@@ -889,6 +900,14 @@ run "invitation_delivery_is_private_and_secret_scoped" {
       endswith(azurerm_role_assignment.invitation_key["api"].scope, "/secrets/invitation-key") &&
       endswith(azurerm_role_assignment.api_secrets["verification-auth0"].scope, "/secrets/verification-auth0") &&
       endswith(azurerm_role_assignment.api_secrets["verification-sendgrid"].scope, "/secrets/verification-sendgrid") &&
+      endswith(azurerm_role_assignment.api_secrets["sso-auth0"].scope, "/secrets/sso-auth0") &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__EnterpriseSsoEnabled"]) == "true" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__EnterpriseSsoClientId"]) == "sso-client" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__EnterpriseSsoSetupEnabled"]) == "true" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__EnterpriseSsoProfileId"]) == "sso-profile" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__EnterpriseSsoSpaClientId"]) == "example-spa" &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.secret_name if env.name == "Iam__EnterpriseSsoClientSecret"]) == "sso-auth0" &&
+      endswith(one([for secret in azurerm_container_app.api[0].secret : secret.key_vault_secret_id if secret.name == "sso-auth0"]), "/secrets/sso-auth0/99999999999999999999999999999999") &&
       one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__ManagedVerificationEnabled"]) == "true" &&
       one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__VerificationSpaOrigin"]) == "https://web.example.invalid" &&
       one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__VerificationAuth0ClientId"]) == "verification-client" &&
@@ -1104,6 +1123,138 @@ run "shared_rate_limiting_requires_iam_and_images" {
   }
 
   expect_failures = [var.shared_rate_limiting]
+}
+
+run "enterprise_sso_requires_invitations" {
+  command = plan
+
+  variables {
+    environment = "development"
+    enterprise_sso = {
+      client_id      = "sso-client"
+      secret_name    = "sso-auth0"
+      secret_version = "99999999999999999999999999999999"
+    }
+  }
+
+  expect_failures = [var.enterprise_sso]
+}
+
+run "enterprise_sso_guard_can_run_without_setup" {
+  command = plan
+
+  variables {
+    environment = "development"
+    app_images = {
+      api       = "ghcr.io/example/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      web       = "ghcr.io/example/web@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      worker    = "ghcr.io/example/worker@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      migration = "ghcr.io/example/migration@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+    development_registry = {
+      server                  = "ghcr.io"
+      username                = "example"
+      password_secret_name    = "registry-password"
+      password_secret_version = "00000000000000000000000000000000"
+    }
+    iam = {
+      issuer                      = "https://example.invalid/"
+      auth0_invitation_connection = "example-users"
+      audience                    = "https://api.example.invalid"
+      auth0_client_id             = "profile-client"
+      mfa_claim_namespace         = "https://claims.example.invalid/"
+      allowed_client_ids          = ["example-spa"]
+      trusted_proxy_network       = "10.0.0.1/32"
+      mfa_required                = true
+      database_secret_name        = "api-database"
+      database_secret_version     = "11111111111111111111111111111111"
+      auth0_secret_name           = "auth0-client"
+      auth0_secret_version        = "22222222222222222222222222222222"
+    }
+    worker = {
+      database_secret_name    = "worker-database"
+      database_secret_version = "33333333333333333333333333333333"
+    }
+    invitation_delivery = {
+      encryption_secret_name  = "invitation-key"
+      sendgrid_secret_name    = "invitation-sendgrid"
+      sendgrid_secret_version = "44444444444444444444444444444444"
+      sender_email            = "invites@example.invalid"
+      sendgrid_template_id    = "d-aabbcc"
+      acceptance_uri          = "https://web.example.invalid/invitations/accept"
+    }
+    enterprise_sso = {
+      client_id      = "sso-client"
+      secret_name    = "sso-auth0"
+      secret_version = "99999999999999999999999999999999"
+    }
+  }
+
+  assert {
+    condition = (
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__EnterpriseSsoEnabled"]) == "true" &&
+      !anytrue([for env in azurerm_container_app.api[0].template[0].container[0].env : env.name == "Iam__EnterpriseSsoSetupEnabled"]) &&
+      endswith(azurerm_role_assignment.api_secrets["sso-auth0"].scope, "/secrets/sso-auth0")
+    )
+    error_message = "The experimental SSO guard must not enable hosted setup implicitly."
+  }
+}
+
+run "enterprise_sso_setup_requires_allowed_client" {
+  command = plan
+
+  variables {
+    environment = "development"
+    app_images = {
+      api       = "ghcr.io/example/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      web       = "ghcr.io/example/web@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      worker    = "ghcr.io/example/worker@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      migration = "ghcr.io/example/migration@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+    development_registry = {
+      server                  = "ghcr.io"
+      username                = "example"
+      password_secret_name    = "registry-password"
+      password_secret_version = "00000000000000000000000000000000"
+    }
+    iam = {
+      issuer                      = "https://example.invalid/"
+      auth0_invitation_connection = "example-users"
+      audience                    = "https://api.example.invalid"
+      auth0_client_id             = "profile-client"
+      mfa_claim_namespace         = "https://claims.example.invalid/"
+      allowed_client_ids          = ["example-spa"]
+      trusted_proxy_network       = "10.0.0.1/32"
+      mfa_required                = true
+      database_secret_name        = "api-database"
+      database_secret_version     = "11111111111111111111111111111111"
+      auth0_secret_name           = "auth0-client"
+      auth0_secret_version        = "22222222222222222222222222222222"
+    }
+    worker = {
+      database_secret_name    = "worker-database"
+      database_secret_version = "33333333333333333333333333333333"
+    }
+    invitation_delivery = {
+      encryption_secret_name  = "invitation-key"
+      sendgrid_secret_name    = "invitation-sendgrid"
+      sendgrid_secret_version = "44444444444444444444444444444444"
+      sender_email            = "invites@example.invalid"
+      sendgrid_template_id    = "d-aabbcc"
+      acceptance_uri          = "https://web.example.invalid/invitations/accept"
+    }
+    enterprise_sso = {
+      client_id      = "sso-client"
+      secret_name    = "sso-auth0"
+      secret_version = "99999999999999999999999999999999"
+      setup = {
+        profile_id    = "sso-profile"
+        spa_client_id = "unapproved-client"
+      }
+    }
+  }
+
+  expect_failures = [var.enterprise_sso]
 }
 
 run "shared_rate_limiting_rejects_invalid_limit" {

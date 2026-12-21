@@ -20,6 +20,9 @@ locals {
     },
     var.shared_rate_limiting == null ? {} : {
       rate-limit-hash = var.shared_rate_limiting.hash_secret_name
+    },
+    var.enterprise_sso == null ? {} : {
+      sso-auth0 = var.enterprise_sso.secret_name
     }
   )
 }
@@ -81,6 +84,9 @@ resource "azurerm_container_app" "api" {
       },
       var.shared_rate_limiting == null ? {} : {
         rate-limit-hash = "${azurerm_key_vault.main.vault_uri}secrets/${var.shared_rate_limiting.hash_secret_name}/${var.shared_rate_limiting.hash_secret_version}"
+      },
+      var.enterprise_sso == null ? {} : {
+        sso-auth0 = "${azurerm_key_vault.main.vault_uri}secrets/${var.enterprise_sso.secret_name}/${var.enterprise_sso.secret_version}"
       }
     )
     content {
@@ -163,6 +169,15 @@ resource "azurerm_container_app" "api" {
             Iam__ReadAuthenticatedPermitLimit     = tostring(var.shared_rate_limiting.read_authenticated_limit)
             Iam__SharedGlobalPermitLimit          = tostring(var.shared_rate_limiting.global_limit)
           },
+          var.enterprise_sso == null ? {} : {
+            Iam__EnterpriseSsoEnabled  = "true"
+            Iam__EnterpriseSsoClientId = var.enterprise_sso.client_id
+          },
+          var.enterprise_sso == null ? {} : (var.enterprise_sso.setup == null ? {} : {
+            Iam__EnterpriseSsoSetupEnabled = "true"
+            Iam__EnterpriseSsoProfileId    = var.enterprise_sso.setup.profile_id
+            Iam__EnterpriseSsoSpaClientId  = var.enterprise_sso.setup.spa_client_id
+          }),
           var.image_uploads_enabled && var.image_storage_enabled ? {
             Images__Enabled                 = "true"
             Images__ServiceUri              = "https://${azurerm_storage_account.images[0].name}.blob.core.windows.net/"
@@ -193,6 +208,9 @@ resource "azurerm_container_app" "api" {
           },
           var.shared_rate_limiting == null ? {} : {
             Iam__SharedRateLimitHashKey = "rate-limit-hash"
+          },
+          var.enterprise_sso == null ? {} : {
+            Iam__EnterpriseSsoClientSecret = "sso-auth0"
           }
         )
         content {

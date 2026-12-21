@@ -117,7 +117,10 @@ lifecycle and live isolation tests are complete. In particular:
   customers until the rollout gates are met. Setup requires invitations, a
   configured database connection, a self-service profile, server-side
   management credentials, and an allowed SPA client. Never put management
-  credentials in frontend configuration.
+  credentials in frontend configuration. In Terraform, the optional
+  `enterprise_sso` object configures the guard and an existing versioned
+  Key Vault credential; its optional `setup` object enables hosted setup.
+  Terraform does not configure Auth0 or verify tenant isolation.
 - Disabling SSO requests revocation of tracked setup tickets. If Auth0 rejects
   the request, application access remains disabled and the administrator must
   retry; an accepted request does not prove asynchronous revocation is complete.

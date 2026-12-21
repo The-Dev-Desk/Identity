@@ -280,6 +280,61 @@ variable "invitation_delivery" {
   }
 }
 
+variable "enterprise_sso" {
+  description = "Optional experimental SSO isolation and ticket recovery; setup remains off unless its settings are provided."
+  type = object({
+    client_id      = string
+    secret_name    = string
+    secret_version = string
+    setup = optional(object({
+      profile_id    = string
+      spa_client_id = string
+    }))
+  })
+  default = null
+
+  validation {
+    condition = var.enterprise_sso == null ? true : (
+      var.iam != null &&
+      var.invitation_delivery != null &&
+      var.app_images != null &&
+      (var.iam == null ? false : (
+        var.iam.auth0_invitation_connection != null &&
+        var.enterprise_sso.client_id != var.iam.auth0_client_id
+      )) &&
+      length(trimspace(var.enterprise_sso.client_id)) > 0 &&
+      can(regex("^[a-zA-Z0-9-]+$", var.enterprise_sso.secret_name)) &&
+      can(regex("^[a-fA-F0-9]{32}$", var.enterprise_sso.secret_version)) &&
+      (var.enterprise_sso.setup == null ? true : (
+        length(trimspace(var.enterprise_sso.setup.profile_id)) > 0 &&
+        (var.iam == null ? false : contains(var.iam.allowed_client_ids, var.enterprise_sso.setup.spa_client_id))
+      )) &&
+      (var.managed_verification == null ? true : var.enterprise_sso.client_id != var.managed_verification.auth0_client_id) &&
+      (var.worker == null ? true : (var.worker.provider_logs == null ? true : (
+        var.enterprise_sso.client_id != var.worker.provider_logs.client_id
+      ))) &&
+      !contains([
+        for name in [
+          var.iam == null ? "" : var.iam.database_secret_name,
+          var.iam == null ? "" : var.iam.auth0_secret_name,
+          var.worker == null ? "" : var.worker.database_secret_name,
+          var.worker == null ? "" : (var.worker.provider_logs == null ? "" : var.worker.provider_logs.database_secret_name),
+          var.worker == null ? "" : (var.worker.provider_logs == null ? "" : var.worker.provider_logs.auth0_secret_name),
+          var.invitation_delivery == null ? "" : var.invitation_delivery.encryption_secret_name,
+          var.invitation_delivery == null ? "" : var.invitation_delivery.sendgrid_secret_name,
+          var.managed_verification == null ? "" : var.managed_verification.encryption_secret_name,
+          var.managed_verification == null ? "" : var.managed_verification.auth0_secret_name,
+          var.managed_verification == null ? "" : var.managed_verification.sendgrid_secret_name,
+          var.shared_rate_limiting == null ? "" : var.shared_rate_limiting.hash_secret_name,
+          var.development_registry == null ? "" : var.development_registry.password_secret_name,
+          var.migration == null ? "" : var.migration.connection_secret_name
+        ] : lower(name)
+      ], lower(var.enterprise_sso.secret_name))
+    )
+    error_message = "Enterprise SSO requires IAM, invitations, an Auth0 database connection, a distinct versioned management credential, and an allowed SPA client for setup."
+  }
+}
+
 variable "shared_rate_limiting" {
   description = "Optional shared SQL rate limiter and versioned Key Vault hash-key reference. Null leaves per-replica limits in place."
   type = object({
@@ -359,6 +414,9 @@ variable "managed_verification" {
       can(regex("^[a-fA-F0-9]{32}$", var.managed_verification.sendgrid_secret_version)) &&
       length(trimspace(var.managed_verification.auth0_client_id)) > 0 &&
       (var.iam == null ? false : var.managed_verification.auth0_client_id != var.iam.auth0_client_id) &&
+      (var.worker == null ? true : (var.worker.provider_logs == null ? true : (
+        var.managed_verification.auth0_client_id != var.worker.provider_logs.client_id
+      ))) &&
       can(regex("^[^@\\s]+@[^@\\s]+$", var.managed_verification.sender_email)) &&
       length(var.managed_verification.sender_email) <= 320 &&
       can(regex("^d-[a-fA-F0-9]{1,126}$", var.managed_verification.sendgrid_template_id)) &&

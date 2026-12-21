@@ -34,6 +34,20 @@ cost_budget = {
 
 # Production uses paid resources. Review the cost estimate and release gates.
 
+# Experimental SSO is disabled by default. Keep customer setup and enterprise
+# connections disabled until the documented provider and isolation gates pass.
+# The guard requires invitations and iam.auth0_invitation_connection. Add the
+# optional setup object only after its rollout gates are met.
+# enterprise_sso = {
+#   client_id      = "YOUR_SEPARATE_SSO_MANAGEMENT_CLIENT_ID"
+#   secret_name    = "YOUR_SSO_MANAGEMENT_SECRET_NAME"
+#   secret_version = "YOUR_SSO_MANAGEMENT_SECRET_VERSION"
+#   # setup = {
+#   #   profile_id    = "YOUR_SELF_SERVICE_PROFILE_ID"
+#   #   spa_client_id = "YOUR_ALLOWED_SPA_CLIENT_ID"
+#   # }
+# }
+
 # Optional shared SQL rate limiting. Provision a base64-encoded 32-byte random
 # key in Key Vault and replace the placeholders; never put the key here. Omitted
 # limits use application defaults and must be reviewed for the deployment.
