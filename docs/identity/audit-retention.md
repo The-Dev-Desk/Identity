@@ -130,8 +130,7 @@ timestamp, clamping month-end as SQL Server `DATEADD(month, ...)` does. Any
 active hold blocks all audit cleanup. A policy reduction must not bypass holds
 or other legal obligations. Out-of-range timestamps cause cleanup to fail
 closed. The non-personal `PolicyEverChanged` bit persists after policy audit
-events expire and prevents unsafe downgrade. An upgrade from a policy schema
-without that bit treats its history as changed.
+events expire and prevents unsafe downgrade.
 
 **Remaining indefinite retention:** released `AuditLegalHolds` retain scope,
 subject identifiers and timestamps without a cleanup policy; these can be
