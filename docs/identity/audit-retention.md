@@ -70,11 +70,12 @@ most 1,000 characters:
 
 ```sql
 EXEC dbo.usp_SetAuditRetentionPolicy @Unit = N'months', @Amount = 12, @Reason = N'approved policy';
-EXEC dbo.usp_PlaceAuditLegalHold @Id = '00000000-0000-0000-0000-000000000001',
-    @Scope = N'global', @SubjectId = NULL, @Reason = N'approved hold';
-EXEC dbo.usp_ReleaseAuditLegalHold @Id = '00000000-0000-0000-0000-000000000001',
-    @Reason = N'approved release';
 ```
+
+Place, release, and reconcile holds using the coordinated worker commands in
+the [readiness guide](production-readiness.md), not direct SQL calls. Those
+commands record external control evidence and use the restricted
+`AuditHoldOperator` SQL role.
 
 Use a unique, nonzero hold ID. Scopes are `global`, `organization`, and `user`;
 the latter two require the corresponding nonzero internal ID. There is no
@@ -144,9 +145,10 @@ Cleanup does not erase backups or other stores.
 
 The Development-only account and organization coordinators described above
 consult SQL and immutable Blob hold evidence while their SQL session lock is
-held. They do not make the SQL registry authoritative across database restore,
-fence stale hosts, or protect unrelated cleanup of hold history, organization
-deletion markers, or provider receipts. They are not a production deletion
+held. The recovery-generation guard rejects stale deletion hosts at its guarded
+barrier, but it does not make the SQL registry authoritative across database
+restore or protect unrelated cleanup of hold history, organization deletion
+markers, or provider receipts. These safeguards are not a production deletion
 protocol.
 
 Before enabling production deletion or automated cleanup of those retained
