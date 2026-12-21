@@ -291,13 +291,16 @@ production deletion disabled; do not describe the Development fence, hold
 replay, or restore-generation commands alone as a coordinated
 deletion-recovery guarantee.
 
-Terraform also has opt-in private deletion and control evidence containers with
-locked append-write policies. It requires explicitly configured retention, image storage,
+Terraform also has opt-in private deletion, control, and provider-response
+evidence containers with locked append-write policies. It requires explicitly
+configured retention, image storage,
 IAM, worker configuration, and an operator object ID; it may provision storage
 resources when enabled. API and worker identities can write deletion evidence
-but can only read hold and recovery-generation evidence. Check for inherited
-roles that grant broader access; scoped Terraform assignments alone cannot
-prove isolation. When enabled, hosts validate both locked policies and the
+but can only read hold and recovery-generation evidence. The API can only read
+provider-response evidence; the deletion worker and the trusted storage operator
+can write it. Only the operator can write hold and operator-resolution evidence.
+Check for inherited roles that grant broader access; scoped Terraform assignments cannot
+prove isolation. When enabled, hosts validate all three locked policies and the
 configured retention at startup and require an active container-level Azure
 legal hold on control evidence for every evidence operation. This conservative
 hold also retains released-hold and recovery-generation evidence until a
@@ -307,7 +310,7 @@ The one-shot Worker commands `--place-audit-hold`, `--release-audit-hold`, and
 `--reconcile-audit-holds` use the operator's Azure CLI login for Blob and a
 separate `ConnectionStrings:IdentityAuditHoldOperator` SQL identity. Provision
 the operator Entra principal as a member of the database role
-`AuditHoldOperator`; Terraform scopes its Blob Data Contributor roles to both
+`AuditHoldOperator`; Terraform scopes its Blob Data Contributor roles to all three
 evidence containers using `deletion_evidence_operator_object_id`. In the target
 database, a DBA can provision the contained principal with:
 
@@ -319,7 +322,8 @@ ALTER ROLE AuditHoldOperator ADD MEMBER [operator@tenant.example];
 Set `ConnectionStrings__IdentityAuditHoldOperator` to an Entra-authenticated SQL
 connection with verified TLS, and set `DeletionEvidence__Enabled`,
 `DeletionEvidence__ServiceUri`, `DeletionEvidence__ContainerName`,
-`DeletionEvidence__ControlContainerName`, and
+`DeletionEvidence__ControlContainerName`,
+`DeletionEvidence__ProviderResponsesContainerName`, and
 `DeletionEvidence__MinimumRetentionDays` in the operator's local environment.
 Use `az login` for the same Entra principal. After provisioning and before
 starting evidence-enabled hosts, an appropriately authorized storage operator
@@ -337,10 +341,13 @@ failed attempts; verify event matching and delivery in the target environment.
 Do not clear the control hold while any host is running
 or a hold is active or unreconciled. Clearing and eventual cleanup require a
 separately reviewed procedure and legal/privacy approval. Then initialize and
-verify both retention policies with
+verify all three retention policies with
 `dotnet run --project src/Identity.Worker -- --initialize-deletion-evidence`.
-Repeat initialization if the configured minimum changes. Supply the audit
-reason interactively for hold operations. For example:
+Initialization also creates the shared coordination blob. Stop all deletion
+and recovery hosts before initialization or reinitialization; never recreate a
+missing coordination blob or break its lease while a host or external request
+may still be active. Repeat initialization if the configured minimum changes.
+Supply the audit reason interactively for hold operations. For example:
 
 ```text
 dotnet run --project src/Identity.Worker -- --place-audit-hold HOLD_GUID organization ORGANIZATION_GUID
