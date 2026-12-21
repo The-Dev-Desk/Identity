@@ -24,6 +24,64 @@ namespace Identity.IntegrationTests.Features.Invitations;
 [Collection(DatabaseCollection.Name)]
 public sealed class InvitationHttpTests(DatabaseFixture fixture) : HttpTestBase(fixture)
 {
+    /// <summary>A shared enterprise identity joins each organization only through its own invitation and role.</summary>
+    /// <returns>A task representing the asynchronous operation.</returns>
+    [Fact]
+    public async Task SharedConnectionRequiresSeparateInvitationsAndPermissions()
+    {
+        using var key = RSA.Create(2048);
+        var identity = new FakeIdentityProvider { Connection = "test-connection", Email = $"owner-{Guid.NewGuid():N}@example.invalid" };
+        var memberEmail = $"member-{Guid.NewGuid():N}@example.invalid";
+        using var factory = CreateFactory(key, identity, invitationKeys: new FakeInvitationKeys(), enterpriseSsoEnabled: true);
+        using var client = CreateClient(factory);
+        var ownerToken = Token(key, Guid.NewGuid().ToString("N"));
+        using var firstResponse = await Send(client, ownerToken, "invitation-shared-first", "First org");
+        using var secondResponse = await Mutate(client, HttpMethod.Post, "/v1/organizations", ownerToken, null, null,
+            new Identity.Contracts.V1.Organizations.CreateOrganizationRequest("Second org"), "invitation-shared-second");
+        Assert.Equal(HttpStatusCode.Created, firstResponse.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, secondResponse.StatusCode);
+        var first = (await firstResponse.Content.ReadFromJsonAsync<CreateOrganizationResponse>())!;
+        var second = (await secondResponse.Content.ReadFromJsonAsync<Identity.Contracts.V1.Organizations.CreateOrganizationResponse>())!;
+        var connection = new SsoConnection { Id = Guid.NewGuid(), ConnectionName = "shared-invitation-connection", ConnectionId = "con_shared_invitation" };
+        var firstId = Guid.NewGuid();
+        var secondId = Guid.NewGuid();
+        var firstSecret = RandomNumberGenerator.GetBytes(32);
+        var secondSecret = RandomNumberGenerator.GetBytes(32);
+        await using var db = CreateContext();
+        db.Add(connection);
+        db.AddRange(
+            new OrganizationSsoConnection { OrganizationId = first.OrganizationId, SsoConnectionId = connection.Id, Status = "active", CanManageConnection = true },
+            new OrganizationSsoConnection { OrganizationId = second.OrganizationId, SsoConnectionId = connection.Id, Status = "active", CanManageConnection = false });
+        db.AddRange(
+            new Invitation { Id = firstId, OrganizationId = first.OrganizationId, Email = memberEmail, NormalizedEmail = memberEmail.ToUpperInvariant(),
+                RoleCode = RoleCodes.Member, CreatedByUserId = first.UserId, TokenHash = SHA256.HashData(firstSecret), Status = "pending", ExpiresAt = DateTimeOffset.UtcNow.AddDays(1) },
+            new Invitation { Id = secondId, OrganizationId = second.OrganizationId, Email = memberEmail, NormalizedEmail = memberEmail.ToUpperInvariant(),
+                RoleCode = RoleCodes.Admin, CreatedByUserId = first.UserId, TokenHash = SHA256.HashData(secondSecret), Status = "pending", ExpiresAt = DateTimeOffset.UtcNow.AddDays(1) });
+        await db.SaveChangesAsync();
+
+        identity.Connection = connection.ConnectionName;
+        identity.Email = memberEmail;
+        var memberToken = Token(key, Guid.NewGuid().ToString("N"));
+        using var acceptedFirst = await Mutate(client, HttpMethod.Post, "/v1/invitations/accept", memberToken, null, null,
+            new AcceptInvitationRequest(InvitationToken.Encode(firstId, firstSecret)));
+        Assert.Equal(HttpStatusCode.OK, acceptedFirst.StatusCode);
+        using var beforeSecond = await GetTenant(client, "/v1/memberships", "Bearer", memberToken, second.OrganizationId);
+        Assert.Equal(HttpStatusCode.NotFound, beforeSecond.StatusCode);
+        using var acceptedSecond = await Mutate(client, HttpMethod.Post, "/v1/invitations/accept", memberToken, null, null,
+            new AcceptInvitationRequest(InvitationToken.Encode(secondId, secondSecret)));
+        Assert.Equal(HttpStatusCode.OK, acceptedSecond.StatusCode);
+        using var firstPermissions = await GetTenant(client, "/v1/memberships", "Bearer", memberToken, first.OrganizationId);
+        using var secondPermissions = await GetTenant(client, "/v1/memberships", "Bearer", memberToken, second.OrganizationId);
+        Assert.Equal(HttpStatusCode.Forbidden, firstPermissions.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, secondPermissions.StatusCode);
+        var memberships = await db.Memberships.AsNoTracking().Where(x => x.OrganizationId == first.OrganizationId || x.OrganizationId == second.OrganizationId)
+            .Where(x => x.UserId != first.UserId).ToListAsync();
+        Assert.Equal(2, memberships.Count);
+        Assert.Single(memberships.Select(x => x.UserId).Distinct());
+        Assert.Equal(RoleCodes.Member, memberships.Single(x => x.OrganizationId == first.OrganizationId).RoleCode);
+        Assert.Equal(RoleCodes.Admin, memberships.Single(x => x.OrganizationId == second.OrganizationId).RoleCode);
+    }
+
     /// <summary>Checks that anonymous preparation discloses guidance only for a valid active invitation.</summary>
     /// <returns>A task representing the asynchronous operation.</returns>
     [Fact]
@@ -109,11 +167,18 @@ public sealed class InvitationHttpTests(DatabaseFixture fixture) : HttpTestBase(
         var secret = RandomNumberGenerator.GetBytes(32);
         var invitationId = Guid.NewGuid();
         await using var db = CreateContext();
+        var connection = new SsoConnection
+        {
+            Id = Guid.NewGuid(),
+            ConnectionName = "customer-connection",
+            ConnectionId = "con_customer"
+        };
+        db.Add(connection);
         db.Add(new OrganizationSsoConnection
         {
             OrganizationId = owner.OrganizationId,
-            ConnectionName = "customer-connection",
-            ConnectionId = "con_customer",
+            SsoConnectionId = connection.Id,
+            CanManageConnection = true,
             Status = "active"
         });
         db.Add(new Invitation
@@ -163,13 +228,13 @@ public sealed class InvitationHttpTests(DatabaseFixture fixture) : HttpTestBase(
 
         using var activeIdentity = await Get(client, "/v1/me", userToken);
         Assert.Equal(HttpStatusCode.OK, activeIdentity.StatusCode);
-        binding.IssuanceOperationId = Guid.NewGuid();
+        connection.IssuanceOperationId = Guid.NewGuid();
         await db.SaveChangesAsync();
         using var fencedIdentity = await Get(client, "/v1/me", userToken);
         using var fencedRouting = await client.GetAsync($"/v1/sso/{owner.OrganizationId:D}");
         Assert.Equal(HttpStatusCode.Forbidden, fencedIdentity.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, fencedRouting.StatusCode);
-        binding.IssuanceOperationId = null;
+        connection.IssuanceOperationId = null;
         await db.SaveChangesAsync();
         using var registeredOtherClient = await Get(client, "/v1/me", Token(key, subject, clientId: "other-client"));
         Assert.Equal(HttpStatusCode.Forbidden, registeredOtherClient.StatusCode);

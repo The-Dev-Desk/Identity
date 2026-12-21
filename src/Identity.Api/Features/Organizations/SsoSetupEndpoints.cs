@@ -35,6 +35,13 @@ internal static class SsoSetupEndpoints
         group.MapPost("/disable", DisableAsync).WithSummary("Disable application access through the organization's SSO connection")
             .Produces<SsoStatusResponse>().ProducesProblem(400).Produces(401).ProducesProblem(403)
             .ProducesProblem(404).ProducesProblem(409).ProducesProblem(429).ProducesProblem(503);
+        group.MapPost("/attach", AttachAsync).WithSummary("Attach an existing connection with authorization in both organizations")
+            .Produces<SsoStatusResponse>().ProducesProblem(400).Produces(401).ProducesProblem(403)
+            .ProducesProblem(404).ProducesProblem(409).ProducesProblem(429);
+        group.MapPost("/transfer-management", TransferManagementAsync)
+            .WithSummary("Transfer shared connection management with authorization in both organizations")
+            .Produces<SsoStatusResponse>().ProducesProblem(400).Produces(401).ProducesProblem(403)
+            .ProducesProblem(404).ProducesProblem(409).ProducesProblem(429);
     }
 
     private static async Task<IResult> StatusAsync(HttpContext context, Guid organizationId, SsoSetupService service,
@@ -42,7 +49,25 @@ internal static class SsoSetupEndpoints
     {
         context.Response.Headers.CacheControl = "no-store";
         var result = await service.GetAsync(TenantHttp.Issuer(context), TenantHttp.Subject(context), organizationId, cancellationToken);
-        return StatusResult(result.Status, read: true);
+        return StatusResult(result.Status, read: true, result.CanManageConnection);
+    }
+
+    private static async Task<IResult> AttachAsync(HttpContext context, Guid organizationId, AttachSsoRequest request,
+        SsoSetupService service, CancellationToken cancellationToken)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        var result = await service.AttachAsync(TenantHttp.Issuer(context), TenantHttp.Subject(context), organizationId,
+            request.SourceOrganizationId, TenantHttp.Correlation(context), cancellationToken);
+        return StatusResult(result.Status, read: false, result.CanManageConnection);
+    }
+
+    private static async Task<IResult> TransferManagementAsync(HttpContext context, Guid organizationId,
+        TransferSsoManagementRequest request, SsoSetupService service, CancellationToken cancellationToken)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        var result = await service.TransferManagementAsync(TenantHttp.Issuer(context), TenantHttp.Subject(context),
+            organizationId, request.TargetOrganizationId, TenantHttp.Correlation(context), cancellationToken);
+        return StatusResult(result.Status, read: false, result.CanManageConnection);
     }
 
     private static async Task<IResult> ActivateAsync(HttpContext context, Guid organizationId, SsoSetupService service,
@@ -72,7 +97,7 @@ internal static class SsoSetupEndpoints
         {
             var result = await service.DisableAsync(TenantHttp.Issuer(context), TenantHttp.Subject(context),
                 organizationId, TenantHttp.Correlation(context), cancellationToken);
-            return StatusResult(result.Status, read: false);
+            return StatusResult(result.Status, read: false, result.CanManageConnection);
         }
         catch (IdentityProviderUnavailableException)
         {
@@ -81,15 +106,16 @@ internal static class SsoSetupEndpoints
         }
     }
 
-    private static IResult StatusResult(SsoSetupStatus status, bool read) => status switch
+    private static IResult StatusResult(SsoSetupStatus status, bool read, bool canManageConnection = true) => status switch
     {
-        SsoSetupStatus.Active => Results.Ok(new SsoStatusResponse("active")),
-        SsoSetupStatus.Disabled => Results.Ok(new SsoStatusResponse("disabled")),
-        SsoSetupStatus.NotReady when read => Results.Ok(new SsoStatusResponse("pending")),
-        SsoSetupStatus.NotConfigured when read => Results.Ok(new SsoStatusResponse("not-configured")),
+        SsoSetupStatus.Active => Results.Ok(new SsoStatusResponse("active", canManageConnection)),
+        SsoSetupStatus.Disabled => Results.Ok(new SsoStatusResponse("disabled", canManageConnection)),
+        SsoSetupStatus.NotReady when read => Results.Ok(new SsoStatusResponse("pending", canManageConnection)),
+        SsoSetupStatus.NotConfigured when read => Results.Ok(new SsoStatusResponse("not-configured", canManageConnection)),
         SsoSetupStatus.NotReady => ApiProblems.Create(409, "sso-not-ready", "SSO setup or domain verification is not complete"),
         SsoSetupStatus.NotConfigured => ApiProblems.Create(409, "sso-not-configured", "SSO setup has not been started"),
         SsoSetupStatus.ProviderConflict => ApiProblems.Create(409, "sso-connection-conflict", "SSO connection requires operator attention"),
+        SsoSetupStatus.TransferWait => ApiProblems.Create(409, "sso-transfer-wait", "Wait seven days after the last setup ticket before transferring management"),
         SsoSetupStatus.Inaccessible => ApiProblems.Inaccessible(),
         SsoSetupStatus.Forbidden => ApiProblems.Create(403, "forbidden", "Insufficient permission"),
         _ => throw new InvalidOperationException("Unknown SSO setup status.")

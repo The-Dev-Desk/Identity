@@ -1,5 +1,6 @@
 using Identity.Api.Hosting;
 using Identity.Api.Http;
+using Identity.Api.Middleware;
 using Identity.Api.Security;
 using Identity.Application.Features.Organizations.Create;
 using Identity.Contracts.V1.Organizations;
@@ -52,6 +53,8 @@ internal static class OrganizationCreationAttemptEndpoints
         IOrganizationCreationAttemptStore store, CancellationToken cancellationToken)
     {
         context.Response.Headers.CacheControl = "no-store";
+        if (context.Items.ContainsKey(EnterpriseIdentityGuardMiddleware.ConnectionItemKey))
+            return ApiProblems.EnterpriseOrganizationCreation();
         if (!RequestValidation.IsValidOrganizationName(request.OrganizationName))
             return ApiProblems.Create(400, "invalid-organization-name", "Invalid organization name");
         if (!OrganizationDescriptionRules.IsValid(request.Description))

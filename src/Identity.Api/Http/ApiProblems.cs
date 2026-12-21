@@ -14,4 +14,9 @@ internal static class ApiProblems
     /// <summary>Creates the response used for an inaccessible resource.</summary>
     /// <returns>A not-found problem response.</returns>
     public static IResult Inaccessible() => Create(404, "resource-inaccessible", "Resource not found");
+
+    /// <summary>Explains why an enterprise session cannot create an unbound organization.</summary>
+    /// <returns>A forbidden problem response.</returns>
+    public static IResult EnterpriseOrganizationCreation() =>
+        Create(403, "sso-organization-creation-unavailable", "Sign in with a database account to create an organization");
 }

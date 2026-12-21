@@ -380,18 +380,10 @@ namespace Identity.Infrastructure.Persistence.Database.Migrations
                     b.Property<Guid>("OrganizationId")
                         .HasColumnType("uniqueidentifier");
 
-                    b.Property<string>("ConnectionId")
-                        .HasMaxLength(128)
-                        .HasColumnType("nvarchar(128)")
-                        .UseCollation("Latin1_General_100_BIN2");
+                    b.Property<bool>("CanManageConnection")
+                        .HasColumnType("bit");
 
-                    b.Property<string>("ConnectionName")
-                        .IsRequired()
-                        .HasMaxLength(128)
-                        .HasColumnType("nvarchar(128)")
-                        .UseCollation("Latin1_General_100_BIN2");
-
-                    b.Property<Guid?>("IssuanceOperationId")
+                    b.Property<Guid>("SsoConnectionId")
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<string>("Status")
@@ -408,19 +400,17 @@ namespace Identity.Infrastructure.Persistence.Database.Migrations
 
                     b.HasKey("OrganizationId");
 
-                    b.HasIndex("ConnectionId")
+                    b.HasIndex("SsoConnectionId")
                         .IsUnique()
-                        .HasFilter("[ConnectionId] IS NOT NULL");
-
-                    b.HasIndex("ConnectionName")
-                        .IsUnique();
+                        .HasDatabaseName("IX_OrganizationSsoConnections_Manager")
+                        .HasFilter("[CanManageConnection] = 1");
 
                     b.ToTable("OrganizationSsoConnections", null, t =>
                         {
-                            t.HasCheckConstraint("CK_OrganizationSsoConnections_ActiveId", "[Status] <> N'active' OR [ConnectionId] IS NOT NULL");
-
                             t.HasCheckConstraint("CK_OrganizationSsoConnections_Status", "[Status] IN (N'pending', N'active', N'disabled') AND DATALENGTH([Status]) = DATALENGTH(RTRIM([Status]))");
                         });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("Identity.Infrastructure.Persistence.Entities.OrganizationSsoTicket", b =>
@@ -852,6 +842,45 @@ namespace Identity.Infrastructure.Persistence.Database.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Identity.Infrastructure.Persistence.Entities.SsoConnection", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ConnectionId")
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<string>("ConnectionName")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<Guid?>("IssuanceOperationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(0L);
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ConnectionId")
+                        .IsUnique()
+                        .HasFilter("[ConnectionId] IS NOT NULL");
+
+                    b.HasIndex("ConnectionName")
+                        .IsUnique();
+
+                    b.ToTable("SsoConnections", (string)null);
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
+                });
+
             modelBuilder.Entity("Identity.Infrastructure.Persistence.Entities.User", b =>
                 {
                     b.Property<Guid>("Id")
@@ -985,6 +1014,12 @@ namespace Identity.Infrastructure.Persistence.Database.Migrations
                         .WithOne()
                         .HasForeignKey("Identity.Infrastructure.Persistence.Entities.OrganizationSsoConnection", "OrganizationId")
                         .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Identity.Infrastructure.Persistence.Entities.SsoConnection", null)
+                        .WithMany()
+                        .HasForeignKey("SsoConnectionId")
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
 

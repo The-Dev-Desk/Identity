@@ -52,6 +52,17 @@ public sealed class UpdateOrganizationServiceTests
         Assert.Null(fake.Completion);
     }
 
+    /// <summary>Checks that archival cannot orphan an active shared connection.</summary>
+    /// <returns>A task representing the asynchronous operation.</returns>
+    [Fact]
+    public async Task ManagingOrganizationCannotArchiveUntilManagementMoves()
+    {
+        var fake = new OrganizationUpdateFake { ManagesSharedSso = true };
+        var result = await new UpdateOrganizationService(fake).ArchiveAsync("issuer", "subject", fake.OrganizationId, 3, "correlation");
+        Assert.Equal(OrganizationUpdateStatus.SharedSsoManagement, result.Status);
+        Assert.Null(fake.Completion);
+    }
+
     /// <summary>Checks rejected or unchanged requests do not complete an update.</summary>
     /// <param name="scenario">The update scenario.</param>
     /// <param name="expected">The expected update status.</param>

@@ -27,6 +27,8 @@ internal sealed class OrganizationUpdateFake : IOrganizationUpdateStore, IOrgani
     public (OrganizationUpdateState State, Guid Actor, string? Name, bool Archive, long Version, string Correlation)? Completion { get; private set; }
     /// <summary>Gets or sets the exception thrown during completion.</summary>
     public Exception? CompletionError { get; set; }
+    /// <summary>Gets or sets whether this organization manages another organization's active SSO.</summary>
+    public bool ManagesSharedSso { get; set; }
 
     /// <summary>Creates a fake with a permitted actor and active organization.</summary>
     public OrganizationUpdateFake()
@@ -60,6 +62,10 @@ internal sealed class OrganizationUpdateFake : IOrganizationUpdateStore, IOrgani
         ReadOrganizationId = organizationId;
         return Task.FromResult(State);
     }
+
+    /// <inheritdoc />
+    public Task<bool> ManagesSharedSsoAsync(Guid organizationId, CancellationToken cancellationToken) =>
+        Task.FromResult(ManagesSharedSso);
 
     /// <inheritdoc />
     public Task CompleteAsync(OrganizationUpdateState state, Guid actorUserId, string? name, bool archive,

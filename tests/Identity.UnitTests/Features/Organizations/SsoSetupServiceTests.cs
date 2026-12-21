@@ -318,6 +318,12 @@ public sealed class SsoSetupServiceTests
         /// <inheritdoc />
         public Task<SsoSetupBinding?> FindBindingAsync(Guid organizationId, CancellationToken cancellationToken) => Task.FromResult<SsoSetupBinding?>(Binding);
         /// <inheritdoc />
+        public Task AttachAsync(Guid organizationId, Guid sourceOrganizationId, Guid actorUserId, Guid ssoConnectionId,
+            string correlationId, CancellationToken cancellationToken) => throw new NotSupportedException();
+        /// <inheritdoc />
+        public Task<bool> TransferManagementAsync(Guid sourceOrganizationId, Guid targetOrganizationId, Guid actorUserId,
+            string correlationId, CancellationToken cancellationToken) => throw new NotSupportedException();
+        /// <inheritdoc />
         public Task CommitReservationAsync(Guid organizationId, Guid actorUserId, string correlationId, CancellationToken cancellationToken)
         {
             Reserved = true;
@@ -326,7 +332,7 @@ public sealed class SsoSetupServiceTests
         /// <inheritdoc />
         public Task CommitIssuanceAsync(Guid organizationId, Guid operationId, CancellationToken cancellationToken)
         {
-            Binding = Binding with { Version = Binding.Version + 1, IssuanceOperationId = operationId };
+            Binding = Binding with { ConnectionVersion = Binding.ConnectionVersion + 1, IssuanceOperationId = operationId };
             return Task.CompletedTask;
         }
         /// <inheritdoc />

@@ -19,5 +19,8 @@ public enum OrganizationUpdateStatus
     PreconditionFailed,
 
     /// <summary>The archived organization has a deletion in progress.</summary>
-    PurgeInProgress
+    PurgeInProgress,
+
+    /// <summary>Shared SSO management must be transferred before archival.</summary>
+    SharedSsoManagement
 }

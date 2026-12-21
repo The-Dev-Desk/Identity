@@ -81,6 +81,9 @@ public sealed class UpdateOrganizationService(IOrganizationUpdateStore store)
         if (organization.Version != expectedVersion)
             return new(OrganizationUpdateStatus.PreconditionFailed);
 
+        if (archive && await transaction.ManagesSharedSsoAsync(organizationId, cancellationToken))
+            return new(OrganizationUpdateStatus.SharedSsoManagement);
+
         var targetDescription = description is null ? organization.Description :
             string.IsNullOrWhiteSpace(description) ? null : description.Trim();
         if (!archive && organization.Name == name && organization.Description == targetDescription)
