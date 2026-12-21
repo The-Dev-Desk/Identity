@@ -1,0 +1,71 @@
+[data-md-color-scheme="default"] {
+  --md-primary-fg-color: #3730a3;
+  --md-accent-fg-color: #4f46e5;
+}
+
+[data-md-color-scheme="slate"] {
+  --md-primary-fg-color: #3730a3;
+  --md-accent-fg-color: #a5b4fc;
+}
+
+.md-typeset h1 {
+  color: var(--md-default-fg-color);
+  font-weight: 600;
+}
+
+.portal-intro {
+  border-bottom: 1px solid var(--md-default-fg-color--lightest);
+  margin-bottom: 1.5rem;
+  padding: 0.5rem 0 1.5rem;
+}
+
+.portal-intro > p:first-child {
+  color: var(--md-accent-fg-color);
+  font-size: 0.75rem;
+  letter-spacing: 0.02em;
+}
+
+.portal-intro h1 {
+  color: var(--md-default-fg-color);
+  font-size: 2rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+  margin-bottom: 1rem;
+}
+
+.portal-intro p {
+  max-width: 46rem;
+}
+
+.portal-intro .md-button {
+  margin: 0.25rem 0.4rem 0.25rem 0;
+}
+
+[data-md-color-scheme="slate"] .portal-intro .md-button:not(.md-button--primary) {
+  border-color: #a5b4fc;
+  color: #a5b4fc;
+}
+
+[data-md-color-scheme="slate"] .portal-intro .md-button:not(.md-button--primary):is(:hover, :focus-visible) {
+  background-color: #a5b4fc;
+  color: #1e2129;
+}
+
+.grid.cards .md-button {
+  margin: 0.25rem 0.4rem 0.25rem 0;
+}
+
+.portal-guides > ul > li {
+  border-color: var(--md-default-fg-color--lightest);
+}
+
+.portal-guides > ul > li > p:first-child {
+  margin-bottom: 0.4rem;
+}
+
+@media screen and (max-width: 44.9375em) {
+  .portal-intro h1 {
+    font-size: 1.6rem;
+  }
+}

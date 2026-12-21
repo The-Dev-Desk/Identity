@@ -61,7 +61,7 @@ References: [sender verification](https://www.twilio.com/docs/sendgrid/ui/sendin
 
 ### 2. Provision the invitation encryption key
 
-Follow the [platform key provisioning guide](https://the-dev-desk.github.io/platform/azure/invitation-key/) before configuring the worker.
+Follow the [platform key provisioning guide](https://docs.thedevdesk.com/platform/azure/invitation-key/) before configuring the worker.
 
 ### 3. Configure the worker, then enable API invitations
 
