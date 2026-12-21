@@ -37,7 +37,72 @@ public sealed class SsoSetupService(ISsoSetupStore store, ISsoSetupProvider prov
             "active" => SsoSetupStatus.Active,
             "disabled" => SsoSetupStatus.Disabled,
             _ => throw new InvalidOperationException("Unknown SSO binding status.")
-        });
+        }, CanManageConnection: binding?.CanManageConnection ?? true);
+    }
+
+    /// <summary>Attaches an unconfigured organization to an active connection managed by another organization.</summary>
+    /// <param name="issuer">The identity provider issuer.</param>
+    /// <param name="subject">The provider-issued subject.</param>
+    /// <param name="organizationId">The organization to attach.</param>
+    /// <param name="sourceOrganizationId">The organization administering the connection.</param>
+    /// <param name="correlationId">The audit correlation identifier.</param>
+    /// <param name="cancellationToken">A token for cancelling the operation.</param>
+    /// <returns>The attachment outcome.</returns>
+    public async Task<SsoSetupResult> AttachAsync(string issuer, string subject, Guid organizationId, Guid sourceOrganizationId,
+        string correlationId, CancellationToken cancellationToken)
+    {
+        if (organizationId == sourceOrganizationId || sourceOrganizationId == Guid.Empty)
+            return new(SsoSetupStatus.ProviderConflict);
+        await using var transaction = await store.BeginAsync(cancellationToken);
+        var target = await transaction.FindActorAsync(issuer, subject, organizationId, cancellationToken);
+        if (target is null) return new(SsoSetupStatus.Inaccessible);
+        if (!target.Permissions.Contains(PermissionCodes.Tenant.OrganizationWrite, StringComparer.Ordinal))
+            return new(SsoSetupStatus.Forbidden);
+        var source = await transaction.FindActorAsync(issuer, subject, sourceOrganizationId, cancellationToken);
+        if (source is null) return new(SsoSetupStatus.Inaccessible);
+        if (!source.Permissions.Contains(PermissionCodes.Tenant.OrganizationWrite, StringComparer.Ordinal))
+            return new(SsoSetupStatus.Forbidden);
+        var existing = await transaction.FindBindingAsync(organizationId, cancellationToken);
+        var shared = await transaction.FindBindingAsync(sourceOrganizationId, cancellationToken);
+        if (existing is not null || shared is null || shared.Status != "active" ||
+            !shared.CanManageConnection || shared.Id is null || shared.IssuanceOperationId is not null)
+            return new(SsoSetupStatus.ProviderConflict);
+        await transaction.AttachAsync(organizationId, sourceOrganizationId, target.UserId, shared.SsoConnectionId, correlationId, cancellationToken);
+        return new(SsoSetupStatus.Active, CanManageConnection: false);
+    }
+
+    /// <summary>Transfers provider administration to another organization using the same connection.</summary>
+    /// <param name="issuer">The identity provider issuer.</param>
+    /// <param name="subject">The provider-issued subject.</param>
+    /// <param name="organizationId">The current managing organization.</param>
+    /// <param name="targetOrganizationId">The new managing organization.</param>
+    /// <param name="correlationId">The audit correlation identifier.</param>
+    /// <param name="cancellationToken">A token for cancelling the operation.</param>
+    /// <returns>The transfer result.</returns>
+    public async Task<SsoSetupResult> TransferManagementAsync(string issuer, string subject, Guid organizationId,
+        Guid targetOrganizationId, string correlationId, CancellationToken cancellationToken)
+    {
+        if (organizationId == targetOrganizationId || targetOrganizationId == Guid.Empty)
+            return new(SsoSetupStatus.ProviderConflict);
+        await using var transaction = await store.BeginAsync(cancellationToken);
+        var sourceActor = await transaction.FindActorAsync(issuer, subject, organizationId, cancellationToken);
+        if (sourceActor is null) return new(SsoSetupStatus.Inaccessible);
+        if (!sourceActor.Permissions.Contains(PermissionCodes.Tenant.OrganizationWrite, StringComparer.Ordinal))
+            return new(SsoSetupStatus.Forbidden);
+        var targetActor = await transaction.FindActorAsync(issuer, subject, targetOrganizationId, cancellationToken);
+        if (targetActor is null) return new(SsoSetupStatus.Inaccessible);
+        if (!targetActor.Permissions.Contains(PermissionCodes.Tenant.OrganizationWrite, StringComparer.Ordinal))
+            return new(SsoSetupStatus.Forbidden);
+        var source = await transaction.FindBindingAsync(organizationId, cancellationToken);
+        var target = await transaction.FindBindingAsync(targetOrganizationId, cancellationToken);
+        if (source is null || target is null || !source.CanManageConnection || target.CanManageConnection ||
+            target.Status != "active" || source.SsoConnectionId != target.SsoConnectionId ||
+            source.IssuanceOperationId is not null)
+            return new(SsoSetupStatus.ProviderConflict);
+        if (!await transaction.TransferManagementAsync(organizationId, targetOrganizationId, sourceActor.UserId,
+            correlationId, cancellationToken))
+            return new(SsoSetupStatus.TransferWait);
+        return new(source.Status == "disabled" ? SsoSetupStatus.Disabled : SsoSetupStatus.Active, CanManageConnection: false);
     }
 
     /// <summary>Starts or resumes setup after rechecking authorization under database locks.</summary>
@@ -63,6 +128,8 @@ public sealed class SsoSetupService(ISsoSetupStore store, ISsoSetupProvider prov
             binding = await transaction.GetOrReserveAsync(organizationId, cancellationToken);
             if (binding.Status == "disabled")
                 return new(SsoSetupStatus.Disabled);
+            if (!binding.CanManageConnection)
+                return new(SsoSetupStatus.Forbidden);
             if (binding.IssuanceOperationId is not null)
                 return new(SsoSetupStatus.ProviderConflict);
             await transaction.CommitReservationAsync(organizationId, actor.UserId, correlationId, cancellationToken);
@@ -83,10 +150,11 @@ public sealed class SsoSetupService(ISsoSetupStore store, ISsoSetupProvider prov
                 return new(SsoSetupStatus.ProviderConflict);
             var current = await issuance.GetOrReserveAsync(organizationId, cancellationToken);
             if (current.Status == "disabled") return new(SsoSetupStatus.Disabled);
+            if (!current.CanManageConnection) return new(SsoSetupStatus.Forbidden);
             if (current != binding || current.IssuanceOperationId is not null)
                 return new(SsoSetupStatus.ProviderConflict);
             await issuance.CommitIssuanceAsync(organizationId, ticketId, cancellationToken);
-            binding = binding with { Version = checked(binding.Version + 1) };
+            binding = binding with { ConnectionVersion = checked(binding.ConnectionVersion + 1) };
         }
 
         Uri ticket;
@@ -120,7 +188,10 @@ public sealed class SsoSetupService(ISsoSetupStore store, ISsoSetupProvider prov
                 var currentBinding = await completion.GetOrReserveAsync(organizationId, cancellationToken);
                 if (currentBinding.Status == "disabled")
                     return new(SsoSetupStatus.Disabled);
-                if (currentBinding.Version != binding.Version ||
+                if (!currentBinding.CanManageConnection)
+                    return new(SsoSetupStatus.Forbidden);
+                if (currentBinding.Version != binding.Version || currentBinding.ConnectionVersion != binding.ConnectionVersion ||
+                    currentBinding.SsoConnectionId != binding.SsoConnectionId ||
                     currentBinding.IssuanceOperationId is not null ||
                     !string.Equals(currentBinding.Name, binding.Name, StringComparison.Ordinal) ||
                     (currentBinding.Id is not null && !string.Equals(currentBinding.Id, foundId, StringComparison.Ordinal)))
@@ -186,6 +257,7 @@ public sealed class SsoSetupService(ISsoSetupStore store, ISsoSetupProvider prov
         }
         if (binding is null) return new(SsoSetupStatus.NotConfigured);
         if (binding.Status == "disabled") return new(SsoSetupStatus.Disabled);
+        if (!binding.CanManageConnection) return new(SsoSetupStatus.Forbidden);
         if (binding.IssuanceOperationId is not null) return new(SsoSetupStatus.ProviderConflict);
         var connectionId = await provider.FindConnectionIdAsync(binding.Name, cancellationToken);
         if (connectionId is null) return new(SsoSetupStatus.NotReady);
@@ -217,21 +289,24 @@ public sealed class SsoSetupService(ISsoSetupStore store, ISsoSetupProvider prov
     public async Task<SsoSetupResult> DisableAsync(string issuer, string subject, Guid organizationId, string correlationId,
         CancellationToken cancellationToken)
     {
+        bool canManageConnection;
         await using (var transaction = await store.BeginAsync(cancellationToken))
         {
             var actor = await transaction.FindActorAsync(issuer, subject, organizationId, cancellationToken);
             if (actor is null) return new(SsoSetupStatus.Inaccessible);
             if (!actor.Permissions.Contains(PermissionCodes.Tenant.OrganizationWrite, StringComparer.Ordinal))
                 return new(SsoSetupStatus.Forbidden);
-            if (await transaction.FindBindingAsync(organizationId, cancellationToken) is null)
+            var binding = await transaction.FindBindingAsync(organizationId, cancellationToken);
+            if (binding is null)
                 return new(SsoSetupStatus.NotConfigured);
+            canManageConnection = binding.CanManageConnection;
             await transaction.DisableAsync(organizationId, actor.UserId, correlationId, cancellationToken);
         }
         foreach (var stored in await store.FindUnrevokedTicketsAsync(organizationId, cancellationToken))
         {
             await revocation.RevokeAsync(stored, cancellationToken);
         }
-        return new(SsoSetupStatus.Disabled);
+        return new(SsoSetupStatus.Disabled, CanManageConnection: canManageConnection);
     }
 }
 
@@ -246,7 +321,11 @@ public sealed record SsoSetupSettings(string ProfileId, string ClientId);
 /// <param name="Status">The connection lifecycle status.</param>
 /// <param name="Version">The binding's concurrency version.</param>
 /// <param name="IssuanceOperationId">The active ticket issuance fence, if any.</param>
-public sealed record SsoSetupBinding(string Name, string? Id, string Status, long Version = 0, Guid? IssuanceOperationId = null);
+/// <param name="SsoConnectionId">The application-owned shared connection identifier.</param>
+/// <param name="ConnectionVersion">The shared connection's concurrency version.</param>
+/// <param name="CanManageConnection">Whether this organization may configure the provider connection.</param>
+public sealed record SsoSetupBinding(string Name, string? Id, string Status, long Version = 0, Guid? IssuanceOperationId = null,
+    Guid SsoConnectionId = default, long ConnectionVersion = 0, bool CanManageConnection = true);
 
 /// <summary>Identifies an administrator and the versioned authorization state used for setup.</summary>
 /// <param name="UserId">The user identifier.</param>
@@ -276,7 +355,8 @@ public sealed record StoredSsoTicket(Guid Id, Guid OrganizationId, Guid ActorUse
 /// <summary>Result of requesting a setup ticket.</summary>
 /// <param name="Status">The setup outcome.</param>
 /// <param name="Ticket">The setup URL, when a ticket was issued.</param>
-public sealed record SsoSetupResult(SsoSetupStatus Status, Uri? Ticket = null);
+/// <param name="CanManageConnection">Whether the organization administers the provider connection.</param>
+public sealed record SsoSetupResult(SsoSetupStatus Status, Uri? Ticket = null, bool CanManageConnection = true);
 
 /// <summary>Possible setup ticket outcomes.</summary>
 public enum SsoSetupStatus
@@ -296,7 +376,9 @@ public enum SsoSetupStatus
     /// <summary>Setup or provider verification is not complete.</summary>
     NotReady,
     /// <summary>The connection is active for this organization.</summary>
-    Active
+    Active,
+    /// <summary>Previously issued setup tickets may still be usable.</summary>
+    TransferWait
 }
 
 /// <summary>Describes a provider rejection of a setup ticket request.</summary>
@@ -425,6 +507,25 @@ public interface ISsoSetupTransaction : IAsyncDisposable
     /// <param name="cancellationToken">A token for cancelling the operation.</param>
     /// <returns>The locked binding, or null if none exists.</returns>
     Task<SsoSetupBinding?> FindBindingAsync(Guid organizationId, CancellationToken cancellationToken);
+    /// <summary>Attaches and audits an authorized organization to an existing connection.</summary>
+    /// <param name="organizationId">The organization to attach.</param>
+    /// <param name="sourceOrganizationId">The managing organization.</param>
+    /// <param name="actorUserId">The authorized actor.</param>
+    /// <param name="ssoConnectionId">The shared connection identifier.</param>
+    /// <param name="correlationId">The audit correlation identifier.</param>
+    /// <param name="cancellationToken">A token for cancelling the operation.</param>
+    /// <returns>A task representing the asynchronous operation.</returns>
+    Task AttachAsync(Guid organizationId, Guid sourceOrganizationId, Guid actorUserId, Guid ssoConnectionId,
+        string correlationId, CancellationToken cancellationToken);
+    /// <summary>Transfers management when previous setup sessions have expired.</summary>
+    /// <param name="sourceOrganizationId">The current managing organization.</param>
+    /// <param name="targetOrganizationId">The new managing organization.</param>
+    /// <param name="actorUserId">The authorized actor.</param>
+    /// <param name="correlationId">The audit correlation identifier.</param>
+    /// <param name="cancellationToken">A token for cancelling the operation.</param>
+    /// <returns>Whether management was transferred.</returns>
+    Task<bool> TransferManagementAsync(Guid sourceOrganizationId, Guid targetOrganizationId, Guid actorUserId,
+        string correlationId, CancellationToken cancellationToken);
     /// <summary>Commits the reserved binding before calling the provider.</summary>
     /// <param name="organizationId">The organization identifier.</param>
     /// <param name="actorUserId">The acting user identifier.</param>

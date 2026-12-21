@@ -16,14 +16,16 @@ internal sealed class EnterpriseIdentityAccess(IdentityDbContext db) : IEnterpri
 
     /// <inheritdoc />
     public Task<InvitationConnection?> FindActiveConnectionAsync(string issuer, string subject, string connectionName,
-        CancellationToken cancellationToken) =>
+        CancellationToken cancellationToken, Guid? organizationId = null) =>
         (from identity in db.Set<ExternalIdentity>().AsNoTracking()
          join user in db.Set<User>().AsNoTracking() on identity.UserId equals user.Id
          join membership in db.Set<Membership>().AsNoTracking() on user.Id equals membership.UserId
          join organization in db.Set<Organization>().AsNoTracking() on membership.OrganizationId equals organization.Id
          join binding in db.Set<OrganizationSsoConnection>().AsNoTracking() on organization.Id equals binding.OrganizationId
+         join connection in db.Set<SsoConnection>().AsNoTracking() on binding.SsoConnectionId equals connection.Id
          where identity.Issuer == issuer && identity.Subject == subject && user.Status == "active" &&
              membership.IsActive && organization.Status == "active" && binding.Status == "active" &&
-             binding.ConnectionName == connectionName && binding.ConnectionId != null && binding.IssuanceOperationId == null
-         select new InvitationConnection(binding.ConnectionId!, binding.ConnectionName)).SingleOrDefaultAsync(cancellationToken);
+             (!organizationId.HasValue || organization.Id == organizationId.Value) &&
+             connection.ConnectionName == connectionName && connection.ConnectionId != null && connection.IssuanceOperationId == null
+         select new InvitationConnection(connection.ConnectionId!, connection.ConnectionName)).Distinct().SingleOrDefaultAsync(cancellationToken);
 }

@@ -50,7 +50,7 @@ internal sealed class CurrentUserStore(IdentityDbContext db) : ICurrentUserStore
 
     /// <inheritdoc />
     public async Task<TenantPage<CurrentUserOrganizationDetails>?> FindOrganizationsAsync(string issuer, string subject, Guid? after,
-        int pageSize, CancellationToken cancellationToken)
+        int pageSize, CancellationToken cancellationToken, string? connectionName = null)
     {
         if (pageSize is < 1 or > 100)
             throw new ArgumentOutOfRangeException(nameof(pageSize));
@@ -66,6 +66,12 @@ internal sealed class CurrentUserStore(IdentityDbContext db) : ICurrentUserStore
                           membership.IsActive && organization.Status == "active"
                     select new { Organization = organization, Membership = membership };
 
+        if (connectionName is not null)
+        {
+            var accessibleOrganizations = ActiveSsoOrganizations(connectionName);
+            query = query.Where(row => accessibleOrganizations.Contains(row.Organization.Id));
+        }
+
         if (after.HasValue)
             query = query.Where(row => row.Organization.Id.CompareTo(after.Value) > 0);
 
@@ -79,7 +85,7 @@ internal sealed class CurrentUserStore(IdentityDbContext db) : ICurrentUserStore
 
     /// <inheritdoc />
     public async Task<AlphabeticalPage<CurrentUserOrganizationDetails>?> SearchOrganizationsAsync(string issuer, string subject, string search,
-        AlphabeticalCursor? after, int pageSize, CancellationToken cancellationToken)
+        AlphabeticalCursor? after, int pageSize, CancellationToken cancellationToken, string? connectionName = null)
     {
         if (pageSize is < 1 or > 100)
             throw new ArgumentOutOfRangeException(nameof(pageSize));
@@ -96,6 +102,12 @@ internal sealed class CurrentUserStore(IdentityDbContext db) : ICurrentUserStore
                           (organization.Name.Contains(search) || organization.Id.ToString().Contains(search))
                     select new { Organization = organization, Membership = membership };
 
+        if (connectionName is not null)
+        {
+            var accessibleOrganizations = ActiveSsoOrganizations(connectionName);
+            query = query.Where(row => accessibleOrganizations.Contains(row.Organization.Id));
+        }
+
         if (after is not null)
             query = query.Where(row => string.Compare(row.Organization.Name, after.Value) > 0 ||
                 (row.Organization.Name == after.Value && row.Organization.Id.CompareTo(after.Id) > 0));
@@ -106,4 +118,11 @@ internal sealed class CurrentUserStore(IdentityDbContext db) : ICurrentUserStore
         var next = rows.Count > pageSize ? new AlphabeticalCursor(rows[pageSize - 1].Name, rows[pageSize - 1].Id) : null;
         return new AlphabeticalPage<CurrentUserOrganizationDetails>([.. rows.Take(pageSize)], next);
     }
+
+    private IQueryable<Guid> ActiveSsoOrganizations(string connectionName) =>
+        from binding in db.Set<OrganizationSsoConnection>().AsNoTracking()
+        join connection in db.Set<SsoConnection>().AsNoTracking() on binding.SsoConnectionId equals connection.Id
+        where binding.Status == "active" && connection.ConnectionName == connectionName &&
+            connection.ConnectionId != null && connection.IssuanceOperationId == null
+        select binding.OrganizationId;
 }

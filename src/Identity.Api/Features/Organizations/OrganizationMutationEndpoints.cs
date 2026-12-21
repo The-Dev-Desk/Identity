@@ -85,6 +85,8 @@ internal static class OrganizationMutationEndpoints
         OrganizationUpdateStatus.Forbidden => ApiProblems.Create(403, "forbidden", "Insufficient permission"),
         OrganizationUpdateStatus.PreconditionFailed => PreconditionFailed(),
         OrganizationUpdateStatus.PurgeInProgress => ApiProblems.Create(409, "organization-purge-in-progress", "Organization deletion is in progress"),
+        OrganizationUpdateStatus.SharedSsoManagement => ApiProblems.Create(409, "sso-management-transfer-required",
+            "Transfer shared SSO management before archiving this organization"),
         _ => throw new InvalidOperationException("Unknown organization update result.")
     };
 

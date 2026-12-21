@@ -97,6 +97,11 @@ The current implementation is experimental. Keep customer setup and enterprise
 connections disabled outside a safely isolated controlled test until its
 lifecycle and live isolation tests are complete. In particular:
 
+- Shared connections require a compatible API in every environment using the
+  Auth0 tenant. The shared-connection migration changes existing SSO tables;
+  older API versions cannot run against the migrated schema. Plan a coordinated
+  maintenance deployment and keep old replicas stopped after the migration.
+  Rollback is blocked while a connection has multiple bindings or no binding.
 - Apply and verify the SSO database migrations before deploying this API
   version, even with both SSO flags off. Organization and membership mutation
   paths use the ticket table to queue revocation. Follow the
@@ -142,8 +147,8 @@ lifecycle and live isolation tests are complete. In particular:
   if those limits change. Ticket creation and cleanup use database UTC time.
   Preserve key versions needed to decrypt records that have not yet expired.
 - Before requesting a ticket, the application records an issuance fence. While
-  fenced, the organization cannot request another ticket or activate SSO, and
-  its enterprise sign-in routing and API access are blocked. The fence is
+  fenced, all organizations sharing that connection lose enterprise sign-in
+  routing and API access until the fence is resolved. The fence is
   cleared atomically with encrypted ticket persistence or after a confirmed
   Auth0 rate-limit rejection, allowing a retry. A lost provider response,
   process interruption, or persistence failure can leave it in place and
@@ -151,7 +156,7 @@ lifecycle and live isolation tests are complete. In particular:
   cannot reconstruct or revoke a ticket whose response it never received.
   The database blocks deletion of an unresolved binding, including cascading
   organization deletion, as well as rollback of the fence migration.
-  For investigation, read the binding's `IssuanceOperationId` from the database
+  For investigation, read the shared connection's `IssuanceOperationId` from the database
   and search Auth0 tenant logs for its 32-digit, hyphen-free
   `X-Correlation-ID`. This is a local operation ID, not the Auth0 ticket ID or
   an idempotency key; finding a log entry does not recover the ticket.
@@ -187,8 +192,10 @@ Keep the affected connection disabled and retain the issuance fence. Limit
 investigation to authorized operators and do not include credentials, ticket
 URLs, or user information in a support request.
 
-1. Read the affected organization's `IssuanceOperationId` and connection name
-   from `dbo.OrganizationSsoConnections` using an authorized database identity.
+1. Read the affected organization's `SsoConnectionId` from
+   `dbo.OrganizationSsoConnections`, then read the corresponding
+   `IssuanceOperationId` and connection name from `dbo.SsoConnections` using
+   an authorized database identity.
    The operation ID is not a ticket ID.
 2. Look for its hyphen-free operation ID in Auth0 Management API logs. If needed,
    ask Auth0 support whether the issuance occurred, whether the ticket can be
@@ -200,6 +207,41 @@ URLs, or user information in a support request.
 4. Do not clear the fence, delete the binding, roll back the migration, or
    enable SSO until the provider-side state has been conclusively resolved and
    the complete shared-tenant isolation rollout has been verified.
+
+#### Sharing one connection
+
+An administrator with organization-management permission in both organizations
+can attach an unconfigured organization to an active connection. In the new
+organization's SSO settings, enter the managing organization's ID (the ID in
+its organization URL) and select **Use existing SSO**. The organizations keep
+separate memberships, permissions, invitations, and sign-in links. Matching
+email addresses do not link identities or grant membership.
+
+Only the managing organization can issue provider setup tickets or change the
+provider configuration. Disabling access for one organization does not disable
+other bindings, but shared provider changes and issuance fences affect all of
+them. To transfer management, an administrator with management permission in
+both organizations enters the new managing organization's ID in the current
+manager's SSO settings. The destination must already have an active binding.
+Transfer is blocked while issuance is unresolved and until seven days have
+passed since the current manager's last setup ticket; provider revocation
+acknowledgements alone do not prove that earlier sessions have ended. This
+waiting period relies on the ticket and session lifetime assumptions above.
+Do not delete ticket records early or change management flags manually.
+
+Archiving the managing organization is blocked while other active bindings
+depend on it, including bindings belonging to archived organizations that may
+be restored; transfer management first. Disabling the manager's SSO binding
+does not disable other organizations, and management can still be transferred
+using an authorized database-connection administrator. Reactivating a disabled
+binding is not currently supported. Keep an authorized database administrator
+available for recovery.
+
+An enterprise SSO session cannot create an unbound organization: that would
+leave its creator unable to access it through the connection guard. Use an
+authorized database-connection account to create the organization, then attach
+the shared connection with the required permissions. This restriction is based
+on the active sign-in connection, not on whether an email address is corporate.
 
 If you configure a hosted-login logo, use a publicly reachable HTTPS image.
 Open the login and signup pages in a browser and confirm the logo loads; an

@@ -1,5 +1,6 @@
 using Identity.Api.Hosting;
 using Identity.Api.Http;
+using Identity.Api.Middleware;
 using Identity.Api.Security;
 using Identity.Application.Features.Organizations;
 using Identity.Application.Features.Organizations.Create;
@@ -47,6 +48,9 @@ internal static class OrganizationEndpoints
         CreateOrganizationService service, CancellationToken cancellationToken)
     {
         context.Response.Headers.CacheControl = "no-store";
+
+        if (context.Items.ContainsKey(EnterpriseIdentityGuardMiddleware.ConnectionItemKey))
+            return ApiProblems.EnterpriseOrganizationCreation();
 
         if (!RequestValidation.TryIdempotencyKey(context, out var key))
             return ApiProblems.Create(400, "invalid-idempotency-key", "Invalid idempotency key");

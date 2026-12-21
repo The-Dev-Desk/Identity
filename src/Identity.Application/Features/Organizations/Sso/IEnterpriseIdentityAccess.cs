@@ -17,7 +17,8 @@ public interface IEnterpriseIdentityAccess
     /// <param name="subject">The provider-issued subject.</param>
     /// <param name="connectionName">The connection name.</param>
     /// <param name="cancellationToken">A token for cancelling the operation.</param>
+    /// <param name="organizationId">An optional organization whose binding must be active.</param>
     /// <returns>The active connection, or null if no eligible binding exists.</returns>
     Task<InvitationConnection?> FindActiveConnectionAsync(string issuer, string subject, string connectionName,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken, Guid? organizationId = null);
 }
