@@ -137,9 +137,23 @@ authorization; this flag does not enable or bypass MFA. Use only a dedicated
 test environment.
 
 The flag is honored only by the Vite development server, not production
-builds or preview. The deployed web proxy does not route Billing. The
-authenticated browser lifecycle, deployment routing, and the remaining
+builds or preview. The authenticated browser lifecycle and the remaining
 billing UI have not been verified.
+
+The web container also supports a separately opt-in Billing proxy for future
+deployment testing. It is disabled by default and returns 404 for Billing paths.
+After reviewing the deployment and network access, an operator can set
+`BILLING_PROXY_ENABLED=true` and `BILLING_API_UPSTREAM` to an authorized Billing
+DNS hostname, optionally followed by a port. Use deployment configuration,
+not source control, for environment-specific values. The proxy rewrites only
+`/billing-api/v1` and its descendants to `/v1`, keeps Identity's `/v1` route
+separate, and verifies the Billing upstream's TLS certificate and hostname.
+It uses the system CA bundle by default; `BILLING_API_UPSTREAM_CA_FILE` can
+name an absolute path to a mounted CA bundle. Do not disable TLS verification.
+
+Enabling this proxy does not enable the Billing UI in production builds or
+bypass Billing authentication and MFA. The proxy, routing, token audience, and
+authenticated lifecycle still require validation in the actual deployment.
 
 ### Session restoration
 

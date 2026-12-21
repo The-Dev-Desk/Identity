@@ -1,0 +1,51 @@
+#!/bin/sh
+
+case "${BILLING_PROXY_ENABLED-false}" in
+    false)
+        BILLING_PROXY_ENABLED=false
+        BILLING_API_UPSTREAM=127.0.0.1:9
+        ;;
+    true)
+        if [ -z "${BILLING_API_UPSTREAM:-}" ]; then
+            echo "BILLING_API_UPSTREAM is required when the Billing proxy is enabled." >&2
+            exit 1
+        fi
+
+        billing_host=$BILLING_API_UPSTREAM
+        case "$billing_host" in
+            *:*)
+                billing_port=${billing_host##*:}
+                billing_host=${billing_host%:*}
+                case "$billing_port" in
+                    ''|*[!0-9]*) echo "Invalid Billing upstream port." >&2; exit 1 ;;
+                esac
+                if [ "${#billing_port}" -gt 5 ] || [ "$billing_port" -lt 1 ] || [ "$billing_port" -gt 65535 ]; then
+                    echo "Invalid Billing upstream port." >&2
+                    exit 1
+                fi
+                ;;
+        esac
+        case "$billing_host" in
+            *[!a-zA-Z0-9.-]*) echo "Invalid Billing upstream hostname." >&2; exit 1 ;;
+        esac
+        if [ "${#billing_host}" -gt 253 ] || ! printf '%s\n' "$billing_host" | LC_ALL=C grep -Eq '^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$'; then
+            echo "BILLING_API_UPSTREAM must be a DNS hostname with an optional port." >&2
+            exit 1
+        fi
+        ;;
+    *)
+        echo "BILLING_PROXY_ENABLED must be true or false." >&2
+        exit 1
+        ;;
+esac
+
+case "${BILLING_API_UPSTREAM_CA_FILE:-}" in
+    /*)
+        case "$BILLING_API_UPSTREAM_CA_FILE" in
+            *[!a-zA-Z0-9_./-]*) echo "Invalid Billing upstream CA file path." >&2; exit 1 ;;
+        esac
+        ;;
+    *) echo "BILLING_API_UPSTREAM_CA_FILE must be an absolute path." >&2; exit 1 ;;
+esac
+
+export BILLING_PROXY_ENABLED BILLING_API_UPSTREAM
