@@ -187,6 +187,43 @@ public sealed class AuditLegalHoldCoordinatorTests(DatabaseFixture fixture)
         }
     }
 
+    /// <summary>Serializes recovery against a deletion barrier held on a different database.</summary>
+    [Fact]
+    public async Task SharedEvidenceBlocksRecoveryAcrossDatabases()
+    {
+        await using var firstDb = await CreateDatabaseAsync();
+        await using var secondDb = await CreateDatabaseAsync();
+        await using var azurite = new AzuriteBuilder(AzuriteImage).WithCommand("--disableTelemetry").Build();
+        try
+        {
+            await azurite.StartAsync();
+            var container = new BlobContainerClient(azurite.GetConnectionString(), "deletion-evidence");
+            await container.CreateAsync();
+            var control = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control");
+            await control.CreateAsync();
+            var first = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
+            first.InitializeCoordinationLock();
+            var second = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
+            var recovery = new DeletionRecoveryGenerationCoordinator(
+                secondDb.Database.GetConnectionString()!, second, skipValidation: true);
+
+            using (await first.AcquireLockAsync(CancellationToken.None))
+            await using (await DevelopmentDeletionHoldGuard.AcquireAsync(firstDb, CancellationToken.None, first))
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => recovery.PrepareRestoreAsync(timeout.Token));
+                Assert.Equal(0, first.GetRecoveryGeneration());
+            }
+
+            Assert.Equal(1, await recovery.PrepareRestoreAsync(CancellationToken.None));
+        }
+        finally
+        {
+            await firstDb.Database.EnsureDeletedAsync();
+            await secondDb.Database.EnsureDeletedAsync();
+        }
+    }
+
     /// <summary>Requires the session barrier and limits coordinated hold procedures to their operator role.</summary>
     [Fact]
     public async Task HoldProceduresRequireBarrierAndDedicatedRole()
