@@ -20,7 +20,11 @@ public sealed class LocalDeletionJournalTests
             var filler = Guid.NewGuid();
             var target = Guid.NewGuid();
             static string Event(Guid operation, Guid resource, string phase) =>
-                JsonSerializer.Serialize(new { OperationId = operation, Kind = "user", ResourceId = resource, Phase = phase });
+                JsonSerializer.Serialize(new
+                {
+                    OperationId = operation, Kind = "user", ResourceId = resource, Phase = phase,
+                    TracksProviderAttempts = phase == "pending"
+                });
             var first = Guid.NewGuid();
             var second = Guid.NewGuid();
             var pendingSize = Encoding.UTF8.GetByteCount(Event(first, target, "pending") + "\n");
