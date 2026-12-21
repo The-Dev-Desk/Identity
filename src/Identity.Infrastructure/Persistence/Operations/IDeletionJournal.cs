@@ -45,10 +45,9 @@ internal interface IDeletionJournal
     /// <returns>The attempts and their durable outcomes.</returns>
     IReadOnlyList<ProviderDeletionAttempt> ReadProviderAttempts();
 
-    /// <summary>Reads operation and request evidence for a restricted operator's investigation.</summary>
-    /// <returns>Operations and attempts, with unverified completions treated as unresolved.</returns>
-    (IReadOnlyList<LocalDeletionOperation> Operations, IReadOnlyList<ProviderDeletionAttempt> Attempts)
-        ReadForProviderResolution() => (Read(), ReadProviderAttempts());
+    /// <summary>Reads request evidence for a restricted operator's investigation.</summary>
+    /// <returns>Attempts, with unverified completions treated as unresolved.</returns>
+    IReadOnlyList<ProviderDeletionAttempt> ReadProviderAttemptsForResolution() => ReadProviderAttempts();
 
     /// <summary>Records an uncertain provider request before it is sent.</summary>
     /// <param name="attemptId">The unique request attempt identifier.</param>

@@ -53,17 +53,7 @@ public sealed class ProviderDeletionAttemptCoordinator
     /// <summary>Lists requests that might still be in flight, without exposing provider identities.</summary>
     /// <param name="cancellationToken">A token for cancelling the operation.</param>
     /// <returns>The unresolved account operation and attempt identifiers.</returns>
-    public async Task<IReadOnlyList<PendingProviderDeletionAttempt>> ListPendingAsync(CancellationToken cancellationToken) =>
-        (await ReadPendingInventoryAsync(cancellationToken)).Attempts;
-
-    /// <summary>Lists pending account deletions created before provider request tracking was recorded.</summary>
-    /// <param name="cancellationToken">A token for cancelling the operation.</param>
-    /// <returns>The account operation identifiers requiring manual investigation.</returns>
-    public async Task<IReadOnlyList<Guid>> ListUntrackedPendingAsync(CancellationToken cancellationToken) =>
-        (await ReadPendingInventoryAsync(cancellationToken)).Untracked;
-
-    private async Task<(IReadOnlyList<PendingProviderDeletionAttempt> Attempts, IReadOnlyList<Guid> Untracked)>
-        ReadPendingInventoryAsync(CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<PendingProviderDeletionAttempt>> ListPendingAsync(CancellationToken cancellationToken)
     {
         EnsureLocalEnrollment();
         using var coordination = await journal.AcquireLockAsync(cancellationToken);
@@ -72,15 +62,11 @@ public sealed class ProviderDeletionAttemptCoordinator
         await AssertOperatorAccessAsync(connection, cancellationToken);
         var generation = journal.GetRecoveryGeneration();
         await DevelopmentDeletionHoldGuard.EnsureRecoveryHeldAsync(connection, journal, generation, cancellationToken);
-        var evidence = journal.ReadForProviderResolution();
-        var attempts = evidence.Attempts.Where(attempt => attempt.IsPending)
+        var attempts = journal.ReadProviderAttemptsForResolution().Where(attempt => attempt.IsPending)
             .Select(attempt => new PendingProviderDeletionAttempt(attempt.OperationId, attempt.AttemptId)).ToArray();
-        var untracked = evidence.Operations.Where(operation =>
-                operation.Kind == "user" && operation.Phase == "pending" && !operation.TracksProviderAttempts)
-            .Select(operation => operation.OperationId).ToArray();
         await DevelopmentDeletionHoldGuard.EnsureRecoveryHeldAsync(connection, journal, generation, cancellationToken);
         EnsureLocalEnrollment();
-        return (attempts, untracked);
+        return attempts;
     }
 
     /// <summary>Records an operator's independently verified attestation that a request cannot still complete.</summary>
@@ -103,7 +89,7 @@ public sealed class ProviderDeletionAttemptCoordinator
         await AssertOperatorAccessAsync(connection, cancellationToken);
         var generation = journal.GetRecoveryGeneration();
         await DevelopmentDeletionHoldGuard.EnsureRecoveryHeldAsync(connection, journal, generation, cancellationToken);
-        if (!journal.ReadForProviderResolution().Attempts.Any(attempt =>
+        if (!journal.ReadProviderAttemptsForResolution().Any(attempt =>
                 attempt.AttemptId == attemptId && attempt.OperationId == operationId && attempt.IsPending))
             throw new InvalidOperationException("The unresolved provider deletion request is not recorded.");
 

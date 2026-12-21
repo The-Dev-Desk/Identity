@@ -111,8 +111,6 @@ internal sealed class AccountDeletionCoordinator(
             return;
         }
 
-        if (!operation.TracksProviderAttempts)
-            throw new InvalidOperationException("The pending account deletion predates provider request tracking and requires investigation.");
         if (!request.Completed)
         {
             if (provider is null)

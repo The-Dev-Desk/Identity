@@ -572,7 +572,7 @@ public sealed class AccountDeletionCoordinatorTests(DatabaseFixture fixture)
         finally { DeleteJournal(path); }
     }
 
-    /// <summary>Blocks and reports pending deletions created before provider attempts were tracked.</summary>
+    /// <summary>Rejects unsupported account evidence before any provider request is sent.</summary>
     [Fact]
     public async Task LegacyPendingAccountCannotDispatchProviderDeletion()
     {
@@ -591,13 +591,13 @@ public sealed class AccountDeletionCoordinatorTests(DatabaseFixture fixture)
             Assert.Contains(",\"TracksProviderAttempts\":true", current);
             await File.WriteAllTextAsync(path, current.Replace(",\"TracksProviderAttempts\":true", "", StringComparison.Ordinal));
 
-            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
                 coordinator.RetryAsync(operation, user, "test", CancellationToken.None));
-            Assert.Contains("predates", error.Message);
+            Assert.Contains("unsupported", error.Message);
             Assert.Empty(provider.Calls);
             var operatorCoordinator = new ProviderDeletionAttemptCoordinator(db.Database.GetConnectionString()!,
                 new LocalDeletionJournal(path), skipValidation: true);
-            Assert.Equal(operation, Assert.Single(await operatorCoordinator.ListUntrackedPendingAsync(CancellationToken.None)));
+            await Assert.ThrowsAsync<InvalidDataException>(() => operatorCoordinator.ListPendingAsync(CancellationToken.None));
         }
         finally { DeleteJournal(path); }
     }

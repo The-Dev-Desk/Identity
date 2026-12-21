@@ -70,6 +70,14 @@ public sealed class BlobDeletionJournalTests
         Assert.NotEmpty(container.GetBlobs(BlobTraits.None, BlobStates.None, "v1/", CancellationToken.None));
         Assert.Throws<InvalidDataException>(() => journal.Cancel(operation, "user", user));
         Assert.Throws<InvalidDataException>(() => journal.Begin(operation, "user", Guid.NewGuid()));
+        var unsupported = Guid.NewGuid();
+        await container.GetBlobClient($"v1/{unsupported:N}/pending.json").UploadAsync(
+            BinaryData.FromObjectAsJson(new
+            {
+                operationId = unsupported, kind = "user", resourceId = user, phase = "pending"
+            }));
+        Assert.Throws<InvalidDataException>(() => journal.Read());
+        Assert.Throws<InvalidDataException>(() => journal.ReadProviderAttemptsForResolution());
     }
 
     /// <summary>Shares unresolved provider request evidence across clients and blocks unsafe parent transitions.</summary>
@@ -142,7 +150,7 @@ public sealed class BlobDeletionJournalTests
         }));
         Assert.Throws<InvalidDataException>(() => journal.ReadProviderAttempts());
         Assert.Throws<InvalidDataException>(() => journal.Commit(operation, "user", user));
-        Assert.True(Assert.Single(journal.ReadForProviderResolution().Attempts).IsPending);
+        Assert.True(Assert.Single(journal.ReadProviderAttemptsForResolution()).IsPending);
 
         journal.ResolveProviderAttempt(attempt, operation);
         Assert.True(await control.GetBlobClient($"provider-resolutions/{attempt:N}.json").ExistsAsync());
@@ -174,7 +182,7 @@ public sealed class BlobDeletionJournalTests
             {
                 operationId = otherOperation, kind = "user", resourceId = user, phase = "committed"
             }));
-        Assert.Throws<InvalidDataException>(() => journal.ReadForProviderResolution());
+        Assert.Throws<InvalidDataException>(() => journal.ReadProviderAttemptsForResolution());
     }
 
     /// <summary>Rejects orphaned, cancelled, conflicting, and concurrently pending provider attempts.</summary>
