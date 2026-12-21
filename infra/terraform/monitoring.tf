@@ -38,7 +38,7 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "security_failures" {
 }
 
 resource "azurerm_monitor_scheduled_query_rules_alert_v2" "worker_health" {
-  count                   = local.deploy_apps && var.worker != null && var.worker.monitoring_enabled && var.operations_alert != null ? 1 : 0
+  count                   = var.worker == null ? 0 : (local.deploy_apps && var.worker.monitoring_enabled && var.operations_alert != null ? 1 : 0)
   name                    = "${local.resource_prefix}-worker-health"
   resource_group_name     = var.resource_group_name
   location                = var.location
@@ -75,7 +75,7 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "worker_health" {
 }
 
 resource "azurerm_monitor_scheduled_query_rules_alert_v2" "worker_backlog" {
-  count                   = local.deploy_apps && var.worker != null && var.worker.monitoring_enabled && var.operations_alert != null ? 1 : 0
+  count                   = var.worker == null ? 0 : (local.deploy_apps && var.worker.monitoring_enabled && var.operations_alert != null ? 1 : 0)
   name                    = "${local.resource_prefix}-worker-backlog"
   resource_group_name     = var.resource_group_name
   location                = var.location

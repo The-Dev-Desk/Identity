@@ -215,7 +215,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           if ($env:CONFIRMATION -cne 'APPLY') { throw 'Migration confirmation must be APPLY.' }
           $arguments = @('--resource-group', $env:RESOURCE_GROUP, '--name', $env:MIGRATION_JOB_NAME)
-          $query = '{trigger:properties.configuration.triggerType,parallelism:properties.configuration.manualTriggerConfig.parallelism,completions:properties.configuration.manualTriggerConfig.replicaCompletionCount,retries:properties.replicaRetryLimit,containers:properties.template.containers[].{name:name,image:image,command:command,args:args},init:properties.template.initContainers}'
+          $query = '{trigger:properties.configuration.triggerType,parallelism:properties.configuration.manualTriggerConfig.parallelism,completions:properties.configuration.manualTriggerConfig.replicaCompletionCount,retries:properties.configuration.replicaRetryLimit,containers:properties.template.containers[].{name:name,image:image,command:command,args:args},init:properties.template.initContainers}'
           $jobJson = az containerapp job show @arguments --query $query --output json
           if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the explicitly configured production migration job.' }
           $job = ConvertFrom-Json -InputObject ($jobJson -join "`n")
@@ -407,7 +407,8 @@ jobs:
             $revisionJson = az containerapp revision show --resource-group $env:RESOURCE_GROUP --name $target.Name --revision $app.latest --query '{active:properties.active,health:properties.healthState,traffic:properties.trafficWeight}' --output json
             if ($LASTEXITCODE -ne 0) { throw "Could not inspect current revision for $($target.Name)." }
             $revision = ConvertFrom-Json -InputObject ($revisionJson -join "`n")
-            if (-not $revision.active -or $revision.health -ne 'Healthy' -or $revision.traffic -ne 100) {
+            if (-not $revision.active -or $revision.health -ne 'Healthy' -or
+                ($target.Container -ne 'worker' -and $revision.traffic -ne 100)) {
               throw "Current production revision for $($target.Name) is not healthy and receiving all traffic."
             }
           }
@@ -441,8 +442,9 @@ jobs:
                 $revisionJson = az containerapp revision show --resource-group $env:RESOURCE_GROUP --name $target.Name --revision $app.latest --query '{active:properties.active,health:properties.healthState,traffic:properties.trafficWeight}' --output json
                 if ($LASTEXITCODE -ne 0) { throw "Could not inspect the new $($target.Container) revision." }
                 $revision = ConvertFrom-Json -InputObject ($revisionJson -join "`n")
-                if ($revision.active -and $revision.health -eq 'Healthy' -and $revision.traffic -eq 100) {
-                  Write-Output "$($target.Container) revision $($app.latest) is healthy and receiving all traffic."
+                if ($revision.active -and $revision.health -eq 'Healthy' -and
+                    ($target.Container -eq 'worker' -or $revision.traffic -eq 100)) {
+                  Write-Output "$($target.Container) revision $($app.latest) is healthy."
                   $healthy = $true
                   break
                 }

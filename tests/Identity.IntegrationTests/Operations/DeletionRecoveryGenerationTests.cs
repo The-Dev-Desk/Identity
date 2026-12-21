@@ -33,6 +33,26 @@ public sealed class DeletionRecoveryGenerationTests(DatabaseFixture fixture)
         try
         {
             await db.Database.MigrateAsync();
+            await db.Database.ExecuteSqlRawAsync("""
+                CREATE USER deletion_recovery_operator_test WITHOUT LOGIN;
+                ALTER ROLE DeletionRecoveryOperator ADD MEMBER deletion_recovery_operator_test;
+                """);
+            await using (var restricted = new SqlConnection(new SqlConnectionStringBuilder(connection.ConnectionString)
+            {
+                Pooling = false
+            }.ConnectionString))
+            {
+                await restricted.OpenAsync();
+                await using var command = restricted.CreateCommand();
+                command.CommandText = "EXECUTE AS USER = 'deletion_recovery_operator_test'";
+                await command.ExecuteNonQueryAsync();
+                command.CommandText = "EXEC dbo.usp_AcquireDeletionRecoveryBarrier";
+                Assert.Equal(true, await command.ExecuteScalarAsync());
+                command.CommandText = "EXEC dbo.usp_AssertDeletionRecoveryGeneration @ExpectedGeneration = 0";
+                Assert.Equal(true, await command.ExecuteScalarAsync());
+                command.CommandText = "SELECT Generation FROM dbo.DeletionRecoveryState";
+                Assert.Equal(229, (await Assert.ThrowsAsync<SqlException>(() => command.ExecuteScalarAsync())).Number);
+            }
             var coordinator = new DeletionRecoveryGenerationCoordinator(connection.ConnectionString, journal, skipValidation: true);
             Assert.Equal(0, await ReadGenerationAsync(db));
 

@@ -333,6 +333,17 @@ run "production_deletion_evidence_rejects_90_day_retention" {
   expect_failures = [var.deletion_evidence_retention_days]
 }
 
+run "development_deletion_evidence_rejects_119_day_retention" {
+  command = plan
+
+  variables {
+    environment                      = "development"
+    deletion_evidence_retention_days = 119
+  }
+
+  expect_failures = [var.deletion_evidence_retention_days]
+}
+
 run "production_deletion_evidence_accepts_120_day_retention" {
   command = plan
 

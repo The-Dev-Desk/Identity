@@ -19,6 +19,26 @@ namespace Identity.IntegrationTests.Features.Users;
 [Collection(DatabaseCollection.Name)]
 public sealed class AccountDeletionCoordinatorTests(DatabaseFixture fixture)
 {
+    /// <summary>Pending-inventory reads wait for a concurrent deletion barrier.</summary>
+    [Fact]
+    public async Task PendingInventoryWaitsForDeletionBarrier()
+    {
+        var path = NewJournal();
+        try
+        {
+            await using var database = await IsolatedDatabase.CreateAsync(fixture);
+            await using var blocker = await DevelopmentDeletionHoldGuard.AcquireRecoveryBarrierAsync(
+                database.Context, CancellationToken.None);
+            var coordinator = Create(database.Context, new FakeProvider(), path);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var pending = coordinator.ListPendingAsync(null, 10, timeout.Token);
+            Assert.NotSame(pending, await Task.WhenAny(pending, Task.Delay(250, timeout.Token)));
+            await blocker.DisposeAsync();
+            Assert.Empty(await pending);
+        }
+        finally { DeleteJournal(path); }
+    }
+
     /// <summary>A lost guard session or released lock is not treated as hold protection.</summary>
     [Fact]
     public async Task HoldGuardDetectsLostSessionAndLock()

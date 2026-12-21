@@ -115,10 +115,10 @@ variable "deletion_evidence_retention_days" {
     condition = var.deletion_evidence_retention_days == null ? !var.deletion_evidence_enabled : (
       var.deletion_evidence_retention_days != null &&
       var.deletion_evidence_retention_days == floor(var.deletion_evidence_retention_days) &&
-      var.deletion_evidence_retention_days >= (var.environment == "production" ? 120 : 90) &&
+      var.deletion_evidence_retention_days >= 120 &&
       var.deletion_evidence_retention_days <= 2555
     )
-    error_message = "Enabled deletion evidence requires an explicit retention; any configured value must be a whole number from 90 to 2555 days in Development or 120 to 2555 days in Production."
+    error_message = "Enabled deletion evidence requires an explicit retention; any configured value must be a whole number from 120 to 2555 days."
   }
 }
 

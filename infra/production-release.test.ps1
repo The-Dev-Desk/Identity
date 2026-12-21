@@ -31,6 +31,9 @@ $workflowChecks = [ordered]@{
     'successful CI run required' = 'successful main-branch CI run'
     'deployment uses image digests' = '\{0\}/\{1\}@\{2\}'
     'single-revision health verification' = 'activeRevisionsMode'
+    'migration retry setting projection' = 'retries:properties\.configuration\.replicaRetryLimit'
+    'worker preflight does not require ingress traffic' = '\$target\.Container -ne ''worker'' -and \$revision\.traffic -ne 100'
+    'worker deployment does not require ingress traffic' = '\$target\.Container -eq ''worker'' -or \$revision\.traffic -eq 100'
     'no Terraform apply' = 'terraform apply'
 }
 

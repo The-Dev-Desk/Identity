@@ -392,7 +392,7 @@ runbook for the generation-fence steps.
   manual migration job under the first environment approval, then waits for a
   separate deployment-environment approval before updating API, worker, and
   web. It checks the existing single-revision applications and verifies each
-  new revision's health and traffic. Do not retry a failed migration without
+  new revision's health and, for ingress-enabled apps, traffic. Do not retry a failed migration without
   investigation.
 - [ ] Test rollback and partial-deployment recovery before authorizing a live
   release. The workflow stops on a failed health check and does not perform an

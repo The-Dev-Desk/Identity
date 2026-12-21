@@ -66,6 +66,7 @@ public sealed class DeletionRecoveryGeneration : Migration
             CREATE ROLE DeletionRecoveryOperator AUTHORIZATION dbo;
             GRANT EXECUTE ON dbo.usp_AcquireDeletionRecoveryBarrier TO DeletionRecoveryOperator;
             GRANT EXECUTE ON dbo.usp_SetDeletionRecoveryGeneration TO DeletionRecoveryOperator;
+            GRANT EXECUTE ON dbo.usp_AssertDeletionRecoveryGeneration TO DeletionRecoveryOperator;
             """);
 
         foreach (var role in new[]
@@ -81,7 +82,6 @@ public sealed class DeletionRecoveryGeneration : Migration
 
         migrationBuilder.Sql("""
             DENY SELECT, INSERT, UPDATE, DELETE, ALTER, TAKE OWNERSHIP ON dbo.DeletionRecoveryState TO DeletionRecoveryOperator;
-            DENY EXECUTE ON dbo.usp_AssertDeletionRecoveryGeneration TO DeletionRecoveryOperator;
             """);
     }
 

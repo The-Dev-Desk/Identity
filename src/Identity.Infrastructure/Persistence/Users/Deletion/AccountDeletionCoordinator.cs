@@ -165,6 +165,8 @@ internal sealed class AccountDeletionCoordinator(
         EnsureIndependent();
         cancellationToken.ThrowIfCancellationRequested();
         using var coordination = await journal.AcquireLockAsync(cancellationToken);
+        await using var holdGuard = await DevelopmentDeletionHoldGuard.AcquireRecoveryBarrierAsync(
+            organizationReadDb, cancellationToken, journal, generation);
         var (operations, requests) = await ReadEvidenceAsync(cancellationToken);
         return requests
             .Where(x => operations[x.OperationId].Phase == "pending" &&
