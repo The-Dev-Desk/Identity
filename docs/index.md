@@ -33,8 +33,7 @@ open-source projects from The Dev Desk.
 
 -   ### Billing Service
 
-    Documentation for the Billing Service API, including its Stripe sandbox
-    setup, architecture, and local development guide.
+    Architecture and local-development documentation for the Billing Service API.
 
     [Start with Billing](https://docs.thedevdesk.com/billing/)
 
