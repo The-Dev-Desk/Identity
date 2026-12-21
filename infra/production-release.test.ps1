@@ -18,10 +18,14 @@ $workflowChecks = [ordered]@{
     'main-only release validation' = 'GITHUB_REF.*refs/heads/main'
     'migration approval environment' = '(?m)^\s+environment: production-migration\r?$'
     'deployment approval environment' = '(?m)^\s+environment: production-deployment\r?$'
+    'production build approval environment' = '(?m)^\s+environment: production-build\r?$'
     'self-review protection check' = 'prevent_self_review -eq \$true'
     'protected-branch environment check' = 'deployment_branch_policy\.protected_branches'
     'private-network runner requirement' = 'identity-production-network'
-    'migration before deployment' = 'needs: \[validate-release, migrate-production\]'
+    'web build before migration' = 'needs: \[validate-release, build-production-web\]'
+    'migration before deployment' = 'needs: \[validate-release, build-production-web, migrate-production\]'
+    'production web is scanned before publication' = '(?s)Scan production web image.*Publish scanned production web image'
+    'deployment uses production web build output' = 'WEB_SOURCE_IMAGE: \$\{\{ needs\.build-production-web\.outputs\.image \}\}'
     'explicit migration confirmation' = 'CONFIRMATION.*APPLY'
     'immutable SHA-256 source refs' = 'sha256:\(\[a-f0-9\]\{64\}\)'
     'source revision metadata verification' = 'org\.opencontainers\.image\.revision'
@@ -49,7 +53,7 @@ foreach ($check in $workflowChecks.GetEnumerator()) {
     }
 }
 
-foreach ($name in @('release_sha', 'api_image', 'web_image', 'worker_image', 'migration_image', 'confirmation')) {
+foreach ($name in @('release_sha', 'api_image', 'worker_image', 'migration_image', 'confirmation')) {
     if (-not [regex]::IsMatch($workflow, "(?ms)^\s{6}${name}:\s*\r?\n\s{8}description:.*?\r?\n\s{8}required: true")) {
         throw "Production release must require the workflow_dispatch input: $name."
     }
@@ -61,7 +65,9 @@ foreach ($name in @(
     'PRODUCTION_MIGRATION_RESOURCE_GROUP', 'PRODUCTION_APP_RESOURCE_GROUP',
     'PRODUCTION_ACR_NAME', 'PRODUCTION_ACR_LOGIN_SERVER',
     'PRODUCTION_MIGRATION_JOB_NAME', 'PRODUCTION_API_APP_NAME',
-    'PRODUCTION_WEB_APP_NAME', 'PRODUCTION_WORKER_APP_NAME'
+    'PRODUCTION_WEB_APP_NAME', 'PRODUCTION_WORKER_APP_NAME',
+    'VITE_AUTH0_DOMAIN', 'VITE_AUTH0_CLIENT_ID', 'VITE_AUTH0_AUDIENCE',
+    'VITE_MANAGED_VERIFICATION_ENABLED'
 )) {
     if (-not $workflow.Contains($name)) {
         throw "Production release workflow must require the explicit environment value or secret: $name."

@@ -11,10 +11,6 @@ on:
         description: Immutable GHCR API image reference including sha256 digest
         required: true
         type: string
-      web_image:
-        description: Immutable GHCR web image reference including sha256 digest
-        required: true
-        type: string
       worker_image:
         description: Immutable GHCR worker image reference including sha256 digest
         required: true
@@ -42,6 +38,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
+      actions: read
       contents: read
       packages: read
     outputs:
@@ -52,7 +49,6 @@ jobs:
         env:
           RELEASE_SHA: ${{ inputs.release_sha }}
           API_IMAGE: ${{ inputs.api_image }}
-          WEB_IMAGE: ${{ inputs.web_image }}
           WORKER_IMAGE: ${{ inputs.worker_image }}
           MIGRATION_IMAGE: ${{ inputs.migration_image }}
           CONFIRMATION: ${{ inputs.confirmation }}
@@ -85,7 +81,7 @@ jobs:
 
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          for name in api web worker migrate; do
+          for name in api worker migrate; do
             variable="${name^^}_IMAGE"
             if [[ "$name" == migrate ]]; then variable=MIGRATION_IMAGE; fi
             image="${!variable}"
@@ -103,8 +99,94 @@ jobs:
           done
           echo "release_sha=${RELEASE_SHA}" >> "$GITHUB_OUTPUT"
 
-  migrate-production:
+  build-production-web:
     needs: validate-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production-build
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.publish.outputs.image }}
+    steps:
+      - name: Verify build environment protection and configuration
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VITE_AUTH0_DOMAIN: ${{ vars.VITE_AUTH0_DOMAIN }}
+          VITE_AUTH0_CLIENT_ID: ${{ vars.VITE_AUTH0_CLIENT_ID }}
+          VITE_AUTH0_AUDIENCE: ${{ vars.VITE_AUTH0_AUDIENCE }}
+          VITE_MANAGED_VERIFICATION_ENABLED: ${{ vars.VITE_MANAGED_VERIFICATION_ENABLED }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          environment="$(gh api "repos/$GITHUB_REPOSITORY/environments/production-build")"
+          if ! jq -e '.deployment_branch_policy.protected_branches == true and
+            any(.protection_rules[]; .type == "required_reviewers" and .prevent_self_review == true and (.reviewers | length) > 0)' <<< "$environment" >/dev/null; then
+            echo "::error::production-build must restrict deployments to protected branches and require a non-self approval."
+            exit 1
+          fi
+          for name in VITE_AUTH0_DOMAIN VITE_AUTH0_CLIENT_ID VITE_AUTH0_AUDIENCE; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing production-build variable: $name"
+              exit 1
+            fi
+          done
+          if [[ "$VITE_MANAGED_VERIFICATION_ENABLED" != "true" && "$VITE_MANAGED_VERIFICATION_ENABLED" != "false" ]]; then
+            echo "::error::VITE_MANAGED_VERIFICATION_ENABLED must be true or false."
+            exit 1
+          fi
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          ref: ${{ needs.validate-release.outputs.release_sha }}
+          persist-credentials: false
+      - name: Build production-configured web image
+        env:
+          RELEASE_SHA: ${{ needs.validate-release.outputs.release_sha }}
+          VITE_AUTH0_DOMAIN: ${{ vars.VITE_AUTH0_DOMAIN }}
+          VITE_AUTH0_CLIENT_ID: ${{ vars.VITE_AUTH0_CLIENT_ID }}
+          VITE_AUTH0_AUDIENCE: ${{ vars.VITE_AUTH0_AUDIENCE }}
+          VITE_MANAGED_VERIFICATION_ENABLED: ${{ vars.VITE_MANAGED_VERIFICATION_ENABLED }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          docker build --pull --no-cache --file web/Dockerfile --tag identity-web-production:release \
+            --label "org.opencontainers.image.revision=$RELEASE_SHA" \
+            --build-arg VITE_AUTH0_DOMAIN --build-arg VITE_AUTH0_CLIENT_ID \
+            --build-arg VITE_AUTH0_AUDIENCE --build-arg VITE_MANAGED_VERIFICATION_ENABLED .
+      - name: Scan production web image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: identity-web-production:release
+          version: v0.76.1
+          severity: HIGH,CRITICAL
+          ignore-unfixed: 'true'
+          exit-code: '1'
+      - name: Publish scanned production web image
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/identity-web-production"
+          tag="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker tag identity-web-production:release "${image}:${tag}"
+          output="$(docker push "${image}:${tag}")"
+          printf '%s\n' "$output"
+          digest="$(printf '%s\n' "$output" | awk -v tag="${tag}:" '$1 == tag && $2 == "digest:" && $4 == "size:" && NF == 5 && $5 ~ /^[0-9]+$/ { print $3 }')"
+          if [[ ! "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo "::error::Registry did not return a valid production web image digest."
+            exit 1
+          fi
+          echo "image=${image}@${digest}" >> "$GITHUB_OUTPUT"
+
+  migrate-production:
+    needs: [validate-release, build-production-web]
     runs-on: [self-hosted, linux, identity-production-network]
     timeout-minutes: 60
     environment: production-migration
@@ -261,7 +343,7 @@ jobs:
           throw "Migration execution $execution did not complete in time; inspect it before retrying."
 
   deploy-production:
-    needs: [validate-release, migrate-production]
+    needs: [validate-release, build-production-web, migrate-production]
     runs-on: [self-hosted, linux, identity-production-network]
     timeout-minutes: 60
     environment: production-deployment
@@ -273,7 +355,7 @@ jobs:
     env:
       RELEASE_SHA: ${{ needs.validate-release.outputs.release_sha }}
       API_SOURCE_IMAGE: ${{ inputs.api_image }}
-      WEB_SOURCE_IMAGE: ${{ inputs.web_image }}
+      WEB_SOURCE_IMAGE: ${{ needs.build-production-web.outputs.image }}
       WORKER_SOURCE_IMAGE: ${{ inputs.worker_image }}
       MIGRATED_ACR_NAME: ${{ needs.migrate-production.outputs.acr_name }}
       MIGRATED_ACR_LOGIN_SERVER: ${{ needs.migrate-production.outputs.acr_login_server }}
@@ -356,7 +438,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Authentication to the configured production ACR failed.' }
           function Publish-DigestImage {
             param([string]$SourceImage, [string]$Repository, [string]$OutputName)
-            if ($SourceImage -notmatch '^ghcr\.io/[a-z0-9._-]+/identity-(api|web|worker)@sha256:([a-f0-9]{64})$') {
+            if ($SourceImage -notmatch '^ghcr\.io/[a-z0-9._-]+/identity-(api|web-production|worker)@sha256:([a-f0-9]{64})$') {
               throw "$OutputName source must be an immutable GHCR digest."
             }
             $sourceDigest = 'sha256:{0}' -f $Matches[2]
