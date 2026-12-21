@@ -1,6 +1,9 @@
 locals {
   deliver_invitations = local.deploy_apps && var.invitation_delivery != null
   manage_worker       = local.deploy_apps && var.worker != null
+  api_encryption_secret_name = var.invitation_delivery != null ? var.invitation_delivery.encryption_secret_name : (
+    var.managed_verification == null ? null : var.managed_verification.encryption_secret_name
+  )
   worker_active = var.worker == null ? false : (
     var.invitation_delivery != null || var.worker.maintenance_enabled ||
     var.worker.monitoring_enabled || var.worker.provider_logs != null
@@ -16,8 +19,11 @@ locals {
 }
 
 resource "azurerm_role_assignment" "invitation_key" {
-  for_each             = local.deliver_invitations ? toset(["api", "worker"]) : toset([])
-  scope                = "${azurerm_key_vault.main.id}/secrets/${var.invitation_delivery.encryption_secret_name}"
+  for_each = toset(concat(
+    local.deploy_apps && local.api_encryption_secret_name != null ? ["api"] : [],
+    local.deliver_invitations ? ["worker"] : []
+  ))
+  scope                = "${azurerm_key_vault.main.id}/secrets/${local.api_encryption_secret_name}"
   role_definition_name = "Key Vault Secrets User"
   principal_id         = azurerm_user_assigned_identity.runtime[each.key].principal_id
 }

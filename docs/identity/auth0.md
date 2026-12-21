@@ -117,7 +117,10 @@ lifecycle and live isolation tests are complete. In particular:
   customers until the rollout gates are met. Setup requires invitations, a
   configured database connection, a self-service profile, server-side
   management credentials, and an allowed SPA client. Never put management
-  credentials in frontend configuration.
+  credentials in frontend configuration. In Terraform, the optional
+  `enterprise_sso` object configures the guard and an existing versioned
+  Key Vault credential; its optional `setup` object enables hosted setup.
+  Terraform does not configure Auth0 or verify tenant isolation.
 - Disabling SSO requests revocation of tracked setup tickets. If Auth0 rejects
   the request, application access remains disabled and the administrator must
   retry; an accepted request does not prove asynchronous revocation is complete.
@@ -469,8 +472,18 @@ correct HTTPS local SPA origin and Development-only Key Vault access described
 in the [local guide](https://docs.thedevdesk.com/platform/identity/local-development/#configuration-reference).
 Compose does not currently pass the managed-verification settings into the API
 container; configure a suitable container override and secret injection before
-using this flow there. Terraform does not yet wire these settings or their
-secret references; do not assume an apply enables managed verification.
+using this flow there. For Terraform-managed Container Apps, set the optional
+`managed_verification` object and provide the existing Key Vault secret names
+and versions. The API receives access to those credentials and the encryption
+key; the worker receives the encryption key only when invitation delivery is
+enabled. If both features are enabled, they must use the same encryption key.
+Terraform does not create the secrets or configure the matching SPA build,
+Auth0, SendGrid, or their templates. Verify the complete flow in the target
+environment. Production configuration requires worker maintenance to remove
+expired quota records even without invitations; verify that the worker and API
+connections target the same database and that maintenance is running and monitored.
+Changing a pinned API credential reference triggers a new API revision; keep the
+old credential valid until the new revision is healthy.
 
 ### 3. Configure the MFA policy
 
