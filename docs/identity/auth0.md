@@ -469,8 +469,15 @@ correct HTTPS local SPA origin and Development-only Key Vault access described
 in the [local guide](https://docs.thedevdesk.com/platform/identity/local-development/#configuration-reference).
 Compose does not currently pass the managed-verification settings into the API
 container; configure a suitable container override and secret injection before
-using this flow there. Terraform does not yet wire these settings or their
-secret references; do not assume an apply enables managed verification.
+using this flow there. For Terraform-managed Container Apps, set the optional
+`managed_verification` object and provide the existing Key Vault secret names
+and versions. The API receives access to those credentials and the encryption
+key; the worker receives the encryption key only when invitation delivery is
+enabled. If both features are enabled, they must use the same encryption key.
+Terraform does not create the secrets or configure the matching SPA build,
+Auth0, SendGrid, or their templates. Verify the complete flow in the target
+environment, and run and monitor worker maintenance to remove expired quota
+records.
 
 ### 3. Configure the MFA policy
 

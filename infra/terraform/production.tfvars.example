@@ -33,3 +33,20 @@ cost_budget = {
 }
 
 # Production uses paid resources. Review the cost estimate and release gates.
+
+# Optional managed verification. Provision the Key Vault secrets and their
+# versions first; never put credential values in this file. When invitations
+# are enabled, encryption_secret_name must match their encryption key name.
+# Build the SPA with VITE_MANAGED_VERIFICATION_ENABLED=true and complete the
+# Auth0 and SendGrid setup before enabling this object.
+# managed_verification = {
+#   encryption_secret_name  = "YOUR_ENCRYPTION_KEY_SECRET_NAME"
+#   auth0_client_id         = "YOUR_SEPARATE_TICKET_CLIENT_ID"
+#   auth0_secret_name       = "YOUR_TICKET_CLIENT_SECRET_NAME"
+#   auth0_secret_version    = "YOUR_TICKET_CLIENT_SECRET_VERSION"
+#   sendgrid_secret_name    = "YOUR_SENDGRID_SECRET_NAME"
+#   sendgrid_secret_version = "YOUR_SENDGRID_SECRET_VERSION"
+#   sender_email            = "YOUR_VERIFIED_SENDER_EMAIL"
+#   sendgrid_template_id    = "YOUR_ACTIVE_DYNAMIC_TEMPLATE_ID"
+#   spa_origin              = "https://YOUR_SPA_HOST"
+# }

@@ -9,10 +9,16 @@ locals {
   registry_secret_url = local.development && var.development_registry != null ? (
     "${azurerm_key_vault.main.vault_uri}secrets/${var.development_registry.password_secret_name}/${var.development_registry.password_secret_version}"
   ) : null
-  api_secret_names = var.iam == null ? {} : {
-    database = var.iam.database_secret_name
-    auth0    = var.iam.auth0_secret_name
-  }
+  api_secret_names = merge(
+    var.iam == null ? {} : {
+      database = var.iam.database_secret_name
+      auth0    = var.iam.auth0_secret_name
+    },
+    var.managed_verification == null ? {} : {
+      verification-auth0    = var.managed_verification.auth0_secret_name
+      verification-sendgrid = var.managed_verification.sendgrid_secret_name
+    }
+  )
 }
 
 resource "azurerm_role_assignment" "development_registry_secret" {
@@ -61,10 +67,16 @@ resource "azurerm_container_app" "api" {
   }
 
   dynamic "secret" {
-    for_each = var.iam == null ? {} : {
-      database = "${azurerm_key_vault.main.vault_uri}secrets/${var.iam.database_secret_name}/${var.iam.database_secret_version}"
-      auth0    = "${azurerm_key_vault.main.vault_uri}secrets/${var.iam.auth0_secret_name}/${var.iam.auth0_secret_version}"
-    }
+    for_each = merge(
+      var.iam == null ? {} : {
+        database = "${azurerm_key_vault.main.vault_uri}secrets/${var.iam.database_secret_name}/${var.iam.database_secret_version}"
+        auth0    = "${azurerm_key_vault.main.vault_uri}secrets/${var.iam.auth0_secret_name}/${var.iam.auth0_secret_version}"
+      },
+      var.managed_verification == null ? {} : {
+        verification-auth0    = "${azurerm_key_vault.main.vault_uri}secrets/${var.managed_verification.auth0_secret_name}/${var.managed_verification.auth0_secret_version}"
+        verification-sendgrid = "${azurerm_key_vault.main.vault_uri}secrets/${var.managed_verification.sendgrid_secret_name}/${var.managed_verification.sendgrid_secret_version}"
+      }
+    )
     content {
       name                = secret.key
       identity            = azurerm_user_assigned_identity.runtime["api"].id
@@ -123,10 +135,17 @@ resource "azurerm_container_app" "api" {
           var.iam == null ? {} : (var.iam.auth0_invitation_connection == null ? {} : {
             Iam__Auth0InvitationConnection = var.iam.auth0_invitation_connection
           }),
-          var.invitation_delivery == null ? {} : {
+          local.api_encryption_secret_name == null ? {} : {
             Iam__KeyVaultUri                     = azurerm_key_vault.main.vault_uri
             Iam__KeyVaultManagedIdentityClientId = azurerm_user_assigned_identity.runtime["api"].client_id
-            Iam__KeyVaultInvitationKeySecretName = var.invitation_delivery.encryption_secret_name
+            Iam__KeyVaultInvitationKeySecretName = local.api_encryption_secret_name
+          },
+          var.managed_verification == null ? {} : {
+            Iam__ManagedVerificationEnabled = "true"
+            Iam__VerificationSpaOrigin      = var.managed_verification.spa_origin
+            Iam__VerificationSenderEmail    = var.managed_verification.sender_email
+            Iam__VerificationTemplateId     = var.managed_verification.sendgrid_template_id
+            Iam__VerificationAuth0ClientId  = var.managed_verification.auth0_client_id
           },
           var.image_uploads_enabled && var.image_storage_enabled ? {
             Images__Enabled                 = "true"
@@ -147,10 +166,16 @@ resource "azurerm_container_app" "api" {
       }
 
       dynamic "env" {
-        for_each = var.iam == null ? {} : {
-          ConnectionStrings__Identity = "database"
-          Iam__Auth0ClientSecret      = "auth0"
-        }
+        for_each = merge(
+          var.iam == null ? {} : {
+            ConnectionStrings__Identity = "database"
+            Iam__Auth0ClientSecret      = "auth0"
+          },
+          var.managed_verification == null ? {} : {
+            Iam__VerificationAuth0ClientSecret = "verification-auth0"
+            Iam__VerificationSendGridApiKey    = "verification-sendgrid"
+          }
+        )
         content {
           name        = env.key
           secret_name = env.value
