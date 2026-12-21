@@ -303,7 +303,7 @@ variable "enterprise_sso" {
         var.enterprise_sso.client_id != var.iam.auth0_client_id
       )) &&
       length(trimspace(var.enterprise_sso.client_id)) > 0 &&
-      can(regex("^[a-zA-Z0-9-]+$", var.enterprise_sso.secret_name)) &&
+      can(regex("^[a-zA-Z0-9-]{1,127}$", var.enterprise_sso.secret_name)) &&
       can(regex("^[a-fA-F0-9]{32}$", var.enterprise_sso.secret_version)) &&
       (var.enterprise_sso.setup == null ? true : (
         length(trimspace(var.enterprise_sso.setup.profile_id)) > 0 &&
@@ -354,7 +354,7 @@ variable "shared_rate_limiting" {
     condition = var.shared_rate_limiting == null ? true : (
       var.iam != null &&
       var.app_images != null &&
-      can(regex("^[a-zA-Z0-9-]+$", var.shared_rate_limiting.hash_secret_name)) &&
+      can(regex("^[a-zA-Z0-9-]{1,127}$", var.shared_rate_limiting.hash_secret_name)) &&
       can(regex("^[a-fA-F0-9]{32}$", var.shared_rate_limiting.hash_secret_version)) &&
       alltrue([
         for limit in [
@@ -407,17 +407,20 @@ variable "managed_verification" {
     condition = var.managed_verification == null ? true : (
       var.iam != null &&
       var.app_images != null &&
-      can(regex("^[a-zA-Z0-9-]+$", var.managed_verification.encryption_secret_name)) &&
-      can(regex("^[a-zA-Z0-9-]+$", var.managed_verification.auth0_secret_name)) &&
+      (var.environment != "production" ? true : (
+        var.worker == null ? false : var.worker.maintenance_enabled
+      )) &&
+      can(regex("^[a-zA-Z0-9-]{1,127}$", var.managed_verification.encryption_secret_name)) &&
+      can(regex("^[a-zA-Z0-9-]{1,127}$", var.managed_verification.auth0_secret_name)) &&
       can(regex("^[a-fA-F0-9]{32}$", var.managed_verification.auth0_secret_version)) &&
-      can(regex("^[a-zA-Z0-9-]+$", var.managed_verification.sendgrid_secret_name)) &&
+      can(regex("^[a-zA-Z0-9-]{1,127}$", var.managed_verification.sendgrid_secret_name)) &&
       can(regex("^[a-fA-F0-9]{32}$", var.managed_verification.sendgrid_secret_version)) &&
       length(trimspace(var.managed_verification.auth0_client_id)) > 0 &&
       (var.iam == null ? false : var.managed_verification.auth0_client_id != var.iam.auth0_client_id) &&
       (var.worker == null ? true : (var.worker.provider_logs == null ? true : (
         var.managed_verification.auth0_client_id != var.worker.provider_logs.client_id
       ))) &&
-      can(regex("^[^@\\s]+@[^@\\s]+$", var.managed_verification.sender_email)) &&
+      can(regex("^[^@\\s<>]+@[^@\\s<>]+$", var.managed_verification.sender_email)) &&
       length(var.managed_verification.sender_email) <= 320 &&
       can(regex("^d-[a-fA-F0-9]{1,126}$", var.managed_verification.sendgrid_template_id)) &&
       can(regex("^https://[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?(:[0-9]{1,5})?/?$", var.managed_verification.spa_origin)) &&
@@ -444,7 +447,7 @@ variable "managed_verification" {
       (var.invitation_delivery == null ? 0 : 1) +
       (var.development_registry == null ? 0 : 1) + (var.migration == null ? 0 : 1)
     )
-    error_message = "Managed verification requires IAM, images, a distinct ticket client and secret-scoped credentials, a valid HTTPS SPA origin, and the same encryption key as invitations when enabled."
+    error_message = "Managed verification requires IAM, images, production worker maintenance, a distinct ticket client and secret-scoped credentials, a valid HTTPS SPA origin, and the same encryption key as invitations when enabled."
   }
 }
 

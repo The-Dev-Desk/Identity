@@ -60,6 +60,15 @@ cost_budget = {
 # Optional managed verification. Provision the Key Vault secrets and their
 # versions first; never put credential values in this file. When invitations
 # are enabled, encryption_secret_name must match their encryption key name.
+# A production worker with maintenance and monitoring enabled is required even
+# without invitations. Its distinct database credential must target the same
+# Identity database as the API; configure operations_alert above as well.
+# worker = {
+#   database_secret_name    = "YOUR_WORKER_DATABASE_SECRET_NAME"
+#   database_secret_version = "YOUR_WORKER_DATABASE_SECRET_VERSION"
+#   maintenance_enabled     = true
+#   monitoring_enabled      = true
+# }
 # Build the SPA with VITE_MANAGED_VERIFICATION_ENABLED=true and complete the
 # Auth0 and SendGrid setup before enabling this object.
 # managed_verification = {

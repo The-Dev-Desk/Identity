@@ -479,8 +479,11 @@ key; the worker receives the encryption key only when invitation delivery is
 enabled. If both features are enabled, they must use the same encryption key.
 Terraform does not create the secrets or configure the matching SPA build,
 Auth0, SendGrid, or their templates. Verify the complete flow in the target
-environment, and run and monitor worker maintenance to remove expired quota
-records.
+environment. Production configuration requires worker maintenance to remove
+expired quota records even without invitations; verify that the worker and API
+connections target the same database and that maintenance is running and monitored.
+Changing a pinned API credential reference triggers a new API revision; keep the
+old credential valid until the new revision is healthy.
 
 ### 3. Configure the MFA policy
 

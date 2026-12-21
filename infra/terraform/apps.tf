@@ -25,6 +25,23 @@ locals {
       sso-auth0 = var.enterprise_sso.secret_name
     }
   )
+  api_secret_revision = sha256(jsonencode({
+    registry = local.development && var.development_registry != null ? [
+      var.development_registry.password_secret_name, var.development_registry.password_secret_version
+    ] : null
+    database = var.iam == null ? null : [var.iam.database_secret_name, var.iam.database_secret_version]
+    auth0    = var.iam == null ? null : [var.iam.auth0_secret_name, var.iam.auth0_secret_version]
+    verification_auth0 = var.managed_verification == null ? null : [
+      var.managed_verification.auth0_secret_name, var.managed_verification.auth0_secret_version
+    ]
+    verification_sendgrid = var.managed_verification == null ? null : [
+      var.managed_verification.sendgrid_secret_name, var.managed_verification.sendgrid_secret_version
+    ]
+    rate_limit_hash = var.shared_rate_limiting == null ? null : [
+      var.shared_rate_limiting.hash_secret_name, var.shared_rate_limiting.hash_secret_version
+    ]
+    sso_auth0 = var.enterprise_sso == null ? null : [var.enterprise_sso.secret_name, var.enterprise_sso.secret_version]
+  }))
 }
 
 resource "azurerm_role_assignment" "development_registry_secret" {
@@ -119,8 +136,9 @@ resource "azurerm_container_app" "api" {
       dynamic "env" {
         for_each = merge(
           {
-            ASPNETCORE_URLS = var.iam == null ? "http://+:8080" : "http://+:8080;http://+:8081"
-            Iam__Enabled    = tostring(var.iam != null)
+            ASPNETCORE_URLS                = var.iam == null ? "http://+:8080" : "http://+:8080;http://+:8081"
+            Iam__Enabled                   = tostring(var.iam != null)
+            API_SECRET_REFERENCES_REVISION = local.api_secret_revision
           },
           var.iam == null ? {} : {
             Health__ManagementPort       = "8081"
