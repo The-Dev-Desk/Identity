@@ -19,7 +19,10 @@ public sealed class BlobDeletionJournalTests
     public void EvidenceContainersMustBeDistinct()
     {
         var container = new BlobContainerClient("UseDevelopmentStorage=true", "deletion-evidence");
+        var control = new BlobContainerClient("UseDevelopmentStorage=true", "deletion-control");
         Assert.Throws<ArgumentException>(() => new DeletionEvidenceContainers(container, container));
+        Assert.Throws<ArgumentException>(() => new DeletionEvidenceContainers(container, control, container));
+        Assert.Throws<ArgumentException>(() => new DeletionEvidenceContainers(container, control, control));
     }
 
     /// <summary>Fails closed when indefinite control-evidence protection is missing or removed.</summary>
@@ -79,8 +82,10 @@ public sealed class BlobDeletionJournalTests
         await container.CreateAsync();
         var control = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control");
         await control.CreateAsync();
-        var first = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
-        var second = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
+        var responses = new BlobContainerClient(azurite.GetConnectionString(), "deletion-provider-responses");
+        await responses.CreateAsync();
+        var first = new BlobDeletionJournal(new(container, control, responses), 365, skipPolicyValidation: true);
+        var second = new BlobDeletionJournal(new(container, control, responses), 365, skipPolicyValidation: true);
         first.InitializeCoordinationLock();
         var operation = Guid.NewGuid();
         var user = Guid.NewGuid();
@@ -98,6 +103,8 @@ public sealed class BlobDeletionJournalTests
             Assert.Throws<InvalidOperationException>(() => second.Commit(operation, "user", user));
             Assert.Throws<InvalidOperationException>(() => second.Cancel(operation, "user", user));
             second.CompleteProviderAttempt(attempt, operation);
+            Assert.True(await responses.GetBlobClient($"provider-responses/{attempt:N}.json").ExistsAsync());
+            Assert.False(await control.GetBlobClient($"provider-resolutions/{attempt:N}.json").ExistsAsync());
             Assert.Throws<InvalidOperationException>(() => second.Cancel(operation, "user", user));
             second.Commit(operation, "user", user);
         }
@@ -106,6 +113,68 @@ public sealed class BlobDeletionJournalTests
             Assert.False(Assert.Single(first.ReadProviderAttempts()).IsPending);
             Assert.Equal("committed", Assert.Single(first.Read()).Phase);
         }
+    }
+
+    /// <summary>Refuses a completion forged in shared runtime evidence and stores operator proof separately.</summary>
+    [Fact]
+    public async Task ProviderCompletionRequiresRestrictedProof()
+    {
+        await using var azurite = new AzuriteBuilder(AzuriteImage).Build();
+        await azurite.StartAsync();
+        var container = new BlobContainerClient(azurite.GetConnectionString(), "deletion-evidence");
+        await container.CreateAsync();
+        var control = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control");
+        await control.CreateAsync();
+        var responses = new BlobContainerClient(azurite.GetConnectionString(), "deletion-provider-responses");
+        await responses.CreateAsync();
+        var journal = new BlobDeletionJournal(new(container, control, responses), 365, skipPolicyValidation: true);
+        journal.InitializeCoordinationLock();
+        var operation = Guid.NewGuid();
+        var user = Guid.NewGuid();
+        var attempt = Guid.NewGuid();
+        using var coordination = await journal.AcquireLockAsync(CancellationToken.None);
+        journal.Begin(operation, "user", user);
+        journal.BeginProviderAttempt(attempt, operation);
+        var forged = container.GetBlobClient($"v1/{attempt:N}/committed.json");
+        await forged.UploadAsync(BinaryData.FromObjectAsJson(new
+        {
+            operationId = attempt, kind = "provider", resourceId = operation, phase = "committed"
+        }));
+        Assert.Throws<InvalidDataException>(() => journal.ReadProviderAttempts());
+        Assert.Throws<InvalidDataException>(() => journal.Commit(operation, "user", user));
+        Assert.True(Assert.Single(journal.ReadForProviderResolution().Attempts).IsPending);
+
+        journal.ResolveProviderAttempt(attempt, operation);
+        Assert.True(await control.GetBlobClient($"provider-resolutions/{attempt:N}.json").ExistsAsync());
+        Assert.False(await responses.GetBlobClient($"provider-responses/{attempt:N}.json").ExistsAsync());
+        Assert.False(Assert.Single(journal.ReadProviderAttempts()).IsPending);
+        journal.Commit(operation, "user", user);
+
+        var partialOperation = Guid.NewGuid();
+        var partialAttempt = Guid.NewGuid();
+        journal.Begin(partialOperation, "user", user);
+        journal.BeginProviderAttempt(partialAttempt, partialOperation);
+        await responses.GetBlobClient($"provider-responses/{partialAttempt:N}.json").UploadAsync(
+            BinaryData.FromObjectAsJson(new { attemptId = partialAttempt, operationId = partialOperation }));
+        Assert.True(journal.ReadProviderAttempts().Single(item => item.AttemptId == partialAttempt).IsPending);
+        journal.ResolveProviderAttempt(partialAttempt, partialOperation);
+        Assert.False(journal.ReadProviderAttempts().Single(item => item.AttemptId == partialAttempt).IsPending);
+
+        var otherOperation = Guid.NewGuid();
+        var otherAttempt = Guid.NewGuid();
+        journal.Begin(otherOperation, "user", user);
+        journal.BeginProviderAttempt(otherAttempt, otherOperation);
+        await container.GetBlobClient($"v1/{otherAttempt:N}/committed.json").UploadAsync(
+            BinaryData.FromObjectAsJson(new
+            {
+                operationId = otherAttempt, kind = "provider", resourceId = otherOperation, phase = "committed"
+            }));
+        await container.GetBlobClient($"v1/{otherOperation:N}/committed.json").UploadAsync(
+            BinaryData.FromObjectAsJson(new
+            {
+                operationId = otherOperation, kind = "user", resourceId = user, phase = "committed"
+            }));
+        Assert.Throws<InvalidDataException>(() => journal.ReadForProviderResolution());
     }
 
     /// <summary>Rejects orphaned, cancelled, conflicting, and concurrently pending provider attempts.</summary>

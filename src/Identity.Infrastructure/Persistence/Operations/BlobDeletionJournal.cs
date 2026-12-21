@@ -9,7 +9,7 @@ namespace Identity.Infrastructure.Persistence.Operations;
 
 /// <summary>Stores deletion events as immutable, create-only blobs in a protected container.</summary>
 /// <remarks>
-/// Both containers must have locked time-based immutability policies with protected append writes enabled.
+/// All configured containers must have locked time-based immutability policies with protected append writes enabled.
 /// The control container must also have an independently managed legal hold.
 /// Callers must hold the shared Blob lease and SQL deletion/hold barrier while changing evidence.
 /// </remarks>
@@ -18,10 +18,13 @@ internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvide
     private const string Prefix = "v1/";
     private const string HoldPrefix = "holds/";
     private const string GenerationPrefix = "control/recovery-generation/";
+    private const string ProviderResponsePrefix = "provider-responses/";
+    private const string ProviderResolutionPrefix = "provider-resolutions/";
     private const string CoordinationBlobName = "_system/coordination-lock";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly BlobContainerClient container;
     private readonly BlobContainerClient control;
+    private readonly BlobContainerClient? providerResponses;
     private readonly int minimumRetentionDays;
     private readonly bool skipPolicyValidation;
     private readonly bool initializeControl;
@@ -29,7 +32,7 @@ internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvide
     private bool policyVerified;
 
     /// <summary>Creates a journal that verifies a locked Blob immutability policy before use.</summary>
-    /// <param name="containers">The distinct deletion and control evidence containers.</param>
+    /// <param name="containers">The distinct deletion, control, and provider-response evidence containers.</param>
     /// <param name="minimumRetentionDays">The minimum locked retention period required for every evidence event.</param>
     /// <param name="initializeControl">Whether the operator can create the control retention probe.</param>
     /// <param name="skipPolicyValidation">Whether to skip immutability validation in isolated tests.</param>
@@ -41,6 +44,7 @@ internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvide
             throw new ArgumentOutOfRangeException(nameof(minimumRetentionDays));
         container = containers.Deletions;
         control = containers.Control;
+        providerResponses = containers.ProviderResponses;
         this.minimumRetentionDays = minimumRetentionDays;
         this.initializeControl = initializeControl;
         this.skipPolicyValidation = skipPolicyValidation;
@@ -62,6 +66,8 @@ internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvide
                 return;
             VerifyPolicy(container, createProbe: true);
             VerifyPolicy(control, initializeControl);
+            if (providerResponses is not null)
+                VerifyPolicy(providerResponses, initializeControl);
             policyVerified = true;
         }
     }
@@ -197,13 +203,48 @@ internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvide
     public IReadOnlyList<LocalDeletionOperation> Read()
     {
         var operations = ReadAll();
-        ProviderDeletionAttemptEvidence.Validate(operations);
+        ValidateProviderAttempts(operations);
         return operations.Where(operation => operation.Kind != "provider").ToArray();
     }
 
     /// <inheritdoc />
-    public IReadOnlyList<ProviderDeletionAttempt> ReadProviderAttempts() =>
-        ProviderDeletionAttemptEvidence.Validate(ReadAll());
+    public IReadOnlyList<ProviderDeletionAttempt> ReadProviderAttempts() => ValidateProviderAttempts(ReadAll());
+
+    /// <inheritdoc />
+    public (IReadOnlyList<LocalDeletionOperation> Operations, IReadOnlyList<ProviderDeletionAttempt> Attempts)
+        ReadForProviderResolution()
+    {
+        var operations = ReadAll();
+        var attempts = ProviderDeletionAttemptEvidence.Validate(operations)
+            .Select(attempt => !attempt.IsPending && !HasProtectedProviderProof(attempt)
+                ? attempt with { IsPending = true }
+                : attempt)
+            .ToArray();
+        if (attempts.Any(attempt => attempt.IsPending &&
+                !operations.Any(operation => operation.OperationId == attempt.OperationId &&
+                                             operation.Kind == "user" && operation.Phase == "pending")))
+            throw new InvalidDataException("An unresolved provider request belongs to a completed account operation.");
+        return (operations.Where(operation => operation.Kind != "provider").ToArray(), attempts);
+    }
+
+    private IReadOnlyList<ProviderDeletionAttempt> ValidateProviderAttempts(IReadOnlyCollection<LocalDeletionOperation> operations)
+    {
+        var attempts = ProviderDeletionAttemptEvidence.Validate(operations);
+        foreach (var attempt in attempts.Where(attempt => !attempt.IsPending))
+        {
+            if (!HasProtectedProviderProof(attempt))
+                throw new InvalidDataException("A completed provider request lacks protected response or operator evidence.");
+        }
+        return attempts;
+    }
+
+    private bool HasProtectedProviderProof(ProviderDeletionAttempt attempt)
+    {
+        if (providerResponses is null)
+            throw new InvalidOperationException("Protected provider response evidence is not configured.");
+        return HasProviderProof(providerResponses, ProviderResponsePrefix, attempt.AttemptId, attempt.OperationId) ||
+               HasProviderProof(control, ProviderResolutionPrefix, attempt.AttemptId, attempt.OperationId);
+    }
 
     private LocalDeletionOperation[] ReadAll()
     {
@@ -223,7 +264,7 @@ internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvide
             if (entry.Phase == "pending")
             {
                 if (!operations.TryAdd(entry.OperationId,
-                    new(entry.OperationId, entry.Kind, entry.ResourceId, entry.Phase)))
+                    new(entry.OperationId, entry.Kind, entry.ResourceId, entry.Phase, entry.TracksProviderAttempts)))
                     throw new InvalidDataException("Deletion evidence contains a duplicate intent.");
                 continue;
             }
@@ -241,7 +282,7 @@ internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvide
     public void Begin(Guid operationId, string kind, Guid resourceId)
     {
         ValidateDeletionKind(kind);
-        WriteOnce(new(operationId, kind, resourceId, "pending"));
+        WriteOnce(new(operationId, kind, resourceId, "pending", TracksProviderAttempts: kind == "user"));
     }
 
     /// <inheritdoc />
@@ -265,7 +306,12 @@ internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvide
     /// <inheritdoc />
     public void BeginProviderAttempt(Guid attemptId, Guid operationId)
     {
-        ProviderDeletionAttemptEvidence.EnsureCanBegin(ReadAll(), operationId);
+        if (providerResponses is null)
+            throw new InvalidOperationException("Protected provider response evidence is not configured.");
+        providerResponses.GetProperties();
+        var operations = ReadAll();
+        ValidateProviderAttempts(operations);
+        ProviderDeletionAttemptEvidence.EnsureCanBegin(operations, operationId);
         WriteOnce(new(attemptId, "provider", operationId, "pending"));
     }
 
@@ -274,7 +320,59 @@ internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvide
     {
         if (!ReadProviderAttempts().Any(attempt => attempt.AttemptId == attemptId && attempt.OperationId == operationId))
             throw new InvalidOperationException("The provider deletion request is not recorded.");
+        if (providerResponses is null)
+            throw new InvalidOperationException("Protected provider response evidence is not configured.");
+        WriteProviderProof(providerResponses, ProviderResponsePrefix, attemptId, operationId);
         WriteOnce(new(attemptId, "provider", operationId, "committed"));
+    }
+
+    /// <inheritdoc />
+    public void ResolveProviderAttempt(Guid attemptId, Guid operationId)
+    {
+        if (!ReadForProviderResolution().Attempts.Any(attempt =>
+                attempt.AttemptId == attemptId && attempt.OperationId == operationId && attempt.IsPending))
+            throw new InvalidOperationException("The provider deletion request is not recorded.");
+        if (providerResponses is null)
+            throw new InvalidOperationException("Protected provider response evidence is not configured.");
+        WriteProviderProof(control, ProviderResolutionPrefix, attemptId, operationId);
+        WriteOnce(new(attemptId, "provider", operationId, "committed"));
+    }
+
+    private static bool HasProviderProof(BlobContainerClient target, string prefix, Guid attemptId, Guid operationId)
+    {
+        try
+        {
+            var content = target.GetBlobClient($"{prefix}{attemptId:N}.json").DownloadContent().Value.Content;
+            var proof = content.ToObjectFromJson<ProviderProof>(JsonOptions);
+            if (proof is null || proof.AttemptId != attemptId || proof.OperationId != operationId)
+                throw new InvalidDataException("Protected provider request proof conflicts with its attempt.");
+            return true;
+        }
+        catch (RequestFailedException exception) when (exception.Status == 404 && exception.ErrorCode == "BlobNotFound")
+        {
+            return false;
+        }
+        catch (JsonException exception)
+        {
+            throw new InvalidDataException("Protected provider request proof is invalid.", exception);
+        }
+    }
+
+    private static void WriteProviderProof(BlobContainerClient target, string prefix, Guid attemptId, Guid operationId)
+    {
+        var blob = target.GetBlobClient($"{prefix}{attemptId:N}.json");
+        try
+        {
+            blob.Upload(BinaryData.FromObjectAsJson(new ProviderProof(attemptId, operationId), JsonOptions),
+                new BlobUploadOptions { Conditions = new BlobRequestConditions { IfNoneMatch = ETag.All } });
+        }
+        catch (RequestFailedException exception) when (
+            (exception.Status == 409 && exception.ErrorCode == "BlobAlreadyExists") ||
+            (exception.Status == 412 && exception.ErrorCode == "ConditionNotMet"))
+        {
+            if (!HasProviderProof(target, prefix, attemptId, operationId))
+                throw new InvalidDataException("Protected provider request proof could not be verified.", exception);
+        }
     }
 
     /// <inheritdoc />
@@ -376,7 +474,7 @@ internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvide
             if (entry.Phase == "pending")
             {
                 if (!operations.TryAdd(entry.OperationId,
-                    new(entry.OperationId, entry.Kind, entry.ResourceId, entry.Phase)))
+                    new(entry.OperationId, entry.Kind, entry.ResourceId, entry.Phase, entry.TracksProviderAttempts)))
                     throw new InvalidDataException("Deletion evidence contains a duplicate intent.");
                 continue;
             }
@@ -553,7 +651,8 @@ internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvide
             throw new InvalidDataException("Legal-hold evidence contains invalid hold data.");
     }
 
-    private sealed record DeletionEvent(Guid OperationId, string Kind, Guid ResourceId, string Phase);
+    private sealed record DeletionEvent(Guid OperationId, string Kind, Guid ResourceId, string Phase, bool TracksProviderAttempts = false);
+    private sealed record ProviderProof(Guid AttemptId, Guid OperationId);
     private sealed record HoldEvent(Guid HoldId, string Scope, Guid? SubjectId, string Phase, DateTimeOffset OccurredAt);
     private sealed record RecoveryGenerationEvent(long Generation);
 

@@ -19,7 +19,8 @@ rehearsal are still required.
 The operator commands `--prepare-deletion-restore` and
 `--synchronize-deletion-recovery-generation` read
 `ConnectionStrings:DeletionRecoveryOperator` and both configured evidence
-containers. Their SQL principal must be assigned the `DeletionRecoveryOperator`
+containers, including the separately protected provider-response container. Their
+SQL principal must be assigned the `DeletionRecoveryOperator`
 role. The first command advances external history and the SQL fence; the second
 reapplies the external high-water mark after a restore.
 The operator command uses Azure CLI authentication for Blob evidence access, and
@@ -51,8 +52,14 @@ storage and operator recovery behavior in the isolated rehearsal.
 The Development account-deletion coordinator records an independent attempt
 before sending each provider request. A failed, cancelled, or interrupted call
 leaves the attempt pending; a restart does not retry it, complete the account
-deletion, or permit restore preparation. A successful response is recorded as
-complete. Production provider deletion remains disabled: the application does
+deletion, or permit restore preparation. A successful response is recorded in
+the worker-controlled provider-response
+container. Operator resolutions are recorded separately in the operator-only
+control container. Completion evidence in the shared runtime-writable container
+is rejected without a matching protected proof. A forged completion can be
+listed as uncertain and resolved only if its account operation remains pending;
+conflicting completed account evidence requires incident investigation.
+Production provider deletion remains disabled: the application does
 not yet prove exclusive ownership of an Auth0 user shared with other clients.
 
 An individually attributable operator with the `DeletionRecoveryOperator` SQL
@@ -67,6 +74,13 @@ establishes that every possible provider request for this account that could
 correspond to the attempt can no longer execute; if that cannot be established,
 leave it blocked and escalate. Stop all hosts and account for in-flight work
 before breaking a lease.
+
+Pending account operations recorded before provider-attempt tracking have no
+reliable history of earlier provider calls. The inspection commands identify
+them separately and automatic recovery refuses to retry or finalize them.
+Investigate any such operation and account for every possible in-flight
+request; do not discard or alter its evidence to make startup succeed. There is
+no automated upgrade or resolution path for these older pending operations.
 
 When verification and approval are complete, run
 `--resolve-uncertain-provider-deletion <operation-id> <attempt-id>`, type
@@ -86,6 +100,15 @@ its evidence reference in an independent protected operator record. SQL auditing
 and the evidence containers require separate privileged-access monitoring, and
 the procedure must be validated in an isolated environment.
 
+For an enrolled **local Development** installation with Blob evidence disabled,
+stop every enrolled host and use `--list-uncertain-local-provider-deletions`
+or `--resolve-uncertain-local-provider-deletion <operation-id> <attempt-id>`.
+These commands require the exclusive enrollment lock, a loopback SQL operator
+connection, the same independent verification and audited reason, and the
+enrolled local journal. They refuse a non-Development environment or enabled
+Blob evidence. Local files are not independently protected and are not a
+production recovery mechanism.
+
 ## Coordinated restore procedure
 
 1. Run `--prepare-deletion-restore`. It appends a new generation to the immutable
@@ -99,10 +122,10 @@ the procedure must be validated in an isolated environment.
    restore and reconciliation. Do not rely on a local process lock to coordinate
    hosts running on separate machines.
 3. Restore SQL and image Blob data to the coordinated recovery point. Do not replace
-   either evidence container with an earlier copy; their current immutable
+   any evidence container with an earlier copy; their current immutable
    deletion, legal-hold, and generation history is required for reconciliation.
    The containers currently share the image storage account: verify that the
-   selected Blob restore excludes both evidence containers, or use a separately
+   selected Blob restore excludes all evidence containers, or use a separately
    reviewed isolation design. Do not proceed if this cannot be demonstrated.
    Their locked retention must be at least 120 days and exceed the maximum age
    of any SQL backup that can still be restored.

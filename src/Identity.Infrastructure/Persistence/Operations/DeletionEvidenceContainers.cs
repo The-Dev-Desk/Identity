@@ -5,17 +5,21 @@ namespace Identity.Infrastructure.Persistence.Operations;
 /// <summary>Identifies separate deletion and operator-controlled recovery evidence containers.</summary>
 public sealed class DeletionEvidenceContainers
 {
-    /// <summary>Creates a pair of distinct evidence containers.</summary>
+    /// <summary>Creates distinct evidence containers.</summary>
     /// <param name="deletions">The runtime-writable deletion evidence container.</param>
     /// <param name="control">The operator-controlled hold and recovery-generation container.</param>
-    public DeletionEvidenceContainers(BlobContainerClient deletions, BlobContainerClient control)
+    /// <param name="providerResponses">The worker-controlled provider response container, when configured.</param>
+    public DeletionEvidenceContainers(BlobContainerClient deletions, BlobContainerClient control,
+        BlobContainerClient? providerResponses = null)
     {
         ArgumentNullException.ThrowIfNull(deletions);
         ArgumentNullException.ThrowIfNull(control);
-        if (deletions.Uri == control.Uri)
-            throw new ArgumentException("Deletion and control evidence must use separate containers.");
+        if (deletions.Uri == control.Uri || (providerResponses is not null &&
+            (providerResponses.Uri == deletions.Uri || providerResponses.Uri == control.Uri)))
+            throw new ArgumentException("Evidence categories must use separate containers.");
         Deletions = deletions;
         Control = control;
+        ProviderResponses = providerResponses;
     }
 
     /// <summary>Gets the runtime-writable deletion evidence container.</summary>
@@ -23,4 +27,7 @@ public sealed class DeletionEvidenceContainers
 
     /// <summary>Gets the operator-controlled hold and recovery-generation container.</summary>
     public BlobContainerClient Control { get; }
+
+    /// <summary>Gets the worker-controlled provider response container, if configured.</summary>
+    public BlobContainerClient? ProviderResponses { get; }
 }

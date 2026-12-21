@@ -193,12 +193,17 @@ run "deletion_evidence_is_disabled_by_default" {
       length(azurerm_storage_container_immutability_policy.deletion_evidence) == 0 &&
       length(azurerm_storage_container.deletion_control) == 0 &&
       length(azurerm_storage_container_immutability_policy.deletion_control) == 0 &&
+      length(azurerm_storage_container.deletion_provider_responses) == 0 &&
+      length(azurerm_storage_container_immutability_policy.deletion_provider_responses) == 0 &&
       length(azurerm_role_assignment.deletion_evidence_api) == 0 &&
       length(azurerm_role_assignment.deletion_evidence_worker) == 0 &&
       length(azurerm_role_assignment.deletion_evidence_operator) == 0 &&
       length(azurerm_role_assignment.deletion_control_api) == 0 &&
       length(azurerm_role_assignment.deletion_control_worker) == 0 &&
       length(azurerm_role_assignment.deletion_control_operator) == 0 &&
+      length(azurerm_role_assignment.deletion_provider_responses_api) == 0 &&
+      length(azurerm_role_assignment.deletion_provider_responses_worker) == 0 &&
+      length(azurerm_role_assignment.deletion_provider_responses_operator) == 0 &&
       length(azurerm_monitor_activity_log_alert.evidence_legal_hold) == 0
     )
     error_message = "Deletion evidence must not add storage or permissions unless explicitly enabled."
@@ -234,6 +239,14 @@ run "deletion_evidence_uses_locked_storage_and_operator_access" {
     override_during = plan
     values = {
       id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.Storage/storageAccounts/exampleimages/blobServices/default/containers/deletion-control"
+    }
+  }
+
+  override_resource {
+    target          = azurerm_storage_container.deletion_provider_responses[0]
+    override_during = plan
+    values = {
+      id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.Storage/storageAccounts/exampleimages/blobServices/default/containers/deletion-provider-responses"
     }
   }
 
@@ -301,6 +314,20 @@ run "deletion_evidence_uses_locked_storage_and_operator_access" {
       azurerm_role_assignment.deletion_control_operator[0].scope == azurerm_storage_container.deletion_control[0].id &&
       azurerm_role_assignment.deletion_control_operator[0].role_definition_name == "Storage Blob Data Contributor" &&
       azurerm_role_assignment.deletion_control_operator[0].principal_id == var.deletion_evidence_operator_object_id &&
+      azurerm_storage_container.deletion_provider_responses[0].name == "deletion-provider-responses" &&
+      azurerm_storage_container.deletion_provider_responses[0].container_access_type == "private" &&
+      azurerm_storage_container.deletion_provider_responses[0].id != azurerm_storage_container.deletion_control[0].id &&
+      azurerm_storage_container.deletion_provider_responses[0].id != azurerm_storage_container.deletion_evidence[0].id &&
+      azurerm_storage_container_immutability_policy.deletion_provider_responses[0].locked &&
+      azurerm_storage_container_immutability_policy.deletion_provider_responses[0].immutability_period_in_days == 365 &&
+      azurerm_storage_container_immutability_policy.deletion_provider_responses[0].protected_append_writes_enabled &&
+      azurerm_role_assignment.deletion_provider_responses_api[0].scope == azurerm_storage_container.deletion_provider_responses[0].id &&
+      azurerm_role_assignment.deletion_provider_responses_api[0].role_definition_name == "Storage Blob Data Reader" &&
+      azurerm_role_assignment.deletion_provider_responses_worker[0].scope == azurerm_storage_container.deletion_provider_responses[0].id &&
+      azurerm_role_assignment.deletion_provider_responses_worker[0].role_definition_name == "Storage Blob Data Contributor" &&
+      azurerm_role_assignment.deletion_provider_responses_operator[0].scope == azurerm_storage_container.deletion_provider_responses[0].id &&
+      azurerm_role_assignment.deletion_provider_responses_operator[0].role_definition_name == "Storage Blob Data Contributor" &&
+      azurerm_role_assignment.deletion_provider_responses_operator[0].principal_id == var.deletion_evidence_operator_object_id &&
       length(azurerm_monitor_activity_log_alert.evidence_legal_hold) == 1 &&
       azurerm_monitor_activity_log_alert.evidence_legal_hold[0].enabled &&
       contains(azurerm_monitor_activity_log_alert.evidence_legal_hold[0].scopes, "/subscriptions/${var.subscription_id}/resourceGroups/${var.resource_group_name}") &&

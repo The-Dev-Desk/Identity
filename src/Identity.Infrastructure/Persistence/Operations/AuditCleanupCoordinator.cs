@@ -12,7 +12,7 @@ public sealed class AuditCleanupCoordinator
 
     /// <summary>Creates a coordinator using restricted SQL access and protected external evidence.</summary>
     /// <param name="operatorConnectionString">The audit cleanup operator SQL connection.</param>
-    /// <param name="containers">The independent deletion and control evidence containers.</param>
+    /// <param name="containers">The independent deletion, control, and provider-response evidence containers.</param>
     /// <param name="minimumRetentionDays">The minimum locked evidence retention.</param>
     public AuditCleanupCoordinator(string operatorConnectionString, DeletionEvidenceContainers containers, int minimumRetentionDays)
         : this(operatorConnectionString, new BlobDeletionJournal(containers, minimumRetentionDays, initializeControl: true),
