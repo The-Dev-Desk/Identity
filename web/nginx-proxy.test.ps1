@@ -272,15 +272,17 @@ server {
     if ($LASTEXITCODE -ne 0 -or -not $server) { throw 'Could not start the TLS test backend.' }
 
     foreach ($case in @(
-        @{Name = 'trusted certificate'; Host = 'api.test'; Ca = '/certs/certificate.pem'; Expected = 200},
-        @{Name = 'untrusted certificate'; Host = 'api.test'; Ca = '/etc/ssl/certs/ca-certificates.crt'; Expected = 502},
-        @{Name = 'wrong hostname'; Host = 'wrong.test'; Ca = '/certs/certificate.pem'; Expected = 502}
+        @{Name = 'trusted certificate'; Host = 'api.test'; IdentityCa = '/certs/certificate.pem'; BillingCa = '/certs/certificate.pem'; IdentityExpected = 200; BillingExpected = 200},
+        @{Name = 'untrusted certificate'; Host = 'api.test'; IdentityCa = '/etc/ssl/certs/ca-certificates.crt'; BillingCa = '/etc/ssl/certs/ca-certificates.crt'; IdentityExpected = 502; BillingExpected = 502},
+        @{Name = 'wrong hostname'; Host = 'wrong.test'; IdentityCa = '/certs/certificate.pem'; BillingCa = '/certs/certificate.pem'; IdentityExpected = 502; BillingExpected = 502},
+        @{Name = 'Identity-only trusted certificate'; Host = 'api.test'; IdentityCa = '/certs/certificate.pem'; BillingCa = '/etc/ssl/certs/ca-certificates.crt'; IdentityExpected = 200; BillingExpected = 502},
+        @{Name = 'Billing-only trusted certificate'; Host = 'api.test'; IdentityCa = '/etc/ssl/certs/ca-certificates.crt'; BillingCa = '/certs/certificate.pem'; IdentityExpected = 502; BillingExpected = 200}
     )) {
         $container = docker run --detach --network $networkName --publish '127.0.0.1::8080' `
             --mount "type=bind,source=$certificateDirectory,target=/certs,readonly" `
-            --env "API_UPSTREAM=$($case.Host):8443" --env "API_UPSTREAM_CA_FILE=$($case.Ca)" `
+            --env "API_UPSTREAM=$($case.Host):8443" --env "API_UPSTREAM_CA_FILE=$($case.IdentityCa)" `
             --env 'BILLING_PROXY_ENABLED=true' --env "BILLING_API_UPSTREAM=$($case.Host):8443" `
-            --env "BILLING_API_UPSTREAM_CA_FILE=$($case.Ca)" $Image
+            --env "BILLING_API_UPSTREAM_CA_FILE=$($case.BillingCa)" $Image
         if ($LASTEXITCODE -ne 0 -or -not $container) { throw "Could not start the $($case.Name) proxy." }
         try {
             $binding = docker port $container '8080/tcp'
@@ -291,22 +293,22 @@ server {
             for ($attempt = 0; $attempt -lt 20; $attempt++) {
                 try {
                     $response = Invoke-WebRequest -Uri $uri -NoProxy -TimeoutSec 2 -SkipHttpErrorCheck
-                    if ($case.Expected -ne 200 -or $response.StatusCode -eq 200) { break }
+                    if ($case.IdentityExpected -ne 200 -or $response.StatusCode -eq 200) { break }
                 } catch {
                     Start-Sleep -Milliseconds 500
                 }
                 Start-Sleep -Milliseconds 500
             }
-            if (!$response -or $response.StatusCode -ne $case.Expected -or
-                ($case.Expected -eq 200 -and $response.Content -ne 'verified-tls')) {
+            if (!$response -or $response.StatusCode -ne $case.IdentityExpected -or
+                ($case.IdentityExpected -eq 200 -and $response.Content -ne 'verified-tls')) {
                 docker logs $container
                 docker logs $server
                 throw "Unexpected result for $($case.Name): status $($response.StatusCode), body $($response.Content)."
             }
             $billingUri = "$base/billing-api/v1/probe"
             $billingResponse = Invoke-WebRequest -Uri $billingUri -NoProxy -TimeoutSec 2 -SkipHttpErrorCheck
-            if ($billingResponse.StatusCode -ne $case.Expected -or
-                ($case.Expected -eq 200 -and $billingResponse.Content -ne 'verified-tls')) {
+            if ($billingResponse.StatusCode -ne $case.BillingExpected -or
+                ($case.BillingExpected -eq 200 -and $billingResponse.Content -ne 'verified-tls')) {
                 throw "Unexpected Billing TLS result for $($case.Name): status $($billingResponse.StatusCode)."
             }
             Write-Output "$($case.Name) TLS behavior verified."
