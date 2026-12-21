@@ -11,6 +11,10 @@ organization deletion acquire the SQL recovery barrier and verify their configur
 generation before making changes. The barrier serializes generation updates with
 in-flight deletion operations. A host configured with an older generation fails
 closed rather than resuming deletion after recovery.
+Development deletion also rechecks external hold evidence and the recovery
+generation between its SQL, image, and provider steps. A check cannot cancel or
+fence an external request already sent; the coordinated shutdown and recovery
+rehearsal are still required.
 
 The operator commands `--prepare-deletion-restore` and
 `--synchronize-deletion-recovery-generation` read
