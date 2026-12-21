@@ -28,6 +28,11 @@ export default defineConfig(({ command, mode }) => {
       https: useHttps && certificate && key ? { cert: readFileSync(certificate), key: readFileSync(key) } : undefined,
       ...(localHost ? { allowedHosts: [localHost], hmr: { host: localHost } } : {}),
       proxy: {
+        '^/billing-api/v1(?:/|$)': {
+          target: 'https://localhost:7228',
+          changeOrigin: true,
+          rewrite: (path) => path.replace(/^\/billing-api\/v1/, '/v1'),
+        },
         '/v1': {
           target: 'https://localhost:7225',
           changeOrigin: true,

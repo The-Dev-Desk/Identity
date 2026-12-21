@@ -21,7 +21,7 @@ import { OrganizationBreadcrumbs } from '../features/organizations/OrganizationB
 import { AccountNavigation, OrganizationNavigation } from '../features/organizations/OrganizationNavigation'
 import { Organizations } from '../features/organizations/Organizations'
 import { SsoSignIn } from '../features/organizations/SsoSignIn'
-import { ApiError, createApi } from '../shared/api'
+import { ApiError, createApi, createBillingApi } from '../shared/api'
 import { avatarColor } from '../shared/avatarColor'
 import { userInitials } from '../shared/avatarInitials'
 import { TransitionLoading } from '../shared/TransitionLoading'
@@ -108,11 +108,18 @@ function AppContent() {
   const selectedFetching = useIsFetching({ queryKey: selectedKey, exact: true }) > 0
   const creatingOrganization = useIsMutating({ mutationKey: ['organization-create', user?.sub], exact: true }) > 0
   const acceptingInvitation = useIsMutating({ mutationKey: ['invitation-accept', user?.sub], exact: true }) > 0
-  const api = useMemo(() => createApi(async () => {
-    const token = await getAccessTokenSilently({ timeoutInSeconds: 10 })
-    if (!token) throw new ApiError(401, undefined, 'Unable to obtain an API access token')
-    return token
-  }), [getAccessTokenSilently])
+  const { api, billingApi } = useMemo(() => {
+    const getToken = async () => {
+      const token = await getAccessTokenSilently({ timeoutInSeconds: 10 })
+      if (!token) throw new ApiError(401, undefined, 'Unable to obtain an API access token')
+      return token
+    }
+    return {
+      api: createApi(getToken),
+      billingApi: import.meta.env.DEV && import.meta.env.VITE_BILLING_ENABLED === 'true'
+        ? createBillingApi(getToken) : undefined,
+    }
+  }, [getAccessTokenSilently])
   const profileState = user?.sub ? queryClient.getQueryState(['profile', user.sub]) : undefined
   const displayNameQuery = useDisplayName(api, user?.sub,
     isAuthenticated && !signedOutElsewhere && !verificationHandoff &&
@@ -363,7 +370,7 @@ function AppContent() {
                 <Organizations api={api} subject={user.sub} email={user.email} emailVerified={user.email_verified} verificationContinued={verificationSignIn} onVerificationWaitChange={setWaitingForVerification} onOnboardingTransitionChange={setOnboardingTransition} />
               </>} />
               <Route path="/account" element={<Navigate to="/" replace />} />
-              <Route path="/subscriptions" element={<Subscriptions api={api} subject={user.sub} />} />
+              <Route path="/subscriptions" element={<Subscriptions api={api} billingApi={billingApi} subject={user.sub} />} />
               <Route path="/organizations/:organizationId" element={<OrganizationHome api={api} subject={user.sub} />} />
               <Route path="/organizations/:organizationId/manage" element={<OrganizationPage key={organizationRoute?.params.organizationId} api={api} subject={user.sub} />} />
               <Route path="/create-organization" element={<Organizations api={api} subject={user.sub} email={user.email}
