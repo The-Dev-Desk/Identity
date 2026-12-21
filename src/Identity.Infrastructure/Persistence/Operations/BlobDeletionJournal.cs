@@ -196,6 +196,17 @@ internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvide
     /// <inheritdoc />
     public IReadOnlyList<LocalDeletionOperation> Read()
     {
+        var operations = ReadAll();
+        ProviderDeletionAttemptEvidence.Validate(operations);
+        return operations.Where(operation => operation.Kind != "provider").ToArray();
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<ProviderDeletionAttempt> ReadProviderAttempts() =>
+        ProviderDeletionAttemptEvidence.Validate(ReadAll());
+
+    private LocalDeletionOperation[] ReadAll()
+    {
         EnsureReady();
         var operations = new Dictionary<Guid, LocalDeletionOperation>();
         var blobs = container.GetBlobs(BlobTraits.None, BlobStates.None, Prefix, CancellationToken.None)
@@ -227,16 +238,44 @@ internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvide
     }
 
     /// <inheritdoc />
-    public void Begin(Guid operationId, string kind, Guid resourceId) =>
+    public void Begin(Guid operationId, string kind, Guid resourceId)
+    {
+        ValidateDeletionKind(kind);
         WriteOnce(new(operationId, kind, resourceId, "pending"));
+    }
 
     /// <inheritdoc />
-    public void Commit(Guid operationId, string kind, Guid resourceId) =>
+    public void Commit(Guid operationId, string kind, Guid resourceId)
+    {
+        ValidateDeletionKind(kind);
+        if (ReadProviderAttempts().Any(attempt => attempt.OperationId == operationId && attempt.IsPending))
+            throw new InvalidOperationException("An unresolved provider deletion request prevents completion.");
         WriteOnce(new(operationId, kind, resourceId, "committed"));
+    }
 
     /// <inheritdoc />
-    public void Cancel(Guid operationId, string kind, Guid resourceId) =>
+    public void Cancel(Guid operationId, string kind, Guid resourceId)
+    {
+        ValidateDeletionKind(kind);
+        if (ReadProviderAttempts().Any(attempt => attempt.OperationId == operationId))
+            throw new InvalidOperationException("A provider deletion request prevents cancellation.");
         WriteOnce(new(operationId, kind, resourceId, "cancelled"));
+    }
+
+    /// <inheritdoc />
+    public void BeginProviderAttempt(Guid attemptId, Guid operationId)
+    {
+        ProviderDeletionAttemptEvidence.EnsureCanBegin(ReadAll(), operationId);
+        WriteOnce(new(attemptId, "provider", operationId, "pending"));
+    }
+
+    /// <inheritdoc />
+    public void CompleteProviderAttempt(Guid attemptId, Guid operationId)
+    {
+        if (!ReadProviderAttempts().Any(attempt => attempt.AttemptId == attemptId && attempt.OperationId == operationId))
+            throw new InvalidOperationException("The provider deletion request is not recorded.");
+        WriteOnce(new(attemptId, "provider", operationId, "committed"));
+    }
 
     /// <inheritdoc />
     public IReadOnlyList<DeletionHoldEvidence> ReadHolds()
@@ -492,9 +531,15 @@ internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvide
     private static void Validate(DeletionEvent entry)
     {
         if (entry.OperationId == Guid.Empty || entry.ResourceId == Guid.Empty ||
-            entry.Kind is not ("user" or "organization") ||
+            entry.Kind is not ("user" or "organization" or "provider") ||
             entry.Phase is not ("pending" or "committed" or "cancelled"))
             throw new InvalidDataException("Deletion evidence contains invalid operation data.");
+    }
+
+    private static void ValidateDeletionKind(string kind)
+    {
+        if (kind is not ("user" or "organization"))
+            throw new ArgumentException("The deletion kind is invalid.", nameof(kind));
     }
 
     private static void Validate(HoldEvent entry)

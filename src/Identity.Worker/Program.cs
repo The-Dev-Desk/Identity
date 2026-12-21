@@ -82,6 +82,43 @@ if (args is ["--prepare-deletion-restore"] or ["--synchronize-deletion-recovery-
     return;
 }
 
+if (args.Length > 0 && args[0] is ("--list-uncertain-provider-deletions" or "--resolve-uncertain-provider-deletion"))
+{
+    var resolve = args[0] == "--resolve-uncertain-provider-deletion";
+    if (args.Length != (resolve ? 3 : 1))
+        throw new ArgumentException(resolve
+            ? "Usage: --resolve-uncertain-provider-deletion <operation-id> <attempt-id>"
+            : "Usage: --list-uncertain-provider-deletions");
+    var operationId = Guid.Empty;
+    var attemptId = Guid.Empty;
+    if (resolve && (!Guid.TryParse(args[1], out operationId) || operationId == Guid.Empty ||
+                    !Guid.TryParse(args[2], out attemptId) || attemptId == Guid.Empty))
+        throw new ArgumentException("Operation and attempt identifiers must be nonempty GUIDs.");
+    var recovery = Host.CreateApplicationBuilder();
+    var connection = recovery.Configuration.GetConnectionString("DeletionRecoveryOperator");
+    if (string.IsNullOrWhiteSpace(connection))
+        throw new InvalidOperationException("ConnectionStrings:DeletionRecoveryOperator is required.");
+    var containers = DeletionEvidenceStorageClient.CreateForOperator(recovery.Configuration, out var retentionDays);
+    var coordinator = new ProviderDeletionAttemptCoordinator(connection, containers, retentionDays);
+    if (!resolve)
+    {
+        foreach (var attempt in await coordinator.ListPendingAsync(CancellationToken.None))
+            Console.WriteLine($"Operation: {attempt.OperationId:N} Attempt: {attempt.AttemptId:N}");
+        return;
+    }
+    Console.Error.WriteLine("Only resolve after independently confirming every possible matching request can no longer execute. A timeout is not confirmation.");
+    Console.Error.Write("Type CONFIRM to attest all possible matching requests are no longer in flight: ");
+    if (Console.ReadLine() != "CONFIRM")
+        throw new InvalidOperationException("Provider deletion request resolution was not confirmed.");
+    Console.Error.Write("Non-sensitive audit reason and evidence reference: ");
+    var reason = Console.ReadLine();
+    if (string.IsNullOrWhiteSpace(reason))
+        throw new ArgumentException("A nonempty audit reason is required.");
+    await coordinator.ResolveAsync(operationId, attemptId, reason, CancellationToken.None);
+    Console.WriteLine($"Provider deletion request resolved: {attemptId:N}");
+    return;
+}
+
 if (args is ["--initialize-development-deletion"])
 {
     var initialization = Host.CreateApplicationBuilder();

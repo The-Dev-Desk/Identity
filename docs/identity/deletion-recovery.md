@@ -46,6 +46,46 @@ prove that a timed-out provider request has stopped. Continue to follow the
 coordinated shutdown and restore procedure; validate Azure lease, immutable
 storage and operator recovery behavior in the isolated rehearsal.
 
+## Uncertain provider requests
+
+The Development account-deletion coordinator records an independent attempt
+before sending each provider request. A failed, cancelled, or interrupted call
+leaves the attempt pending; a restart does not retry it, complete the account
+deletion, or permit restore preparation. A successful response is recorded as
+complete. Production provider deletion remains disabled: the application does
+not yet prove exclusive ownership of an Auth0 user shared with other clients.
+
+An individually attributable operator with the `DeletionRecoveryOperator` SQL
+role and authorized access to the current evidence containers can run
+`--list-uncertain-provider-deletions`. It reports operation and attempt IDs,
+not provider identities. Investigate using the approved restricted account
+inventory, provider evidence and independent operational records. Attempt
+evidence does not identify which linked provider identity was targeted or carry
+a provider-side request ID. **Do not resolve based on a timeout, cancellation,
+process exit, or a lease break.** Resolve only after independent evidence
+establishes that every possible provider request for this account that could
+correspond to the attempt can no longer execute; if that cannot be established,
+leave it blocked and escalate. Stop all hosts and account for in-flight work
+before breaking a lease.
+
+When verification and approval are complete, run
+`--resolve-uncertain-provider-deletion <operation-id> <attempt-id>`, type
+`CONFIRM`, and provide a non-sensitive reason including an evidence reference.
+The command checks the SQL recovery barrier and generation, records an
+attributable SQL audit event, then appends protected resolution evidence. The
+SQL database must still contain the matching disabled, pending account request.
+If the evidence write fails or its outcome is uncertain, it might or might not
+have persisted; inspect both stores before repeating the attestation. A
+resolution attests only that the old request cannot
+execute; it does not assert that deletion succeeded. A later retry may send
+another request after all normal deletion and hold checks.
+
+This is an operator attestation, not automatic proof of request termination.
+SQL auditing can be rolled back by a database restore; retain the approval and
+its evidence reference in an independent protected operator record. SQL auditing
+and the evidence containers require separate privileged-access monitoring, and
+the procedure must be validated in an isolated environment.
+
 ## Coordinated restore procedure
 
 1. Run `--prepare-deletion-restore`. It appends a new generation to the immutable

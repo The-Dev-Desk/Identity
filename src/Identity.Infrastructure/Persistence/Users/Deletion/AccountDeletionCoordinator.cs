@@ -115,6 +115,8 @@ internal sealed class AccountDeletionCoordinator(
         {
             if (provider is null)
                 throw new InvalidOperationException("The identity deletion provider is unavailable.");
+            if (journal.ReadProviderAttempts().Any(attempt => attempt.OperationId == operationId && attempt.IsPending))
+                throw new InvalidOperationException("An earlier provider deletion request is unresolved.");
             await DevelopmentDeletionHoldGuard.EnsureDeletionHeldAsync(holdGuard, journal, generation, cancellationToken);
             if (imageCleanup is not null && !await imageCleanup.ClearAsync(userId, operationId, cancellationToken))
                 throw new InvalidOperationException("The account image cleanup request is unavailable.");
@@ -125,6 +127,8 @@ internal sealed class AccountDeletionCoordinator(
             foreach (var identity in request.Identities)
             {
                 await DevelopmentDeletionHoldGuard.EnsureDeletionHeldAsync(holdGuard, journal, generation, cancellationToken);
+                var attemptId = Guid.NewGuid();
+                journal.BeginProviderAttempt(attemptId, operationId);
                 try
                 {
                     await provider.DeleteIdentityAsync(identity.Issuer, identity.Subject, cancellationToken);
@@ -141,6 +145,7 @@ internal sealed class AccountDeletionCoordinator(
                 {
                     throw new InvalidOperationException("The identity provider deletion failed; the operation remains pending.");
                 }
+                journal.CompleteProviderAttempt(attemptId, operationId);
                 await DevelopmentDeletionHoldGuard.EnsureDeletionHeldAsync(holdGuard, journal, generation, cancellationToken);
             }
             await mutation.CompleteCheckedAsync(userId, operationId, correlationId, cancellationToken);

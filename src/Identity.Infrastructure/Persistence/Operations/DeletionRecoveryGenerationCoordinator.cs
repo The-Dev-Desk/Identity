@@ -61,13 +61,16 @@ public sealed class DeletionRecoveryGenerationCoordinator
         return await SetGenerationAsync(connection, journal.GetRecoveryGeneration(), cancellationToken);
     }
 
-    private async Task<SqlConnection> OpenOperatorConnectionAsync(CancellationToken cancellationToken)
+    /// <summary>Opens a dedicated, unpooled operator session.</summary>
+    /// <param name="cancellationToken">A token for cancelling the connection.</param>
+    /// <returns>The open operator connection.</returns>
+    internal async Task<SqlConnection> OpenOperatorConnectionAsync(CancellationToken cancellationToken)
     {
         var connectionString = new SqlConnectionStringBuilder(operatorConnectionString) { Pooling = false }.ConnectionString;
         var connection = new SqlConnection(connectionString);
         try
         {
-        await connection.OpenAsync(cancellationToken);
+            await connection.OpenAsync(cancellationToken);
             return connection;
         }
         catch
@@ -77,7 +80,11 @@ public sealed class DeletionRecoveryGenerationCoordinator
         }
     }
 
-    private static async Task AcquireBarrierAsync(SqlConnection connection, CancellationToken cancellationToken)
+    /// <summary>Acquires the session-owned deletion recovery barrier.</summary>
+    /// <param name="connection">The dedicated operator connection.</param>
+    /// <param name="cancellationToken">A token for cancelling acquisition.</param>
+    /// <returns>A task completed when the barrier is held.</returns>
+    internal static async Task AcquireBarrierAsync(SqlConnection connection, CancellationToken cancellationToken)
     {
         await using (var barrier = new SqlCommand("dbo.usp_AcquireDeletionRecoveryBarrier", connection)
         {
