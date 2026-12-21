@@ -61,6 +61,21 @@ Do not perform a restore while application hosts are active. The generation fenc
 protects deletion operations, while the maintenance window and stopped revisions
 prevent ordinary application writes from racing the coordinated restore.
 
+For the Terraform-managed `images` container, Azure documents the inclusive
+start and exclusive end range `images` to `images-0` for restoring the entire
+container. After completing steps 1–2 and independently verifying the target
+account and UTC recovery point, an operator can initiate that range with:
+
+```text
+az storage blob restore --resource-group <resource-group> --account-name <storage-account> --time-to-restore <UTC-time> --blob-range images images-0
+```
+
+Do not omit `--blob-range`: an omitted range selects the whole account. This
+command does not restore SQL, synchronize the generation, reconcile holds, or
+verify that hosts are stopped. Confirm the selected range and resulting data in
+the isolated restore rehearsal. Azure restores block blobs only and does not
+restore deleted containers; see Microsoft's [point-in-time restore guidance](https://learn.microsoft.com/en-us/azure/storage/blobs/point-in-time-restore-manage).
+
 ## Readiness boundary
 
 Local integration tests prove the SQL generation guard and its fail-closed behavior.
