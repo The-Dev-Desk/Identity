@@ -211,8 +211,7 @@ internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvide
     public IReadOnlyList<ProviderDeletionAttempt> ReadProviderAttempts() => ValidateProviderAttempts(ReadAll());
 
     /// <inheritdoc />
-    public (IReadOnlyList<LocalDeletionOperation> Operations, IReadOnlyList<ProviderDeletionAttempt> Attempts)
-        ReadForProviderResolution()
+    public IReadOnlyList<ProviderDeletionAttempt> ReadProviderAttemptsForResolution()
     {
         var operations = ReadAll();
         var attempts = ProviderDeletionAttemptEvidence.Validate(operations)
@@ -224,7 +223,7 @@ internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvide
                 !operations.Any(operation => operation.OperationId == attempt.OperationId &&
                                              operation.Kind == "user" && operation.Phase == "pending")))
             throw new InvalidDataException("An unresolved provider request belongs to a completed account operation.");
-        return (operations.Where(operation => operation.Kind != "provider").ToArray(), attempts);
+        return attempts;
     }
 
     private IReadOnlyList<ProviderDeletionAttempt> ValidateProviderAttempts(IReadOnlyCollection<LocalDeletionOperation> operations)
@@ -264,7 +263,7 @@ internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvide
             if (entry.Phase == "pending")
             {
                 if (!operations.TryAdd(entry.OperationId,
-                    new(entry.OperationId, entry.Kind, entry.ResourceId, entry.Phase, entry.TracksProviderAttempts)))
+                    new(entry.OperationId, entry.Kind, entry.ResourceId, entry.Phase)))
                     throw new InvalidDataException("Deletion evidence contains a duplicate intent.");
                 continue;
             }
@@ -329,7 +328,7 @@ internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvide
     /// <inheritdoc />
     public void ResolveProviderAttempt(Guid attemptId, Guid operationId)
     {
-        if (!ReadForProviderResolution().Attempts.Any(attempt =>
+        if (!ReadProviderAttemptsForResolution().Any(attempt =>
                 attempt.AttemptId == attemptId && attempt.OperationId == operationId && attempt.IsPending))
             throw new InvalidOperationException("The provider deletion request is not recorded.");
         if (providerResponses is null)
@@ -474,7 +473,7 @@ internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvide
             if (entry.Phase == "pending")
             {
                 if (!operations.TryAdd(entry.OperationId,
-                    new(entry.OperationId, entry.Kind, entry.ResourceId, entry.Phase, entry.TracksProviderAttempts)))
+                    new(entry.OperationId, entry.Kind, entry.ResourceId, entry.Phase)))
                     throw new InvalidDataException("Deletion evidence contains a duplicate intent.");
                 continue;
             }
@@ -632,6 +631,8 @@ internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvide
             entry.Kind is not ("user" or "organization" or "provider") ||
             entry.Phase is not ("pending" or "committed" or "cancelled"))
             throw new InvalidDataException("Deletion evidence contains invalid operation data.");
+        if (entry.Kind == "user" && entry.Phase == "pending" && !entry.TracksProviderAttempts)
+            throw new InvalidDataException("Deletion evidence uses an unsupported account intent without provider request tracking.");
     }
 
     private static void ValidateDeletionKind(string kind)

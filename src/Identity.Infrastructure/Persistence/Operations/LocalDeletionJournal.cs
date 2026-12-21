@@ -231,8 +231,7 @@ internal sealed class LocalDeletionJournal : IDeletionJournal
             Validate(entry);
             if (entry.Phase == "pending")
             {
-                if (!operations.TryAdd(entry.OperationId, new(entry.OperationId, entry.Kind, entry.ResourceId, entry.Phase,
-                    entry.TracksProviderAttempts)))
+                if (!operations.TryAdd(entry.OperationId, new(entry.OperationId, entry.Kind, entry.ResourceId, entry.Phase)))
                     throw new InvalidDataException("The deletion journal contains a duplicate intent.");
             }
             else if (!operations.TryGetValue(entry.OperationId, out var existing) || existing.Phase != "pending" ||
@@ -253,6 +252,8 @@ internal sealed class LocalDeletionJournal : IDeletionJournal
         if (entry.OperationId == Guid.Empty || entry.ResourceId == Guid.Empty ||
             entry.Kind is not ("user" or "organization" or "provider") || entry.Phase is not ("pending" or "committed" or "cancelled"))
             throw new InvalidDataException("The deletion journal contains invalid operation data.");
+        if (entry.Kind == "user" && entry.Phase == "pending" && !entry.TracksProviderAttempts)
+            throw new InvalidDataException("The deletion journal uses an unsupported account intent without provider request tracking.");
     }
 
     private static void ValidateDeletionKind(string kind)
@@ -269,5 +270,4 @@ internal sealed class LocalDeletionJournal : IDeletionJournal
 /// <param name="Kind">The resource kind.</param>
 /// <param name="ResourceId">The resource identifier.</param>
 /// <param name="Phase">The pending, committed, or cancelled state.</param>
-/// <param name="TracksProviderAttempts">Whether the original intent requires recorded provider attempts.</param>
-internal sealed record LocalDeletionOperation(Guid OperationId, string Kind, Guid ResourceId, string Phase, bool TracksProviderAttempts = false);
+internal sealed record LocalDeletionOperation(Guid OperationId, string Kind, Guid ResourceId, string Phase);

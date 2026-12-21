@@ -75,12 +75,12 @@ correspond to the attempt can no longer execute; if that cannot be established,
 leave it blocked and escalate. Stop all hosts and account for in-flight work
 before breaking a lease.
 
-Pending account operations recorded before provider-attempt tracking have no
-reliable history of earlier provider calls. The inspection commands identify
-them separately and automatic recovery refuses to retry or finalize them.
-Investigate any such operation and account for every possible in-flight
-request; do not discard or alter its evidence to make startup succeed. There is
-no automated upgrade or resolution path for these older pending operations.
+Account intents without provider-attempt tracking are unsupported and cause
+evidence reads to fail closed. There is no migration or automatic recovery for
+the old format. For a fresh pre-production installation, use newly initialized
+evidence only after stopping all hosts and independently confirming that no
+provider or Blob requests can still complete. Do not discard existing evidence
+or connect an existing database to replacement evidence to bypass this check.
 
 When verification and approval are complete, run
 `--resolve-uncertain-provider-deletion <operation-id> <attempt-id>`, type

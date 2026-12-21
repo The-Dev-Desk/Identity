@@ -137,8 +137,6 @@ if (args.Length > 0 && args[0] is ("--list-uncertain-provider-deletions" or "--r
     {
         foreach (var attempt in await coordinator.ListPendingAsync(CancellationToken.None))
             Console.WriteLine($"Operation: {attempt.OperationId:N} Attempt: {attempt.AttemptId:N}");
-        foreach (var operation in await coordinator.ListUntrackedPendingAsync(CancellationToken.None))
-            Console.WriteLine($"Operation: {operation:N} predates provider request tracking; manual investigation required.");
         return;
     }
     Console.Error.WriteLine("Only resolve after independently confirming every possible matching request can no longer execute. A timeout is not confirmation.");
