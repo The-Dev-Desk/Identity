@@ -33,7 +33,8 @@ jobs:
           path: site
 
   deploy:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    # Enable only after the organization Pages site owns docs.thedevdesk.com.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.ORG_PAGES_CUSTOM_DOMAIN_CUTOVER_COMPLETE == 'true'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
