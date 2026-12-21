@@ -3,7 +3,7 @@
 ## Recovery generation
 
 Deletion-capable API and worker hosts capture the generation from the independent
-deletion-evidence container at startup. That immutable history is outside SQL
+control evidence container at startup. That immutable history is outside SQL
 backups. New installations start at generation `0`.
 
 The database stores the active generation in `DeletionRecoveryState`. Account and
@@ -14,13 +14,15 @@ closed rather than resuming deletion after recovery.
 
 The operator commands `--prepare-deletion-restore` and
 `--synchronize-deletion-recovery-generation` read
-`ConnectionStrings:DeletionRecoveryOperator` and the configured deletion-evidence
-container. Their SQL principal must be assigned the `DeletionRecoveryOperator`
+`ConnectionStrings:DeletionRecoveryOperator` and both configured evidence
+containers. Their SQL principal must be assigned the `DeletionRecoveryOperator`
 role. The first command advances external history and the SQL fence; the second
 reapplies the external high-water mark after a restore.
 The operator command uses Azure CLI authentication for Blob evidence access, and
 the SQL connection must use verified TLS. Grant only the required Blob data access
-and SQL role membership to the recovery operator.
+and SQL role membership to the recovery operator. Initialize the evidence
+policies as described in the [readiness guide](production-readiness.md) before
+starting evidence-enabled hosts.
 
 ## Coordinated restore procedure
 
@@ -32,10 +34,13 @@ and SQL role membership to the recovery operator.
    restore and reconciliation. Do not rely on a local process lock to coordinate
    hosts running on separate machines.
 3. Restore SQL and image Blob data to the coordinated recovery point. Do not replace
-   the independent deletion-evidence container with a SQL-backup copy; its current
-   immutable deletion, legal-hold, and generation history is required for
-   reconciliation. Its locked retention must be at least 120 days and exceed the
-   maximum age of any SQL backup that can still be restored.
+   either evidence container with an earlier copy; their current immutable
+   deletion, legal-hold, and generation history is required for reconciliation.
+   The containers currently share the image storage account: verify that the
+   selected Blob restore excludes both evidence containers, or use a separately
+   reviewed isolation design. Do not proceed if this cannot be demonstrated.
+   Their locked retention must be at least 120 days and exceed the maximum age
+   of any SQL backup that can still be restored.
 4. Apply the latest approved SQL migrations while the application remains stopped.
    The recovery-generation state and procedures must exist before synchronization.
 5. Before starting any application host, run

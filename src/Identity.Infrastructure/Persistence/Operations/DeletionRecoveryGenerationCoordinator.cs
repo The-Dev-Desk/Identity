@@ -1,5 +1,4 @@
 using System.Data;
-using Azure.Storage.Blobs;
 using Identity.Infrastructure.Persistence.Database;
 using Microsoft.Data.SqlClient;
 
@@ -13,11 +12,11 @@ public sealed class DeletionRecoveryGenerationCoordinator
 
     /// <summary>Creates a production recovery coordinator using protected external evidence and a TLS-verified SQL connection.</summary>
     /// <param name="operatorConnectionString">The restricted deletion-recovery operator connection.</param>
-    /// <param name="evidenceContainer">The independent, immutable deletion-evidence container.</param>
+    /// <param name="evidenceContainer">The independent, immutable evidence containers.</param>
     /// <param name="minimumRetentionDays">The locked retention period configured for evidence.</param>
-    public DeletionRecoveryGenerationCoordinator(string operatorConnectionString, BlobContainerClient evidenceContainer,
+    public DeletionRecoveryGenerationCoordinator(string operatorConnectionString, DeletionEvidenceContainers evidenceContainer,
         int minimumRetentionDays)
-        : this(operatorConnectionString, new BlobDeletionJournal(evidenceContainer, minimumRetentionDays), skipValidation: false)
+        : this(operatorConnectionString, new BlobDeletionJournal(evidenceContainer, minimumRetentionDays, initializeControl: true), skipValidation: false)
     {
     }
 

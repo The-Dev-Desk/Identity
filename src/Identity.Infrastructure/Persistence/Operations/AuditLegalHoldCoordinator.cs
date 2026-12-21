@@ -1,6 +1,5 @@
 using System.Data;
 using System.Text;
-using Azure.Storage.Blobs;
 using Identity.Infrastructure.Persistence.Database;
 using Microsoft.Data.SqlClient;
 
@@ -14,12 +13,12 @@ public sealed class AuditLegalHoldCoordinator
 
     /// <summary>Creates a coordinator for an existing locked evidence container and restricted SQL operator role.</summary>
     /// <param name="operatorConnectionString">The SQL connection assigned to the AuditHoldOperator role.</param>
-    /// <param name="evidenceContainer">The existing private deletion-evidence container.</param>
+    /// <param name="evidenceContainer">The existing private evidence containers.</param>
     /// <param name="minimumRetentionDays">The minimum locked evidence retention period.</param>
-    public AuditLegalHoldCoordinator(string operatorConnectionString, BlobContainerClient evidenceContainer,
+    public AuditLegalHoldCoordinator(string operatorConnectionString, DeletionEvidenceContainers evidenceContainer,
         int minimumRetentionDays)
         : this(DatabaseConnectionSettings.Validate(operatorConnectionString, requireVerifiedTls: true).ConnectionString,
-            new BlobDeletionJournal(evidenceContainer, minimumRetentionDays))
+            new BlobDeletionJournal(evidenceContainer, minimumRetentionDays, initializeControl: true))
     {
     }
 

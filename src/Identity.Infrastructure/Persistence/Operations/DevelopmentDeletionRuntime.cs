@@ -28,10 +28,10 @@ public sealed class DevelopmentDeletionRuntime
     /// <param name="organizationRecoveryConnection">The read-only organization recovery connection.</param>
     /// <param name="accountRecoveryConnection">The read-only account recovery connection.</param>
     /// <param name="enrollment">The host's active enrollment handle.</param>
-    /// <param name="evidenceContainer">The independently protected evidence container, when enabled.</param>
+    /// <param name="evidenceContainer">The independently protected evidence containers, when enabled.</param>
     /// <param name="minimumRetentionDays">The required locked retention period when evidence storage is enabled.</param>
     public DevelopmentDeletionRuntime(string applicationConnection, string organizationRecoveryConnection,
-        string accountRecoveryConnection, DevelopmentDeletionEnrollment enrollment, BlobContainerClient? evidenceContainer = null,
+        string accountRecoveryConnection, DevelopmentDeletionEnrollment enrollment, DeletionEvidenceContainers? evidenceContainer = null,
         int? minimumRetentionDays = null)
     {
         if (!enrollment.IsEnrolled || !enrollment.IsActive)

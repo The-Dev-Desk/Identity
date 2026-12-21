@@ -14,6 +14,14 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
+if (args is ["--initialize-deletion-evidence"])
+{
+    var initialization = Host.CreateApplicationBuilder();
+    DeletionEvidenceStorageClient.InitializeForOperator(initialization.Configuration);
+    Console.WriteLine("Deletion evidence retention policies verified.");
+    return;
+}
+
 if (args.Length > 0 && args[0] is ("--place-audit-hold" or "--release-audit-hold" or "--reconcile-audit-holds"))
 {
     var isPlace = args[0] == "--place-audit-hold";

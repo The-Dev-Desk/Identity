@@ -7,7 +7,7 @@ namespace Identity.Infrastructure.Persistence.Operations;
 
 /// <summary>Stores deletion events as immutable, create-only blobs in a protected container.</summary>
 /// <remarks>
-/// The container must have a locked time-based immutability policy with protected append writes enabled.
+/// Both containers must have locked time-based immutability policies with protected append writes enabled.
 /// Callers must also hold the SQL deletion/hold barrier while changing evidence.
 /// </remarks>
 internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvidence
@@ -17,24 +17,28 @@ internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvide
     private const string GenerationPrefix = "control/recovery-generation/";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly BlobContainerClient container;
+    private readonly BlobContainerClient control;
     private readonly int minimumRetentionDays;
     private readonly bool skipPolicyValidation;
+    private readonly bool initializeControl;
     private readonly object readinessLock = new();
     private bool policyVerified;
 
     /// <summary>Creates a journal that verifies a locked Blob immutability policy before use.</summary>
-    /// <param name="container">The dedicated private evidence container.</param>
+    /// <param name="containers">The distinct deletion and control evidence containers.</param>
     /// <param name="minimumRetentionDays">The minimum locked retention period required for every evidence event.</param>
-    internal BlobDeletionJournal(BlobContainerClient container, int minimumRetentionDays)
-        : this(container, minimumRetentionDays, false) { }
-
-    internal BlobDeletionJournal(BlobContainerClient container, int minimumRetentionDays, bool skipPolicyValidation)
+    /// <param name="initializeControl">Whether the operator can create the control retention probe.</param>
+    /// <param name="skipPolicyValidation">Whether to skip immutability validation in isolated tests.</param>
+    internal BlobDeletionJournal(DeletionEvidenceContainers containers, int minimumRetentionDays,
+        bool initializeControl = false, bool skipPolicyValidation = false)
     {
-        ArgumentNullException.ThrowIfNull(container);
+        ArgumentNullException.ThrowIfNull(containers);
         if (minimumRetentionDays is < 120 or > 2555)
             throw new ArgumentOutOfRangeException(nameof(minimumRetentionDays));
-        this.container = container;
+        container = containers.Deletions;
+        control = containers.Control;
         this.minimumRetentionDays = minimumRetentionDays;
+        this.initializeControl = initializeControl;
         this.skipPolicyValidation = skipPolicyValidation;
     }
 
@@ -48,10 +52,20 @@ internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvide
         {
             if (policyVerified)
                 return;
-            if (container.GetProperties().Value.HasImmutabilityPolicy != true)
-                throw new InvalidOperationException("The deletion evidence container has no immutability policy.");
+            VerifyPolicy(container, createProbe: true);
+            VerifyPolicy(control, initializeControl);
+            policyVerified = true;
+        }
+    }
 
-            var probe = container.GetBlobClient($"_system/retention-check-{minimumRetentionDays}.json");
+    private void VerifyPolicy(BlobContainerClient evidence, bool createProbe)
+    {
+        if (evidence.GetProperties().Value.HasImmutabilityPolicy != true)
+            throw new InvalidOperationException("An evidence container has no immutability policy.");
+
+        var probe = evidence.GetBlobClient($"_system/retention-check-{minimumRetentionDays}.json");
+        if (createProbe)
+        {
             try
             {
                 probe.Upload(BinaryData.FromString("{}"), new BlobUploadOptions
@@ -64,14 +78,12 @@ internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvide
                 (exception.Status == 412 && exception.ErrorCode == "ConditionNotMet"))
             {
             }
-
-            var properties = probe.GetProperties().Value;
-            var policy = properties.ImmutabilityPolicy;
-            if (policy?.PolicyMode != BlobImmutabilityPolicyMode.Locked || policy.ExpiresOn is not { } expiresOn ||
-                expiresOn - properties.CreatedOn < TimeSpan.FromDays(minimumRetentionDays))
-                throw new InvalidOperationException("Deletion evidence requires a locked Blob immutability policy with the configured retention.");
-            policyVerified = true;
         }
+        var properties = probe.GetProperties().Value;
+        var policy = properties.ImmutabilityPolicy;
+        if (policy?.PolicyMode != BlobImmutabilityPolicyMode.Locked || policy.ExpiresOn is not { } expiresOn ||
+            expiresOn - properties.CreatedOn < TimeSpan.FromDays(minimumRetentionDays))
+            throw new InvalidOperationException("Evidence requires a locked Blob immutability policy with the configured retention.");
     }
 
     /// <inheritdoc />
@@ -79,7 +91,7 @@ internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvide
     {
         EnsureReady();
         var generation = 0L;
-        foreach (var item in container.GetBlobs(BlobTraits.None, BlobStates.None, GenerationPrefix, CancellationToken.None)
+        foreach (var item in control.GetBlobs(BlobTraits.None, BlobStates.None, GenerationPrefix, CancellationToken.None)
                      .OrderBy(item => item.Name, StringComparer.Ordinal))
         {
             var expected = checked(generation + 1);
@@ -101,7 +113,7 @@ internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvide
     public long AdvanceRecoveryGeneration()
     {
         var next = checked(GetRecoveryGeneration() + 1);
-        var blob = container.GetBlobClient(GenerationEventName(next));
+        var blob = control.GetBlobClient(GenerationEventName(next));
         var content = BinaryData.FromObjectAsJson(new RecoveryGenerationEvent(next), JsonOptions);
         try
         {
@@ -176,7 +188,7 @@ internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvide
     {
         EnsureReady();
         var holds = new Dictionary<Guid, DeletionHoldEvidence>();
-        var blobs = container.GetBlobs(BlobTraits.None, BlobStates.None, HoldPrefix, CancellationToken.None)
+        var blobs = control.GetBlobs(BlobTraits.None, BlobStates.None, HoldPrefix, CancellationToken.None)
             .OrderBy(item => HoldEventOrder(item.Name))
             .ThenBy(item => item.Name, StringComparer.Ordinal);
         foreach (var item in blobs)
@@ -321,7 +333,7 @@ internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvide
             throw new InvalidDataException("Legal-hold evidence must be placed before release.");
         }
 
-        var blob = container.GetBlobClient(HoldEventName(entry.HoldId, entry.Phase));
+        var blob = control.GetBlobClient(HoldEventName(entry.HoldId, entry.Phase));
         var content = BinaryData.FromObjectAsJson(entry, JsonOptions);
         try
         {
@@ -343,7 +355,7 @@ internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvide
 
     private HoldEvent ReadHoldEvent(string name)
     {
-        var json = container.GetBlobClient(name).DownloadContent().Value.Content.ToString();
+        var json = control.GetBlobClient(name).DownloadContent().Value.Content.ToString();
         try
         {
             return JsonSerializer.Deserialize<HoldEvent>(json, JsonOptions)
@@ -357,7 +369,7 @@ internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvide
 
     private RecoveryGenerationEvent ReadGenerationEvent(string name)
     {
-        var json = container.GetBlobClient(name).DownloadContent().Value.Content.ToString();
+        var json = control.GetBlobClient(name).DownloadContent().Value.Content.ToString();
         try
         {
             return JsonSerializer.Deserialize<RecoveryGenerationEvent>(json, JsonOptions)

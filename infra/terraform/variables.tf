@@ -85,7 +85,7 @@ variable "image_blob_point_in_time_restore_enabled" {
 }
 
 variable "deletion_evidence_enabled" {
-  description = "Provision a private, locked append-only deletion evidence container when image storage is explicitly enabled."
+  description = "Provision private, locked deletion and operator-controlled evidence containers when image storage is explicitly enabled."
   type        = bool
   default     = false
 

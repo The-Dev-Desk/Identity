@@ -20,13 +20,13 @@ internal static class DevelopmentAccountRecoveryStartup
     /// <param name="cancellationToken">A token for cancelling recovery.</param>
     /// <param name="providerFactory">An optional identity deletion provider factory.</param>
     /// <param name="imageContainer">The image container when image storage is enabled.</param>
-    /// <param name="evidenceContainer">The deletion evidence container when enabled.</param>
+    /// <param name="evidenceContainer">The deletion and control evidence containers when enabled.</param>
     /// <param name="evidenceRetentionDays">The required locked evidence retention period.</param>
     /// <returns>A task representing the asynchronous recovery operation.</returns>
     public static async Task RecoverAsync(HostApplicationBuilder builder, DevelopmentDeletionEnrollment enrollment,
         DevelopmentDeletionRuntime runtime, CancellationToken cancellationToken,
         Func<IIdentityDeletionProvider>? providerFactory = null, BlobContainerClient? imageContainer = null,
-        BlobContainerClient? evidenceContainer = null, int? evidenceRetentionDays = null)
+        DeletionEvidenceContainers? evidenceContainer = null, int? evidenceRetentionDays = null)
     {
         if (!await runtime.HasPendingAccountsAsync(cancellationToken))
             return;

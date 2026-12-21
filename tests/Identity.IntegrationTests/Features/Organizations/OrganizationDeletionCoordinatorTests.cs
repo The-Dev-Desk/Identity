@@ -57,7 +57,9 @@ public sealed class OrganizationDeletionCoordinatorTests(DatabaseFixture fixture
             await azurite.StartAsync();
             var container = new BlobContainerClient(azurite.GetConnectionString(), "deletion-evidence");
             await container.CreateAsync();
-            var journal = new BlobDeletionJournal(container, 365, skipPolicyValidation: true);
+            var control = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control");
+            await control.CreateAsync();
+            var journal = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
             await using var database = await IsolatedDatabase.CreateAsync(fixture);
             var db = database.Context;
             var (organization, _) = await SeedAsync(db);
@@ -217,7 +219,9 @@ public sealed class OrganizationDeletionCoordinatorTests(DatabaseFixture fixture
             await azurite.StartAsync();
             var container = new BlobContainerClient(azurite.GetConnectionString(), "deletion-evidence");
             await container.CreateAsync();
-            var journal = new BlobDeletionJournal(container, 365, skipPolicyValidation: true);
+            var control = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control");
+            await control.CreateAsync();
+            var journal = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
             await using var original = await IsolatedDatabase.CreateAsync(fixture);
             await using var restored = await IsolatedDatabase.CreateAsync(fixture);
             var originalDb = original.Context;

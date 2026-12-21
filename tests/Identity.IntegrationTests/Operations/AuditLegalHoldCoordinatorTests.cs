@@ -27,7 +27,9 @@ public sealed class AuditLegalHoldCoordinatorTests(DatabaseFixture fixture)
             await azurite.StartAsync();
             var container = new BlobContainerClient(azurite.GetConnectionString(), "deletion-evidence");
             await container.CreateAsync();
-            var journal = new BlobDeletionJournal(container, 365, skipPolicyValidation: true);
+            var control = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control");
+            await control.CreateAsync();
+            var journal = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
             var coordinator = new AuditLegalHoldCoordinator(db.Database.GetConnectionString()!, journal);
             var holdId = Guid.NewGuid();
             var userId = Guid.NewGuid();
@@ -161,7 +163,9 @@ public sealed class AuditLegalHoldCoordinatorTests(DatabaseFixture fixture)
             await azurite.StartAsync();
             var container = new BlobContainerClient(azurite.GetConnectionString(), "deletion-evidence");
             await container.CreateAsync();
-            var journal = new BlobDeletionJournal(container, 365, skipPolicyValidation: true);
+            var control = new BlobContainerClient(azurite.GetConnectionString(), "deletion-control");
+            await control.CreateAsync();
+            var journal = new BlobDeletionJournal(new(container, control), 365, skipPolicyValidation: true);
             var holdId = Guid.NewGuid();
             await new AuditLegalHoldCoordinator(db.Database.GetConnectionString()!, journal)
                 .PlaceAsync(holdId, "global", null, "startup verification", CancellationToken.None);

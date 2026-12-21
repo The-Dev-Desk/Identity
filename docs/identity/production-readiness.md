@@ -286,19 +286,21 @@ production deletion disabled; do not describe the Development fence, hold
 replay, or restore-generation commands alone as a coordinated
 deletion-recovery guarantee.
 
-Terraform also has an opt-in private deletion-evidence container with a locked
-append-write policy. It requires explicitly configured retention, image storage,
+Terraform also has opt-in private deletion and control evidence containers with
+locked append-write policies. It requires explicitly configured retention, image storage,
 IAM, worker configuration, and an operator object ID; it may provision storage
-resources when enabled. When enabled, API and worker hosts validate the locked
-policy and configured retention at startup, and the Development deletion
-coordinators use the Blob journal. No infrastructure has been applied.
+resources when enabled. API and worker identities can write deletion evidence
+but can only read hold and recovery-generation evidence. Check for inherited
+roles that grant broader access; scoped Terraform assignments alone cannot
+prove isolation. When enabled, hosts validate both locked policies and the
+configured retention at startup. No infrastructure has been applied.
 
 The one-shot Worker commands `--place-audit-hold`, `--release-audit-hold`, and
 `--reconcile-audit-holds` use the operator's Azure CLI login for Blob and a
 separate `ConnectionStrings:IdentityAuditHoldOperator` SQL identity. Provision
 the operator Entra principal as a member of the database role
-`AuditHoldOperator`; Terraform scopes its Blob Data Contributor role to the
-evidence container using `deletion_evidence_operator_object_id`. In the target
+`AuditHoldOperator`; Terraform scopes its Blob Data Contributor roles to both
+evidence containers using `deletion_evidence_operator_object_id`. In the target
 database, a DBA can provision the contained principal with:
 
 ```sql
@@ -308,10 +310,14 @@ ALTER ROLE AuditHoldOperator ADD MEMBER [operator@tenant.example];
 
 Set `ConnectionStrings__IdentityAuditHoldOperator` to an Entra-authenticated SQL
 connection with verified TLS, and set `DeletionEvidence__Enabled`,
-`DeletionEvidence__ServiceUri`, `DeletionEvidence__ContainerName`, and
+`DeletionEvidence__ServiceUri`, `DeletionEvidence__ContainerName`,
+`DeletionEvidence__ControlContainerName`, and
 `DeletionEvidence__MinimumRetentionDays` in the operator's local environment.
-Use `az login` for the same Entra principal and supply the audit reason
-interactively. For example:
+Use `az login` for the same Entra principal. After provisioning and before
+starting evidence-enabled hosts, initialize and verify both retention policies
+with `dotnet run --project src/Identity.Worker -- --initialize-deletion-evidence`.
+Repeat initialization if the configured minimum changes. Supply the audit
+reason interactively for hold operations. For example:
 
 ```text
 dotnet run --project src/Identity.Worker -- --place-audit-hold HOLD_GUID organization ORGANIZATION_GUID
@@ -353,10 +359,12 @@ runbook for the generation-fence steps.
   budget creates actual and forecast notifications; it is not a spending cap
   and does not include every provider or operational cost.
 - [ ] Before production use, create the protected GitHub environments named
-  `production-migration` and `production-deployment`. Require reviewers,
+  `production-build`, `production-migration`, and `production-deployment`. Require reviewers,
   prevent self-review, and restrict both environments to protected branches
   (with `main` protected). The workflow checks these settings and fails closed
-  if either approval rule is missing.
+  if an approval rule is missing. In `production-build`, configure the public
+  `VITE_AUTH0_DOMAIN`, `VITE_AUTH0_CLIENT_ID`, `VITE_AUTH0_AUDIENCE`, and
+  `VITE_MANAGED_VERIFICATION_ENABLED` variables for production.
 - [ ] Configure the `production-migration` environment with secrets
   `AZURE_MIGRATION_CLIENT_ID`, `AZURE_TENANT_ID`, and
   `AZURE_SUBSCRIPTION_ID`; configure variables
@@ -385,9 +393,10 @@ runbook for the generation-fence steps.
   and ACR promotion rights; the deployment identity needs only the configured
   applications and ACR promotion rights.
 - [ ] Dispatch `Production release` from `main` with the full source commit SHA,
-  four immutable GHCR digest references from successful CI, and `APPLY` only
+  API, worker, and migration GHCR digest references from successful CI, and `APPLY` only
   after migration review and backup confirmation. The workflow verifies a
-  successful CI run and source-commit labels, promotes each image to the
+  successful CI run and source-commit labels, builds and scans the web image
+  using production-build settings, promotes each image to the
   explicitly configured production ACR without changing its digest, runs the
   manual migration job under the first environment approval, then waits for a
   separate deployment-environment approval before updating API, worker, and
