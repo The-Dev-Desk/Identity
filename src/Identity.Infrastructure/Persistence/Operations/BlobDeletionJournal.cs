@@ -8,6 +8,7 @@ namespace Identity.Infrastructure.Persistence.Operations;
 /// <summary>Stores deletion events as immutable, create-only blobs in a protected container.</summary>
 /// <remarks>
 /// Both containers must have locked time-based immutability policies with protected append writes enabled.
+/// The control container must also have an independently managed legal hold.
 /// Callers must also hold the SQL deletion/hold barrier while changing evidence.
 /// </remarks>
 internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvidence
@@ -45,7 +46,11 @@ internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvide
     /// <inheritdoc />
     public void EnsureReady()
     {
-        if (policyVerified || skipPolicyValidation)
+        if (skipPolicyValidation)
+            return;
+
+        VerifyControlLegalHold(control);
+        if (policyVerified)
             return;
 
         lock (readinessLock)
@@ -56,6 +61,12 @@ internal sealed class BlobDeletionJournal : IDeletionJournal, IDeletionHoldEvide
             VerifyPolicy(control, initializeControl);
             policyVerified = true;
         }
+    }
+
+    private static void VerifyControlLegalHold(BlobContainerClient evidence)
+    {
+        if (evidence.GetProperties().Value.HasLegalHold != true)
+            throw new InvalidOperationException("The control evidence container must have an active legal hold.");
     }
 
     private void VerifyPolicy(BlobContainerClient evidence, bool createProbe)
