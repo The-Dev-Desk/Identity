@@ -61,6 +61,14 @@ starting evidence-enabled hosts.
    Record measured recovery time and data-loss window; the documented RTO/RPO remain
    targets until a rehearsal demonstrates them.
 
+If preparation fails, its external generation may already have advanced even
+though SQL was not updated. Do not retry the restore or restart hosts. Stop all
+hosts, account for in-flight external requests, and verify that the operator
+connection targets the intended SQL database and current evidence containers.
+Run `--synchronize-deletion-recovery-generation`, then rerun
+`--prepare-deletion-restore` before proceeding. If synchronization fails, stop
+and investigate; never roll back or replace the external generation history.
+
 Do not perform a restore while application hosts are active. The generation fence
 protects deletion operations, while the maintenance window and stopped revisions
 prevent ordinary application writes from racing the coordinated restore.
