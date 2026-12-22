@@ -1,5 +1,11 @@
 $ErrorActionPreference = 'Stop'
 $workflow = Get-Content -Raw (Join-Path $PSScriptRoot '..\.github\workflows\ci.yml')
+$publicationJob = [regex]::Match($workflow, '(?ms)^  publish-dev-apps:\r?\n(?<body>.*?)(?=^  [a-zA-Z0-9_-]+:|\z)')
+$deploymentJob = [regex]::Match($workflow, '(?ms)^  deploy-dev-worker:\r?\n(?<body>.*?)(?=^  [a-zA-Z0-9_-]+:|\z)')
+if (!$publicationJob.Success -or $publicationJob.Groups['body'].Value -notmatch '(?m)^    environment: development-image-publish\r?$' -or
+    !$deploymentJob.Success -or $deploymentJob.Groups['body'].Value -notmatch '(?m)^    environment: development-worker\r?$') {
+    throw 'Image publication and deployment must use separate protected environments.'
+}
 $match = [regex]::Match($workflow, '(?ms)^      - name: Publish release images\r?\n.*?^        run: \|\r?\n(?<body>(?:^          [^\r\n]*(?:\r?\n|$))+)')
 if (!$match.Success) { throw 'Application publish step was not found.' }
 $publishScript = [regex]::Replace($match.Groups['body'].Value, '(?m)^ {10}', '')

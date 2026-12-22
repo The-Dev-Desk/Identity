@@ -1,5 +1,9 @@
 $ErrorActionPreference = 'Stop'
 $workflow = Get-Content -Raw (Join-Path $PSScriptRoot '..\.github\workflows\ci.yml')
+$publicationJob = [regex]::Match($workflow, '(?ms)^  publish-dev-worker:\r?\n(?<body>.*?)(?=^  [a-zA-Z0-9_-]+:|\z)')
+if (!$publicationJob.Success -or $publicationJob.Groups['body'].Value -notmatch '(?m)^    environment: development-image-publish\r?$') {
+    throw 'Worker image publication must use the protected image-publication environment.'
+}
 $match = [regex]::Match($workflow, '(?ms)^      - name: Publish worker image\r?\n.*?^        run: \|\r?\n(?<body>(?:^          [^\r\n]*(?:\r?\n|$))+)')
 if (!$match.Success) { throw 'Worker publish step was not found.' }
 $publishScript = [regex]::Replace($match.Groups['body'].Value, '(?m)^ {10}', '')

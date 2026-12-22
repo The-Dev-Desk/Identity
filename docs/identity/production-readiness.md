@@ -93,6 +93,105 @@ such as password reset and email MFA; verify those independently.
 | Traffic protection | Sensitive operations enforce an agreed request budget across all API replicas and clients without trusting forged client addresses. Demonstrate the limit using at least two replicas and document behavior when the shared control is unavailable. | Default limits are **per replica**. An opt-in shared SQL limiter has local two-host tests, but requires migration, coordinated configuration, edge protection, load testing, and verification on actual replicas. Verification-email resend has a separate shared SQL budget and does not replace general rate limiting. |
 | Setup and deployment | An IT-capable operator can follow the guides to configure Auth0, SendGrid, Azure, secrets, database roles, images, migration, and rollback without writing application code. A clean deployment can be repeated and its health, delivery, and alerts verified. | The guides and Terraform provide a starting point, not a verified no-code handoff. Terraform has only mock-provider validation; roles, secret values, networking, and other prerequisites are separately provisioned. CI deploys development workloads; a separately gated production release workflow now exists, but protected environments, runner networking, OIDC, target values, and live deployment still require authorized setup and acceptance. |
 
+Development image publication and deployment use separate GitHub
+environments, `development-image-publish` and `development-worker`. Configure
+both with required reviewers, disabled administrator bypass, and a main-only
+branch policy before enabling the workflow. Set the development SPA build
+variables on `development-image-publish`; deployment credentials and migration
+baseline remain on `development-worker`. Worker and application image jobs
+share the publication environment; its approval does not approve the later
+deployment job.
+
+The `Review development Terraform plan` workflow is plan-only. It requires the
+protected `development-terraform-plan` environment, with required approval,
+administrator bypass disabled, and only `main` allowed. It checks out the
+selected current-main source, runs its Terraform validation and mock tests,
+and stores the binary plan, readable plan, and binding metadata in restricted
+Azure Blob storage. It never uploads plans or diagnostics as public Actions
+artifacts. The separate `Apply reviewed development Terraform plan` workflow
+uses `development-terraform-apply` and requires approval. It checks the
+reviewed plan and metadata hashes, source and workflow commits, backend, inputs,
+provider lock, and plan age, and rejects protected foundation deletion. Plan
+and apply jobs are serialized across all three roots.
+
+Independent review is the default. For a temporary development-only exception,
+allow self-review in each environment's protection settings and set its
+`ALLOW_DEVELOPMENT_SELF_REVIEW` variable to `true`. A configured reviewer must
+still manually approve each protected job; administrator bypass stays disabled.
+Remove the variable and restore self-review prevention when an independent
+reviewer is available.
+
+Configure the plan environment with scoped OIDC credentials as secrets
+`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and `AZURE_SUBSCRIPTION_ID`; restricted
+state backend settings `STATE_ACCOUNT`, `STATE_CONTAINER`, and the distinct
+`ACCOUNTS_STATE_KEY`, `IDENTITY_STATE_KEY`, and `BILLING_STATE_KEY`; and private
+plan storage settings `PLAN_ACCOUNT` and `PLAN_CONTAINER`. Use separate state
+keys, Entra data-plane access, state locking, and appropriately restricted
+storage containers. The plan identity needs state-locking access and write
+access to the private plan container; it must not have Azure resource-write
+permissions. Configure a separate, narrowly scoped apply identity with read
+access to the plan container, state-locking access, and only the Azure resource
+permissions required by the reviewed changes. Its `DIAGNOSTIC_ACCOUNT` and
+`DIAGNOSTIC_CONTAINER` must identify separate restricted writable storage.
+
+Provide `ACCOUNTS_TFVARS`, `IDENTITY_TFVARS`, and `BILLING_TFVARS` as private
+JSON objects, and `ACCOUNTS_IMPORTS`, `IDENTITY_IMPORTS`, and `BILLING_IMPORTS`
+as JSON arrays of objects with `address` and `id` fields. Use `[]` when no
+additional imports are needed. Inputs must use versioned secret references,
+not credential values. Database adoption already declared in Terraform must
+not be duplicated in the import array. Review state ownership and every
+import before planning; a saved plan is sensitive even when inputs contain
+only references.
+
+The private Platform repository requires a narrowly scoped GitHub App with
+read-only Contents and Actions access. Configure its credentials and source as environment
+secrets `PLATFORM_READER_APP_ID`, `PLATFORM_READER_PRIVATE_KEY`,
+`PLATFORM_SOURCE_OWNER`, and `PLATFORM_SOURCE_NAME`. Set
+`ACCOUNTS_SOURCE_COMMIT`, `BILLING_SOURCE_REPOSITORY`, and
+`BILLING_SOURCE_COMMIT` to the exact source repositories and current-main
+commits. The Identity source is the workflow's own current-main commit. Refresh
+these settings when source changes and never place private configuration,
+source identifiers, or plan contents in public logs or repository files.
+The apply environment needs the same source, state, plan, variable, import,
+and GitHub App settings, but its own Azure identity credentials.
+
+Both environments also require private `LEGACY_ENVIRONMENT_ID` and
+`EXPECTED_ENVIRONMENT_ID` settings. They must match the reviewed metadata and
+the selected Terraform inputs. Apply verifies that the old environment is
+absent; Identity and Billing additionally require the replacement to exist.
+These checks do not delete the old environment or restore its custom domain.
+Review the exact plan and metadata in private storage, and supply their hashes
+and the plan run ID when dispatching apply. Plans expire after 24 hours.
+
+Before any cutover, review real-state plans, ownership, imports, and costs;
+approve the exact apply; arrange the web custom-domain and
+certificate restoration; and use a separately reviewed, protected process to
+remove the old environment before creating the replacement. A failed apply
+can have made partial changes: inspect the restricted diagnostic and actual
+state before replanning. Successful mocked tests do not prove deployment,
+connectivity, or the Billing lifecycle.
+
+For a development web custom-domain cutover, first confirm access to the
+authoritative DNS provider and record the current DNS and certificate settings
+in a private operations record. Do not remove the old environment until DNS
+access, the exact teardown plan, and a recovery path have been reviewed.
+
+After the replacement web app is healthy, use its Azure portal **Custom
+domains** pane to obtain its generated hostname and domain-verification value.
+For a subdomain, update the authoritative CNAME to point directly to that
+generated hostname and set the corresponding `asuid` TXT record to the new
+verification value. Follow Azure's instructions for apex domains instead.
+Check DNS propagation and any CAA policy; keep the web app running, add the
+domain with a managed certificate, and verify both the secured status and HTTPS
+from an external client. DNS values and environment identifiers belong in
+private operations records, not this repository or public workflow logs.
+
+This manual binding is not managed by the current Terraform roots. Review a
+subsequent real Terraform plan and verify that routine application updates
+preserve the domain and certificate before relying on this procedure. See
+[Azure's managed-certificate requirements](https://learn.microsoft.com/azure/container-apps/custom-domains-managed-certificates)
+for issuance, renewal, and DNS details.
+
 ### Local work versus environment-specific release gates
 
 1. **Local, without new paid infrastructure:** maintain the criteria above;
