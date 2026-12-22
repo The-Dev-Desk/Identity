@@ -129,9 +129,16 @@ Configure the plan environment with scoped OIDC credentials as secrets
 `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and `AZURE_SUBSCRIPTION_ID`; restricted
 state backend settings `STATE_ACCOUNT`, `STATE_CONTAINER`, and the distinct
 `ACCOUNTS_STATE_KEY`, `IDENTITY_STATE_KEY`, and `BILLING_STATE_KEY`; and private
-plan storage settings `PLAN_ACCOUNT` and `PLAN_CONTAINER`. Use separate state
-keys, Entra data-plane access, state locking, and appropriately restricted
-storage containers. The plan identity needs state-locking access and write
+plan storage settings `PLAN_ACCOUNT` and `PLAN_CONTAINER`. Configure each
+federated credential for its exact protected-environment subject. GitHub may
+include immutable owner and repository IDs in that subject; use the actual
+subject format configured for your repository rather than assuming a
+name-only subject. See
+[Microsoft's immutable subject guidance](https://learn.microsoft.com/en-us/entra/workload-id/workload-identities-github-immutable-subjects).
+
+Use separate state keys, Entra data-plane access, state locking, and
+appropriately restricted storage containers. The plan identity needs
+state-locking access and write
 access to the private plan container; it must not have Azure resource-write
 permissions. Configure a separate, narrowly scoped apply identity with read
 access to the plan container, state-locking access, and only the Azure resource
