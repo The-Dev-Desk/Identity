@@ -118,6 +118,26 @@ roots. GitHub's queue is bounded at 100 pending jobs. The pinned actionlint
 release does not yet recognize `queue`, so CI narrowly ignores that syntax
 diagnostic while tests verify the intended group and queue settings.
 
+For an approved no-overlap development cutover, the separately dispatched
+`Remove reviewed legacy development environment` workflow uses the same apply
+environment and deployment queue. Confirm DNS provider access, downtime,
+recovery, and foundation preservation before dispatch. Store a privately
+reviewed `LEGACY_INVENTORY` JSON object with `environmentId` and arrays `apps`,
+`jobs`, and `certificates` containing the exact resource IDs. Supply the
+SHA-256 of those exact UTF-8 bytes when dispatching, and manually approve the
+protected job. Never place inventory or private identifiers in public logs.
+Before setting `INVENTORY_ACCESS_CONFIRMED` to `true`, verify that the apply
+identity can enumerate **all** Container Apps and jobs across the subscription:
+Azure can silently omit resources outside its permissions. Grant only the
+necessary read permissions and verify their scope. The workflow compares the
+live inventory, managed certificates, and visible environment child resources
+with the reviewed inventory, refuses an existing replacement, and writes
+preflight and result diagnostics only to
+private storage. It removes only the reviewed apps, jobs, certificates, and
+old environment; SQL, Key Vault, and managed identities are not targeted.
+If it fails after deletion begins, re-inventory and review the remainder before
+retrying. The Azure-managed network resources are cleaned up by Azure.
+
 Independent review is the default. For a temporary development-only exception,
 allow self-review in each environment's protection settings and set its
 `ALLOW_DEVELOPMENT_SELF_REVIEW` variable to `true`. A configured reviewer must
