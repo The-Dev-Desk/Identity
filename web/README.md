@@ -453,7 +453,12 @@ image when these values change. Set the optional
 managed verification flow is also configured and enabled. Set `API_UPSTREAM` to the
 internal API's hostname, with a port if needed and no scheme; the server proxies
 `/v1/` over HTTPS with certificate and hostname validation. It trusts the system
-CA bundle by default. For a private development CA, mount its public certificate
+CA bundle by default. The protected development deployment can optionally set
+the `WEB_API_UPSTREAM` environment secret to update this value; leaving it unset
+preserves the existing value. It verifies the requested configuration and
+revision health but does not verify end-to-end connectivity. Only change it after
+reviewing network access, DNS, and the upstream certificate. For a private
+development CA, mount its public certificate
 and set `API_UPSTREAM_CA_FILE` to that file; never disable verification or mount
 the API's private key in the web container. Coordinate certificate rotation so
 the trusted bundle includes both old and new certificates during the change.
