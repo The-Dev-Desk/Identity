@@ -18,12 +18,16 @@ function show(request: (path: string, options?: Parameters<ApiRequest>[1]) => Pr
 }
 
 const notFound = () => { throw new ApiError(404, undefined, 'Not found') }
+const proposal = (operationId: string) => ({
+  operationId, sessionRecorded: false,
+  items: [{ organizationId: '00000000-0000-4000-8000-000000000002', moduleCode: 'module-a', seats: 2 }],
+})
 
 it('retains the exact initial attempt after an uncertain response and retries it after remount', async () => {
   const calls: Parameters<ApiRequest>[1][] = []
   let recorded = false
   const request = vi.fn(async (path: string, options?: Parameters<ApiRequest>[1]) => {
-    if (path.endsWith('/proposal')) return recorded ? { operationId: calls[0]?.idempotencyKey, sessionRecorded: false } : notFound()
+    if (path.endsWith('/proposal')) return recorded ? proposal(calls[0]?.idempotencyKey ?? '') : notFound()
     if (path.endsWith('/modules')) return { moduleCodes: ['module-a'], nextCursor: null }
     calls.push(options)
     if (calls.length === 1) { recorded = true; throw new Error('Connection interrupted') }
@@ -48,12 +52,102 @@ it('retains the exact initial attempt after an uncertain response and retries it
   expect(JSON.stringify(sessionStorage)).not.toContain('checkout.stripe.com')
 })
 
-it('does not start a purchase when a recorded attempt cannot be recovered', async () => {
-  const request = vi.fn(async () => ({ operationId: '00000000-0000-4000-8000-000000000001', sessionRecorded: false }))
+it('requires review and resumes the recorded proposal without creating a new operation', async () => {
+  const operation = '00000000-0000-4000-8000-000000000001'
+  const request = vi.fn(async (path: string) => path.endsWith('/proposal')
+    ? proposal(operation) : { reference: 'cs_test_abc', url: 'https://checkout.stripe.com/c/pay/cs_test_abc' })
   show(request)
-  expect(await screen.findByText(/this tab cannot safely resume it/)).toBeTruthy()
+  expect(await screen.findByText(/module-a, 2 seats/)).toBeTruthy()
+  const resume = screen.getByRole('button', { name: 'Resume recorded Checkout' })
+  expect(resume.hasAttribute('disabled')).toBe(true)
   expect(screen.queryByRole('button', { name: 'Create Checkout link' })).toBeNull()
-  expect(request).toHaveBeenCalledOnce()
+  fireEvent.click(screen.getByRole('checkbox'))
+  fireEvent.click(resume)
+  expect(await screen.findByRole('link', { name: 'Open secure Stripe Checkout' })).toBeTruthy()
+  expect(request).toHaveBeenLastCalledWith(`/billing-accounts/account/checkout/operations/${operation}/resume`, { method: 'POST' })
+  expect(request.mock.calls.filter(([path]) => path.endsWith('/checkout'))).toHaveLength(0)
+})
+
+it('refuses recovery when the proposal changes after review', async () => {
+  let checks = 0
+  const request = vi.fn(async () => proposal(++checks === 1
+    ? '00000000-0000-4000-8000-000000000001' : '00000000-0000-4000-8000-000000000003'))
+  show(request)
+  await screen.findByText(/module-a, 2 seats/)
+  fireEvent.click(screen.getByRole('checkbox'))
+  fireEvent.click(screen.getByRole('button', { name: 'Resume recorded Checkout' }))
+  expect(await screen.findByText(/recorded proposal changed or is unavailable/)).toBeTruthy()
+  expect(request).toHaveBeenCalledTimes(2)
+  expect(screen.queryByRole('link', { name: 'Open secure Stripe Checkout' })).toBeNull()
+})
+
+it('refuses recovery when the recorded purchases change under the same operation', async () => {
+  let checks = 0
+  const request = vi.fn(async () => {
+    const result = proposal('00000000-0000-4000-8000-000000000001')
+    if (++checks > 1) result.items[0].seats = 3
+    return result
+  })
+  show(request)
+  await screen.findByText(/module-a, 2 seats/)
+  fireEvent.click(screen.getByRole('checkbox'))
+  fireEvent.click(screen.getByRole('button', { name: 'Resume recorded Checkout' }))
+  expect(await screen.findByText(/recorded proposal changed or is unavailable/)).toBeTruthy()
+  expect(request).toHaveBeenCalledTimes(2)
+})
+
+it('requires a new review if the provider session becomes recorded', async () => {
+  let checks = 0
+  const request = vi.fn(async () => ({ ...proposal('00000000-0000-4000-8000-000000000001'), sessionRecorded: ++checks > 1 }))
+  show(request)
+  await screen.findByText(/module-a, 2 seats/)
+  fireEvent.click(screen.getByRole('checkbox'))
+  fireEvent.click(screen.getByRole('button', { name: 'Resume recorded Checkout' }))
+  expect(await screen.findByText(/recorded proposal changed or is unavailable/)).toBeTruthy()
+  expect(request).toHaveBeenCalledTimes(2)
+})
+
+it('does not offer an untrusted destination returned by recovery', async () => {
+  show(async (path) => path.endsWith('/proposal')
+    ? proposal('00000000-0000-4000-8000-000000000001')
+    : { reference: 'cs_test_abc', url: 'https://checkout.stripe.com.example.test/c/pay' })
+  await screen.findByText(/module-a, 2 seats/)
+  fireEvent.click(screen.getByRole('checkbox'))
+  fireEvent.click(screen.getByRole('button', { name: 'Resume recorded Checkout' }))
+  expect(await screen.findByText(/Invalid Checkout destination/)).toBeTruthy()
+  expect(screen.queryByRole('link', { name: 'Open secure Stripe Checkout' })).toBeNull()
+})
+
+it('requires another review after a rejected resume', async () => {
+  const request = vi.fn(async (path: string) => path.endsWith('/proposal')
+    ? proposal('00000000-0000-4000-8000-000000000001') : notFound())
+  show(request)
+  await screen.findByText(/module-a, 2 seats/)
+  fireEvent.click(screen.getByRole('checkbox'))
+  fireEvent.click(screen.getByRole('button', { name: 'Resume recorded Checkout' }))
+  expect(await screen.findByText(/Recovery failed or its outcome is uncertain/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh proposal' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Resume recorded Checkout' }).hasAttribute('disabled')).toBe(true))
+})
+
+it('blocks a new purchase after an uncertain recovery even if its proposal later disappears', async () => {
+  let missing = false
+  const request = vi.fn(async (path: string) => {
+    if (path.endsWith('/proposal')) return missing ? notFound() : proposal('00000000-0000-4000-8000-000000000001')
+    if (path.endsWith('/resume')) throw new Error('Connection interrupted')
+    throw new Error('Unexpected request')
+  })
+  const rendered = show(request)
+  await screen.findByText(/module-a, 2 seats/)
+  fireEvent.click(screen.getByRole('checkbox'))
+  fireEvent.click(screen.getByRole('button', { name: 'Resume recorded Checkout' }))
+  expect(await screen.findByText(/Recovery failed or its outcome is uncertain/)).toBeTruthy()
+  rendered.unmount()
+  missing = true
+  show(request)
+  expect(await screen.findByText(/previous recovery attempt cannot be matched/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Create Checkout link' })).toBeNull()
+  expect(request.mock.calls.filter(([path]) => path.endsWith('/modules'))).toHaveLength(0)
 })
 
 it('blocks invalid saved recovery data and does not request the catalog or create a session', async () => {
@@ -61,6 +155,15 @@ it('blocks invalid saved recovery data and does not request the catalog or creat
   const request = vi.fn(async () => notFound())
   show(request)
   expect(await screen.findByText(/recovery storage is unavailable or invalid/)).toBeTruthy()
+  await waitFor(() => expect(request).toHaveBeenCalledOnce())
+  expect(screen.queryByRole('button', { name: 'Create Checkout link' })).toBeNull()
+})
+
+it('blocks a new purchase if a recovery marker is malformed', async () => {
+  sessionStorage.setItem('billing-checkout-recovery:["user","account"]', '')
+  const request = vi.fn(async () => notFound())
+  show(request)
+  expect(await screen.findByText(/previous recovery attempt cannot be matched/)).toBeTruthy()
   await waitFor(() => expect(request).toHaveBeenCalledOnce())
   expect(screen.queryByRole('button', { name: 'Create Checkout link' })).toBeNull()
 })
@@ -84,7 +187,7 @@ it('rechecks the proposal immediately before submission and blocks a different r
   const request = vi.fn(async (path: string) => {
     if (path.endsWith('/proposal')) {
       checks++
-      return checks === 1 ? notFound() : { operationId: '00000000-0000-4000-8000-000000000001', sessionRecorded: false }
+      return checks === 1 ? notFound() : proposal('00000000-0000-4000-8000-000000000001')
     }
     if (path.endsWith('/modules')) return { moduleCodes: ['module-a'], nextCursor: null }
     throw new Error('Unexpected Checkout request')
