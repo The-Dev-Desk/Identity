@@ -54,11 +54,16 @@ export function validateInventory(env) {
 export function verifyInventory(inventory, apps, jobs, certificates, resources) {
   const legacy = inventory.environmentId.toLowerCase();
   const selected = (items) => {
-    if (!Array.isArray(items) || items.some((item) => typeof item?.id !== 'string' ||
-        typeof item.environmentId !== 'string')) {
-      throw new Error('Subscription-wide workload inventory could not be verified.');
-    }
-    return items.filter((item) => item.environmentId.toLowerCase() === legacy).map((item) => item.id);
+    if (!Array.isArray(items)) throw new Error('Subscription-wide workload inventory could not be verified.');
+    return items.filter((item) => {
+      const environments = [item?.environmentId, item?.managedEnvironmentId]
+        .filter((id) => typeof id === 'string' && id.length > 0);
+      if (typeof item?.id !== 'string' || environments.length === 0 ||
+          environments.some((id) => id.toLowerCase() !== environments[0].toLowerCase())) {
+        throw new Error('Subscription-wide workload inventory could not be verified.');
+      }
+      return environments[0].toLowerCase() === legacy;
+    }).map((item) => item.id);
   };
   const equal = (expected, actual) => {
     const normalize = (items) => items.map((item) => item.toLowerCase()).sort();
@@ -114,8 +119,8 @@ export async function runTeardown(env = process.env, runner = spawnSync, status 
     const list = (args) => JSON.parse(az([...args, '--output', 'json']));
     const match = /^\/subscriptions\/[^/]+\/resourceGroups\/([^/]+)\/providers\/Microsoft\.App\/managedEnvironments\/([^/]+)$/i.exec(env.LEGACY_ENVIRONMENT_ID);
     const checkInventory = () => verifyInventory(inventory,
-      list(['containerapp', 'list', '--query', '[].{id:id,environmentId:properties.environmentId}']),
-      list(['containerapp', 'job', 'list', '--query', '[].{id:id,environmentId:properties.environmentId}']),
+      list(['containerapp', 'list', '--query', '[].{id:id,environmentId:properties.environmentId,managedEnvironmentId:properties.managedEnvironmentId}']),
+      list(['containerapp', 'job', 'list', '--query', '[].{id:id,environmentId:properties.environmentId,managedEnvironmentId:properties.managedEnvironmentId}']),
       list(['containerapp', 'env', 'certificate', 'list', '--resource-group', match[1], '--name', match[2], '--query', '[].{id:id}']),
       list(['resource', 'list', '--resource-group', match[1], '--query', '[].{id:id}']));
     checkInventory();

@@ -133,8 +133,10 @@ test('requires a bound inventory, DNS recovery, subscription inventory access, a
 test('requires an exact live inventory and rejects unknown or malformed workloads', () => {
   const [apps, jobs, certificates, resources] = liveInventory();
   verifyInventory(inventory, apps, jobs, certificates, resources);
+  verifyInventory(inventory, apps.map(({ id }) => ({ id, managedEnvironmentId: legacy })), jobs, certificates, resources);
   assert.throws(() => verifyInventory(inventory, [...apps, { id: `${root}/containerApps/extra`, environmentId: legacy }], jobs, certificates, resources));
   assert.throws(() => verifyInventory(inventory, apps, [{ id: inventory.jobs[0] }], certificates, resources));
+  assert.throws(() => verifyInventory(inventory, [{ ...apps[0], managedEnvironmentId: replacement }, apps[1]], jobs, certificates, resources));
   assert.throws(() => verifyInventory(inventory, apps, jobs, [], resources));
   assert.throws(() => verifyInventory(inventory, apps, jobs, certificates, [...resources, { id: `${legacy}/storages/unreviewed` }]));
 });
