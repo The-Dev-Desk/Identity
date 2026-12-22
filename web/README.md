@@ -85,9 +85,15 @@ API is configured.
    certificate paths and serves HTTPS on the same port.
 
 Vite proxies `/v1` to the HTTPS API, so the browser uses the same local origin.
+The shared platform AppHost can also start the web app and supplies its API
+proxy endpoints; see the [AppHost guide](https://the-dev-desk.github.io/platform/apphost/).
 The proxy verifies the API certificate; if Node does not use the Windows trust
 store, set `NODE_USE_SYSTEM_CA=1` in the shell before starting Vite. Do not
-disable certificate verification. The local HTTPS address is for loopback
+disable certificate verification. If Node still rejects the local API
+certificate, set `LOCAL_API_CA_PATH` to a PEM file containing the certificate
+or CA trusted for both APIs (for the .NET development certificate exported
+above, use `$certDir\localhost.pem`). This explicitly selects the trusted
+certificates for the API proxies. The local HTTPS address is for loopback
 development only. Deployments need HTTPS, an SPA fallback for deep links, and
 a same-origin `/v1` reverse proxy; the Vite development proxy is not a
 production server.
