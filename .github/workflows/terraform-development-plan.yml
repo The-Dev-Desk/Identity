@@ -35,24 +35,8 @@ jobs:
       SOURCE_REPOSITORY: ${{ inputs.component == 'accounts' && format('{0}/{1}', secrets.PLATFORM_SOURCE_OWNER, secrets.PLATFORM_SOURCE_NAME) || inputs.component == 'billing' && secrets.BILLING_SOURCE_REPOSITORY || github.repository }}
       SOURCE_COMMIT: ${{ inputs.component == 'accounts' && secrets.ACCOUNTS_SOURCE_COMMIT || inputs.component == 'billing' && secrets.BILLING_SOURCE_COMMIT || github.sha }}
       WORKFLOW_COMMIT: ${{ github.sha }}
-      WORKFLOW_TOKEN: ${{ github.token }}
-      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-      ARM_USE_OIDC: "true"
-      ARM_USE_AZUREAD: "true"
-      ARM_SKIP_PROVIDER_REGISTRATION: "true"
       TF_IN_AUTOMATION: "true"
       TF_INPUT: "false"
-      STATE_ACCOUNT: ${{ secrets.STATE_ACCOUNT }}
-      STATE_CONTAINER: ${{ secrets.STATE_CONTAINER }}
-      STATE_KEY: ${{ inputs.component == 'accounts' && secrets.ACCOUNTS_STATE_KEY || inputs.component == 'billing' && secrets.BILLING_STATE_KEY || secrets.IDENTITY_STATE_KEY }}
-      PLAN_ACCOUNT: ${{ secrets.PLAN_ACCOUNT }}
-      PLAN_CONTAINER: ${{ secrets.PLAN_CONTAINER }}
-      PRIVATE_TFVARS: ${{ inputs.component == 'accounts' && secrets.ACCOUNTS_TFVARS || inputs.component == 'billing' && secrets.BILLING_TFVARS || secrets.IDENTITY_TFVARS }}
-      PRIVATE_IMPORTS: ${{ inputs.component == 'accounts' && secrets.ACCOUNTS_IMPORTS || inputs.component == 'billing' && secrets.BILLING_IMPORTS || secrets.IDENTITY_IMPORTS }}
-      LEGACY_ENVIRONMENT_ID: ${{ secrets.LEGACY_ENVIRONMENT_ID }}
-      EXPECTED_ENVIRONMENT_ID: ${{ secrets.EXPECTED_ENVIRONMENT_ID }}
     steps:
       - name: Checkout plan workflow
         uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
@@ -91,4 +75,20 @@ jobs:
       - name: Create restricted plan
         env:
           GH_TOKEN: ${{ inputs.component == 'accounts' && steps.platform-token.outputs.token || github.token }}
+          WORKFLOW_TOKEN: ${{ github.token }}
+          ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          ARM_USE_OIDC: "true"
+          ARM_USE_AZUREAD: "true"
+          ARM_SKIP_PROVIDER_REGISTRATION: "true"
+          STATE_ACCOUNT: ${{ secrets.STATE_ACCOUNT }}
+          STATE_CONTAINER: ${{ secrets.STATE_CONTAINER }}
+          STATE_KEY: ${{ inputs.component == 'accounts' && secrets.ACCOUNTS_STATE_KEY || inputs.component == 'billing' && secrets.BILLING_STATE_KEY || secrets.IDENTITY_STATE_KEY }}
+          PLAN_ACCOUNT: ${{ secrets.PLAN_ACCOUNT }}
+          PLAN_CONTAINER: ${{ secrets.PLAN_CONTAINER }}
+          PRIVATE_TFVARS: ${{ inputs.component == 'accounts' && secrets.ACCOUNTS_TFVARS || inputs.component == 'billing' && secrets.BILLING_TFVARS || secrets.IDENTITY_TFVARS }}
+          PRIVATE_IMPORTS: ${{ inputs.component == 'accounts' && secrets.ACCOUNTS_IMPORTS || inputs.component == 'billing' && secrets.BILLING_IMPORTS || secrets.IDENTITY_IMPORTS }}
+          LEGACY_ENVIRONMENT_ID: ${{ secrets.LEGACY_ENVIRONMENT_ID }}
+          EXPECTED_ENVIRONMENT_ID: ${{ secrets.EXPECTED_ENVIRONMENT_ID }}
         run: node infra/development-terraform-plan.mjs

@@ -193,6 +193,20 @@ test('passes the environment opt-in through to protection checks', () => {
   }
 });
 
+test('exposes private Terraform inputs only to the plan or apply step', () => {
+  for (const name of ['plan', 'apply']) {
+    const workflow = readFileSync(new URL(`../.github/workflows/terraform-development-${name}.yml`, import.meta.url), 'utf8');
+    const [job, steps] = workflow.split(/^    steps:\r?$/m);
+    assert.ok(steps, `${name} workflow must have steps`);
+    const step = steps.split(name === 'plan' ? '      - name: Create restricted plan' : '      - name: Apply exact reviewed plan')[1];
+    assert.ok(step, `${name} workflow must have its Terraform step`);
+    for (const variable of ['WORKFLOW_TOKEN', 'ARM_CLIENT_ID', 'ARM_TENANT_ID', 'ARM_SUBSCRIPTION_ID', 'STATE_ACCOUNT', 'PLAN_ACCOUNT', 'PRIVATE_TFVARS', 'PRIVATE_IMPORTS', 'LEGACY_ENVIRONMENT_ID', 'EXPECTED_ENVIRONMENT_ID']) {
+      assert.doesNotMatch(job, new RegExp(`^      ${variable}:`, 'm'));
+      assert.match(step, new RegExp(`^          ${variable}:`, 'm'));
+    }
+  }
+});
+
 test('uploads only restricted plan files and cleans temporary inputs', () => {
   const f = fixture();
   const uploads = new Map();
