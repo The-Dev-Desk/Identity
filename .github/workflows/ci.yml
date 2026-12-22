@@ -112,7 +112,7 @@ jobs:
         shell: pwsh
         run: ./infra/production-release.test.ps1
       - name: Lint GitHub Actions workflows
-        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -ignore 'unexpected key "queue" for "concurrency" section'
       - name: Restore
         run: dotnet restore Identity.sln
       - name: Restore migration tooling
@@ -342,6 +342,7 @@ jobs:
     concurrency:
       group: development-deployment
       cancel-in-progress: false
+      queue: max
     permissions:
       contents: read
       id-token: write

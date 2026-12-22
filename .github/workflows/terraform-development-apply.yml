@@ -28,6 +28,7 @@ permissions:
 concurrency:
   group: development-terraform
   cancel-in-progress: false
+  queue: max
 
 jobs:
   apply:
@@ -37,6 +38,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: development-terraform-apply
+    concurrency:
+      group: development-deployment
+      cancel-in-progress: false
+      queue: max
     permissions:
       actions: read
       contents: read
@@ -47,8 +52,8 @@ jobs:
       APPROVED_PLAN_RUN: ${{ inputs.plan_run }}
       APPROVED_PLAN_SHA256: ${{ inputs.plan_sha256 }}
       APPROVED_METADATA_SHA256: ${{ inputs.metadata_sha256 }}
-      SOURCE_REPOSITORY: ${{ inputs.component == 'accounts' && format('{0}/{1}', secrets.PLATFORM_SOURCE_OWNER, secrets.PLATFORM_SOURCE_NAME) || inputs.component == 'billing' && secrets.BILLING_SOURCE_REPOSITORY || github.repository }}
-      SOURCE_COMMIT: ${{ inputs.component == 'accounts' && secrets.ACCOUNTS_SOURCE_COMMIT || inputs.component == 'billing' && secrets.BILLING_SOURCE_COMMIT || github.sha }}
+      SOURCE_REPOSITORY: ${{ inputs.component == 'accounts' && format('{0}/{1}', secrets.PLATFORM_SOURCE_OWNER, secrets.PLATFORM_SOURCE_NAME) || inputs.component == 'billing' && secrets.BILLING_SOURCE_REPOSITORY || inputs.component == 'identity' && github.repository || '' }}
+      SOURCE_COMMIT: ${{ inputs.component == 'accounts' && secrets.ACCOUNTS_SOURCE_COMMIT || inputs.component == 'billing' && secrets.BILLING_SOURCE_COMMIT || inputs.component == 'identity' && github.sha || '' }}
       WORKFLOW_COMMIT: ${{ github.sha }}
       TF_IN_AUTOMATION: "true"
       TF_INPUT: "false"
@@ -99,13 +104,13 @@ jobs:
           ARM_SKIP_PROVIDER_REGISTRATION: "true"
           STATE_ACCOUNT: ${{ secrets.STATE_ACCOUNT }}
           STATE_CONTAINER: ${{ secrets.STATE_CONTAINER }}
-          STATE_KEY: ${{ inputs.component == 'accounts' && secrets.ACCOUNTS_STATE_KEY || inputs.component == 'billing' && secrets.BILLING_STATE_KEY || secrets.IDENTITY_STATE_KEY }}
+          STATE_KEY: ${{ inputs.component == 'accounts' && secrets.ACCOUNTS_STATE_KEY || inputs.component == 'billing' && secrets.BILLING_STATE_KEY || inputs.component == 'identity' && secrets.IDENTITY_STATE_KEY || '' }}
           PLAN_ACCOUNT: ${{ secrets.PLAN_ACCOUNT }}
           PLAN_CONTAINER: ${{ secrets.PLAN_CONTAINER }}
           DIAGNOSTIC_ACCOUNT: ${{ secrets.DIAGNOSTIC_ACCOUNT }}
           DIAGNOSTIC_CONTAINER: ${{ secrets.DIAGNOSTIC_CONTAINER }}
-          PRIVATE_TFVARS: ${{ inputs.component == 'accounts' && secrets.ACCOUNTS_TFVARS || inputs.component == 'billing' && secrets.BILLING_TFVARS || secrets.IDENTITY_TFVARS }}
-          PRIVATE_IMPORTS: ${{ inputs.component == 'accounts' && secrets.ACCOUNTS_IMPORTS || inputs.component == 'billing' && secrets.BILLING_IMPORTS || secrets.IDENTITY_IMPORTS }}
+          PRIVATE_TFVARS: ${{ inputs.component == 'accounts' && secrets.ACCOUNTS_TFVARS || inputs.component == 'billing' && secrets.BILLING_TFVARS || inputs.component == 'identity' && secrets.IDENTITY_TFVARS || '' }}
+          PRIVATE_IMPORTS: ${{ inputs.component == 'accounts' && secrets.ACCOUNTS_IMPORTS || inputs.component == 'billing' && secrets.BILLING_IMPORTS || inputs.component == 'identity' && secrets.IDENTITY_IMPORTS || '' }}
           LEGACY_ENVIRONMENT_ID: ${{ secrets.LEGACY_ENVIRONMENT_ID }}
           EXPECTED_ENVIRONMENT_ID: ${{ secrets.EXPECTED_ENVIRONMENT_ID }}
         run: node infra/development-terraform-apply.mjs

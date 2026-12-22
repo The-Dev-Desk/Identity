@@ -111,8 +111,12 @@ Azure Blob storage. It never uploads plans or diagnostics as public Actions
 artifacts. The separate `Apply reviewed development Terraform plan` workflow
 uses `development-terraform-apply` and requires approval. It checks the
 reviewed plan and metadata hashes, source and workflow commits, backend, inputs,
-provider lock, and plan age, and rejects protected foundation deletion. Plan
-and apply jobs are serialized across all three roots.
+provider lock, and plan age, and rejects protected foundation deletion. Plan,
+apply, development image deployment, and migration jobs share a queued
+concurrency group; the Terraform workflows also serialize across all three
+roots. GitHub's queue is bounded at 100 pending jobs. The pinned actionlint
+release does not yet recognize `queue`, so CI narrowly ignores that syntax
+diagnostic while tests verify the intended group and queue settings.
 
 Independent review is the default. For a temporary development-only exception,
 allow self-review in each environment's protection settings and set its

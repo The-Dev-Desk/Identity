@@ -207,6 +207,34 @@ test('exposes private Terraform inputs only to the plan or apply step', () => {
   }
 });
 
+test('does not fall back to another component when private settings are missing', () => {
+  for (const name of ['plan', 'apply']) {
+    const workflow = readFileSync(new URL(`../.github/workflows/terraform-development-${name}.yml`, import.meta.url), 'utf8');
+    for (const [variable, suffix] of [['STATE_KEY', 'STATE_KEY'], ['PRIVATE_TFVARS', 'TFVARS'], ['PRIVATE_IMPORTS', 'IMPORTS']]) {
+      const line = workflow.split(/\r?\n/).find((value) => value.trimStart().startsWith(`${variable}:`));
+      assert.ok(line, `${name} workflow must provide ${variable}`);
+      for (const [component, prefix] of [['accounts', 'ACCOUNTS'], ['billing', 'BILLING'], ['identity', 'IDENTITY']]) {
+        assert.ok(line.includes(`inputs.component == '${component}' && secrets.${prefix}_${suffix}`));
+      }
+      assert.match(line, /\|\| '' \}\}$/);
+    }
+    for (const [variable, identityValue] of [['SOURCE_REPOSITORY', 'github.repository'], ['SOURCE_COMMIT', 'github.sha']]) {
+      const line = workflow.split(/\r?\n/).find((value) => value.trimStart().startsWith(`${variable}:`));
+      assert.ok(line?.includes(`inputs.component == 'identity' && ${identityValue} || ''`));
+    }
+  }
+});
+
+test('queues Terraform, deployment, and migration jobs in the same concurrency group', () => {
+  for (const name of ['ci', 'migrate-development', 'terraform-development-plan', 'terraform-development-apply']) {
+    const workflow = readFileSync(new URL(`../.github/workflows/${name}.yml`, import.meta.url), 'utf8');
+    assert.match(workflow, /group: development-deployment\r?\n\s+cancel-in-progress: false\r?\n\s+queue: max/);
+    if (name.startsWith('terraform-')) {
+      assert.match(workflow, /group: development-terraform\r?\n\s+cancel-in-progress: false\r?\n\s+queue: max/);
+    }
+  }
+});
+
 test('uploads only restricted plan files and cleans temporary inputs', () => {
   const f = fixture();
   const uploads = new Map();

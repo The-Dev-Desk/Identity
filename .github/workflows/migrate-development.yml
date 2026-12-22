@@ -25,6 +25,7 @@ jobs:
     concurrency:
       group: development-deployment
       cancel-in-progress: false
+      queue: max
     permissions:
       actions: read
       contents: read
