@@ -123,9 +123,15 @@ attempt's operation and purchase parameters are retained in tab-scoped session
 storage so a retry in the same tab reuses them. Do not clear that storage or
 start another purchase while the outcome is uncertain. A missing proposal or
 session does not prove that no provider session exists. If the tab is closed,
-storage is lost, or an existing proposal cannot be matched, contact an
-operator for reconciliation rather than starting a replacement. Cross-device
-recovery and replacement Checkout are not implemented. Checkout links are
+storage is lost, an authorized owner can review a recorded proposal and
+explicitly resume its existing operation when the Billing API supports the
+resume endpoint. This does not start a new operation. If the proposal is
+missing, inaccessible, conflicts with a saved attempt, or cannot be resumed,
+contact an operator rather than starting a replacement. The tab stores the
+recovery operation ID to prevent a new purchase if its outcome is uncertain
+and the proposal later disappears; do not clear that storage to work around
+the safeguard. Creating replacement
+Checkout attempts is not implemented in the UI. Checkout links are
 sensitive and are not intentionally saved in browser storage; opening a link
 does not establish payment or access. The optional status check reads the
 recorded session's current Stripe status, but a missing result does not prove
