@@ -226,10 +226,10 @@ test('does not fall back to another component when private settings are missing'
 });
 
 test('queues Terraform, deployment, and migration jobs in the same concurrency group', () => {
-  for (const name of ['ci', 'migrate-development', 'terraform-development-plan', 'terraform-development-apply']) {
+  for (const name of ['ci', 'migrate-development', 'terraform-development-plan', 'terraform-development-apply', 'teardown-development-environment']) {
     const workflow = readFileSync(new URL(`../.github/workflows/${name}.yml`, import.meta.url), 'utf8');
     assert.match(workflow, /group: development-deployment\r?\n\s+cancel-in-progress: false\r?\n\s+queue: max/);
-    if (name.startsWith('terraform-')) {
+    if (name.startsWith('terraform-') || name === 'teardown-development-environment') {
       assert.match(workflow, /group: development-terraform\r?\n\s+cancel-in-progress: false\r?\n\s+queue: max/);
     }
   }
