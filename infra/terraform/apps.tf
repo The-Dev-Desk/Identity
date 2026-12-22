@@ -23,9 +23,13 @@ locals {
     },
     var.enterprise_sso == null ? {} : {
       sso-auth0 = var.enterprise_sso.secret_name
+    },
+    var.development_api_tls == null ? {} : {
+      tls-certificate = var.development_api_tls.certificate_secret_name
+      tls-private-key = var.development_api_tls.private_key_secret_name
     }
   )
-  api_secret_revision = sha256(jsonencode({
+  api_secret_revision = sha256(jsonencode(merge({
     registry = local.development && var.development_registry != null ? [
       var.development_registry.password_secret_name, var.development_registry.password_secret_version
     ] : null
@@ -41,7 +45,12 @@ locals {
       var.shared_rate_limiting.hash_secret_name, var.shared_rate_limiting.hash_secret_version
     ]
     sso_auth0 = var.enterprise_sso == null ? null : [var.enterprise_sso.secret_name, var.enterprise_sso.secret_version]
-  }))
+    }, var.development_api_tls == null ? {} : {
+    tls = [
+      var.development_api_tls.certificate_secret_name, var.development_api_tls.certificate_secret_version,
+      var.development_api_tls.private_key_secret_name, var.development_api_tls.private_key_secret_version
+    ]
+  })))
 }
 
 resource "azurerm_role_assignment" "development_registry_secret" {
@@ -60,11 +69,18 @@ resource "azurerm_role_assignment" "api_secrets" {
   principal_id         = azurerm_user_assigned_identity.runtime["api"].principal_id
 }
 
+resource "azurerm_role_assignment" "web_api_tls_trust" {
+  count                = local.deploy_apps && var.development_api_tls != null ? 1 : 0
+  scope                = "${azurerm_key_vault.main.id}/secrets/${var.development_api_tls.trust_secret_name}"
+  role_definition_name = "Key Vault Secrets User"
+  principal_id         = azurerm_user_assigned_identity.runtime["web"].principal_id
+}
+
 resource "azurerm_container_app" "api" {
   count                        = local.deploy_apps ? 1 : 0
   name                         = local.names.api_app
-  resource_group_name          = var.resource_group_name
-  container_app_environment_id = azurerm_container_app_environment.main.id
+  resource_group_name          = local.workload_resource_group_name
+  container_app_environment_id = local.container_apps_environment_id
   revision_mode                = "Single"
   workload_profile_name        = "Consumption"
 
@@ -104,6 +120,10 @@ resource "azurerm_container_app" "api" {
       },
       var.enterprise_sso == null ? {} : {
         sso-auth0 = "${azurerm_key_vault.main.vault_uri}secrets/${var.enterprise_sso.secret_name}/${var.enterprise_sso.secret_version}"
+      },
+      var.development_api_tls == null ? {} : {
+        tls-certificate = "${azurerm_key_vault.main.vault_uri}secrets/${var.development_api_tls.certificate_secret_name}/${var.development_api_tls.certificate_secret_version}"
+        tls-private-key = "${azurerm_key_vault.main.vault_uri}secrets/${var.development_api_tls.private_key_secret_name}/${var.development_api_tls.private_key_secret_version}"
       }
     )
     content {
@@ -117,7 +137,8 @@ resource "azurerm_container_app" "api" {
     external_enabled           = false
     allow_insecure_connections = false
     target_port                = 8080
-    transport                  = "http"
+    exposed_port               = var.development_api_tls == null ? null : 8080
+    transport                  = var.development_api_tls == null ? "http" : "tcp"
     traffic_weight {
       latest_revision = true
       percentage      = 100
@@ -127,6 +148,13 @@ resource "azurerm_container_app" "api" {
   template {
     min_replicas = local.development ? 0 : 1
     max_replicas = local.development ? 10 : 4
+    dynamic "volume" {
+      for_each = var.development_api_tls == null ? [] : [1]
+      content {
+        name         = "api-tls"
+        storage_type = "Secret"
+      }
+    }
     container {
       name   = "api"
       image  = var.app_images.api
@@ -136,20 +164,31 @@ resource "azurerm_container_app" "api" {
       dynamic "env" {
         for_each = merge(
           {
-            ASPNETCORE_URLS                = var.iam == null ? "http://+:8080" : "http://+:8080;http://+:8081"
+            ASPNETCORE_URLS = var.development_api_tls != null ? "https://+:8080;http://+:8081" : (
+              var.iam == null ? "http://+:8080" : "http://+:8080;http://+:8081"
+            )
             Iam__Enabled                   = tostring(var.iam != null)
             API_SECRET_REFERENCES_REVISION = local.api_secret_revision
           },
+          var.api_development_host_enabled ? {
+            ASPNETCORE_ENVIRONMENT = "Development"
+          } : {},
           var.iam == null ? {} : {
             Health__ManagementPort       = "8081"
             Iam__Issuer                  = var.iam.issuer
             Iam__Audience                = var.iam.audience
             Iam__Auth0ClientId           = var.iam.auth0_client_id
             Iam__TenantMfaClaimNamespace = var.iam.mfa_claim_namespace
-            Iam__TrustedProxyNetworks__0 = var.iam.trusted_proxy_network
-            Iam__ForwardLimit            = "1"
             Iam__TenantMfaRequired       = tostring(var.iam.mfa_required)
             Iam__InvitationsEnabled      = tostring(var.invitation_delivery != null)
+          },
+          var.iam == null ? {} : (var.iam.trusted_proxy_network == null ? {} : {
+            Iam__TrustedProxyNetworks__0 = var.iam.trusted_proxy_network
+            Iam__ForwardLimit            = "1"
+          }),
+          var.development_api_tls == null ? {} : {
+            Kestrel__Certificates__Default__Path    = "/tmp/identity-api-certificate.pem"
+            Kestrel__Certificates__Default__KeyPath = "/tmp/identity-api-private-key.pem"
           },
           var.deletion_evidence_enabled ? {
             DeletionEvidence__Enabled                        = "true"
@@ -238,11 +277,23 @@ resource "azurerm_container_app" "api" {
         }
       }
 
+      dynamic "volume_mounts" {
+        for_each = var.development_api_tls == null ? {} : {
+          tls-certificate = "/tmp/identity-api-certificate.pem"
+          tls-private-key = "/tmp/identity-api-private-key.pem"
+        }
+        content {
+          name     = "api-tls"
+          path     = volume_mounts.value
+          sub_path = volume_mounts.key
+        }
+      }
+
       dynamic "liveness_probe" {
         for_each = var.iam == null ? [] : [1]
         content {
-          transport        = "HTTP"
-          port             = 8081
+          transport        = var.development_api_tls != null && var.api_development_host_enabled ? "HTTPS" : "HTTP"
+          port             = var.development_api_tls != null && var.api_development_host_enabled ? 8080 : 8081
           path             = "/alive"
           initial_delay    = 10
           interval_seconds = 10
@@ -252,8 +303,8 @@ resource "azurerm_container_app" "api" {
       dynamic "readiness_probe" {
         for_each = var.iam == null ? [] : [1]
         content {
-          transport        = "HTTP"
-          port             = 8081
+          transport        = var.development_api_tls != null && var.api_development_host_enabled ? "HTTPS" : "HTTP"
+          port             = var.development_api_tls != null && var.api_development_host_enabled ? 8080 : 8081
           path             = "/health"
           initial_delay    = 10
           interval_seconds = 10
@@ -264,6 +315,16 @@ resource "azurerm_container_app" "api" {
   }
 
   lifecycle {
+    precondition {
+      condition = var.iam == null ? var.development_api_tls == null : (
+        (var.development_api_tls == null) == (var.iam.trusted_proxy_network != null)
+      )
+      error_message = "IAM requires either a trusted HTTP ingress proxy or development TCP TLS, but not both."
+    }
+    precondition {
+      condition     = var.iam == null ? true : (var.iam.mfa_required || var.api_development_host_enabled)
+      error_message = "Disabling Identity tenant MFA requires explicitly enabling the development API host."
+    }
     precondition {
       condition     = !local.development || var.development_registry != null
       error_message = "Development workloads require an external registry and versioned password secret reference."
@@ -291,8 +352,8 @@ resource "azurerm_container_app" "api" {
 resource "azurerm_container_app" "web" {
   count                        = local.deploy_apps ? 1 : 0
   name                         = local.names.web_app
-  resource_group_name          = var.resource_group_name
-  container_app_environment_id = azurerm_container_app_environment.main.id
+  resource_group_name          = local.workload_resource_group_name
+  container_app_environment_id = local.container_apps_environment_id
   revision_mode                = "Single"
   workload_profile_name        = "Consumption"
 
@@ -314,6 +375,14 @@ resource "azurerm_container_app" "web" {
       key_vault_secret_id = local.registry_secret_url
     }
   }
+  dynamic "secret" {
+    for_each = var.development_api_tls == null ? [] : [1]
+    content {
+      name                = "api-tls-trust"
+      identity            = azurerm_user_assigned_identity.runtime["web"].id
+      key_vault_secret_id = "${azurerm_key_vault.main.vault_uri}secrets/${var.development_api_tls.trust_secret_name}/${var.development_api_tls.trust_secret_version}"
+    }
+  }
   ingress {
     external_enabled           = true
     allow_insecure_connections = false
@@ -327,6 +396,13 @@ resource "azurerm_container_app" "web" {
   template {
     min_replicas = local.development ? 0 : 1
     max_replicas = local.development ? 10 : 4
+    dynamic "volume" {
+      for_each = var.development_api_tls == null ? [] : [1]
+      content {
+        name         = "api-tls-trust"
+        storage_type = "Secret"
+      }
+    }
     container {
       name   = "web"
       image  = var.app_images.web
@@ -334,11 +410,41 @@ resource "azurerm_container_app" "web" {
       memory = local.development ? "0.5Gi" : "1Gi"
       env {
         name  = "API_UPSTREAM"
-        value = azurerm_container_app.api[0].ingress[0].fqdn
+        value = var.development_api_tls == null ? azurerm_container_app.api[0].ingress[0].fqdn : "${azurerm_container_app.api[0].name}:8080"
       }
       env {
         name  = "API_FORWARDED_FOR_HEADER"
         value = "\"\""
+      }
+      dynamic "env" {
+        for_each = var.development_api_tls == null ? {} : {
+          API_UPSTREAM_CA_FILE = "/tmp/identity-api-ca.pem"
+          API_TLS_SECRET_REFERENCES_REVISION = sha256(jsonencode([
+            var.development_api_tls.trust_secret_name, var.development_api_tls.trust_secret_version
+          ]))
+        }
+        content {
+          name  = env.key
+          value = env.value
+        }
+      }
+      dynamic "volume_mounts" {
+        for_each = var.development_api_tls == null ? [] : [1]
+        content {
+          name     = "api-tls-trust"
+          path     = "/tmp/identity-api-ca.pem"
+          sub_path = "api-tls-trust"
+        }
+      }
+      dynamic "env" {
+        for_each = var.billing_api_upstream == null ? {} : {
+          BILLING_PROXY_ENABLED = "true"
+          BILLING_API_UPSTREAM  = var.billing_api_upstream
+        }
+        content {
+          name  = env.key
+          value = env.value
+        }
       }
     }
   }
@@ -355,6 +461,7 @@ resource "azurerm_container_app" "web" {
   depends_on = [
     azurerm_private_endpoint.production,
     azurerm_role_assignment.development_registry_secret,
+    azurerm_role_assignment.web_api_tls_trust,
     azurerm_role_assignment.registry_pull
   ]
 }

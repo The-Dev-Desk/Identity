@@ -22,6 +22,8 @@ locals {
     migration_job    = "${local.resource_prefix}-migrate"
     sql_network_rule = "container-apps"
   }, var.resource_names)
+  container_apps_environment_id = var.external_container_apps_environment_id == null ? azurerm_container_app_environment.main[0].id : var.external_container_apps_environment_id
+  workload_resource_group_name  = var.workload_resource_group_name == null ? var.resource_group_name : var.workload_resource_group_name
 }
 
 resource "azurerm_log_analytics_workspace" "main" {
@@ -110,6 +112,7 @@ resource "azurerm_mssql_virtual_network_rule" "development" {
 }
 
 resource "azurerm_container_app_environment" "main" {
+  count                          = var.external_container_apps_environment_id == null ? 1 : 0
   name                           = local.names.environment
   location                       = var.location
   resource_group_name            = var.resource_group_name
@@ -124,9 +127,15 @@ resource "azurerm_container_app_environment" "main" {
   }
 }
 
+moved {
+  from = azurerm_container_app_environment.main
+  to   = azurerm_container_app_environment.main[0]
+}
+
 resource "azurerm_monitor_diagnostic_setting" "environment" {
+  count                          = var.external_container_apps_environment_id == null ? 1 : 0
   name                           = "container-apps-logs"
-  target_resource_id             = azurerm_container_app_environment.main.id
+  target_resource_id             = azurerm_container_app_environment.main[0].id
   log_analytics_workspace_id     = azurerm_log_analytics_workspace.main.id
   log_analytics_destination_type = "Dedicated"
 
@@ -136,6 +145,11 @@ resource "azurerm_monitor_diagnostic_setting" "environment" {
   enabled_log {
     category = "ContainerAppSystemLogs"
   }
+}
+
+moved {
+  from = azurerm_monitor_diagnostic_setting.environment
+  to   = azurerm_monitor_diagnostic_setting.environment[0]
 }
 
 resource "azurerm_container_registry" "production" {

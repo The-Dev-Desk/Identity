@@ -35,7 +35,7 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "security_failures" {
   criteria {
     query                   = <<-KQL
       ContainerAppConsoleLogs
-      | where _ResourceId =~ base64_decode_tostring('${base64encode(azurerm_container_app_environment.main.id)}')
+      | where _ResourceId =~ base64_decode_tostring('${base64encode(local.container_apps_environment_id)}')
       | where ContainerAppName == base64_decode_tostring('${base64encode(local.names.api_app)}')
       | extend Lines = split(Log, '\n')
       | mv-expand Line = Lines to typeof(string)
@@ -74,7 +74,7 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "worker_health" {
   criteria {
     query                   = <<-KQL
         ContainerAppConsoleLogs
-        | where _ResourceId =~ base64_decode_tostring('${base64encode(azurerm_container_app_environment.main.id)}')
+        | where _ResourceId =~ base64_decode_tostring('${base64encode(local.container_apps_environment_id)}')
         | where ContainerAppName == base64_decode_tostring('${base64encode(local.names.worker_app)}')
         | where TimeGenerated > ago(${var.operations_alert.health_window_minutes}m)
         | where Log contains "Queue " and Log contains " oldest due "
@@ -111,7 +111,7 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "worker_backlog" {
   criteria {
     query                   = <<-KQL
         ContainerAppConsoleLogs
-        | where _ResourceId =~ base64_decode_tostring('${base64encode(azurerm_container_app_environment.main.id)}')
+        | where _ResourceId =~ base64_decode_tostring('${base64encode(local.container_apps_environment_id)}')
         | where ContainerAppName == base64_decode_tostring('${base64encode(local.names.worker_app)}')
         | where TimeGenerated > ago(15m)
         | where Log contains "Queue " and Log contains " dead-lettered, oldest due "
@@ -151,7 +151,7 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "worker_failures" {
   criteria {
     query                   = <<-KQL
         ContainerAppConsoleLogs
-        | where _ResourceId =~ base64_decode_tostring('${base64encode(azurerm_container_app_environment.main.id)}')
+        | where _ResourceId =~ base64_decode_tostring('${base64encode(local.container_apps_environment_id)}')
         | where ContainerAppName == base64_decode_tostring('${base64encode(local.names.worker_app)}')
         | where TimeGenerated > ago(15m)
         | where Log contains "Invitation delivery database operation failed"

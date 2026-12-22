@@ -8,7 +8,7 @@ resource "azurerm_role_assignment" "migration_secret" {
 resource "azapi_resource" "migration_job" {
   count     = local.deploy_apps && var.migration != null ? 1 : 0
   type      = "Microsoft.App/jobs@2025-07-01"
-  parent_id = "/subscriptions/${var.subscription_id}/resourceGroups/${var.resource_group_name}"
+  parent_id = "/subscriptions/${var.subscription_id}/resourceGroups/${local.workload_resource_group_name}"
   name      = local.names.migration_job
   location  = var.location
 
@@ -19,7 +19,7 @@ resource "azapi_resource" "migration_job" {
 
   body = {
     properties = {
-      environmentId       = azurerm_container_app_environment.main.id
+      environmentId       = local.container_apps_environment_id
       workloadProfileName = "Consumption"
       configuration = {
         triggerType         = "Manual"

@@ -1,6 +1,6 @@
 output "container_apps_environment_id" {
   description = "Container Apps environment resource ID."
-  value       = azurerm_container_app_environment.main.id
+  value       = local.container_apps_environment_id
 }
 
 output "vault_uri" {

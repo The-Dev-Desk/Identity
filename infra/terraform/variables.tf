@@ -18,6 +18,26 @@ variable "database_name" {
   type        = string
 }
 
+variable "adopt_existing_development_database" {
+  description = "Import an existing development database without managing its configuration. Review ownership and the complete plan before applying."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.adopt_existing_development_database || var.environment == "development"
+    error_message = "Existing database adoption is supported only in development."
+  }
+
+  validation {
+    condition = !var.adopt_existing_development_database || (
+      length(trimspace(var.database_name)) > 0 &&
+      var.database_name == trimspace(var.database_name) &&
+      !strcontains(var.database_name, "/")
+    )
+    error_message = "Database adoption requires a nonempty database name without surrounding whitespace or slashes."
+  }
+}
+
 variable "location" {
   description = "Azure region of the SQL server."
   type        = string
@@ -26,6 +46,128 @@ variable "location" {
 variable "resource_group_name" {
   description = "Name of the existing resource group."
   type        = string
+}
+
+variable "external_container_apps_environment_id" {
+  description = "Optional separately managed Container Apps environment ID for development. Null keeps the Identity-managed environment."
+  type        = string
+  default     = null
+
+  validation {
+    condition = var.external_container_apps_environment_id == null ? true : (
+      var.environment == "development" &&
+      can(regex("(?i)^/subscriptions/[^/]+/resourcegroups/[^/]+/providers/microsoft\\.app/managedenvironments/[^/]+$", var.external_container_apps_environment_id)) &&
+      try(lower(split("/", var.external_container_apps_environment_id)[2]) == lower(var.subscription_id), false)
+    )
+    error_message = "The external environment must be a development Container Apps environment in the configured subscription."
+  }
+}
+
+variable "workload_resource_group_name" {
+  description = "Optional development resource group for the API, web, worker, and migration job. Null uses resource_group_name."
+  type        = string
+  default     = null
+
+  validation {
+    condition = var.workload_resource_group_name == null ? true : (
+      var.environment == "development" &&
+      var.external_container_apps_environment_id != null &&
+      can(regex("^[A-Za-z0-9_.()-]{1,90}$", var.workload_resource_group_name)) &&
+      !endswith(var.workload_resource_group_name, ".") &&
+      try(lower(split("/", var.external_container_apps_environment_id)[4]) == lower(var.workload_resource_group_name), false)
+    )
+    error_message = "The workload resource group must match the external development environment's resource group."
+  }
+}
+
+variable "billing_api_upstream" {
+  description = "Optional Billing API DNS hostname and port for the web proxy. Null leaves the proxy disabled."
+  type        = string
+  default     = null
+
+  validation {
+    condition = var.billing_api_upstream == null ? true : (
+      length(split(":", var.billing_api_upstream)) <= 2 &&
+      length(split(":", var.billing_api_upstream)[0]) <= 253 &&
+      can(regex("^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\\.)+[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$", split(":", var.billing_api_upstream)[0])) &&
+      (length(split(":", var.billing_api_upstream)) == 1 ? true : (
+        can(regex("^[0-9]{1,5}$", split(":", var.billing_api_upstream)[1])) &&
+        try(tonumber(split(":", var.billing_api_upstream)[1]) >= 1 && tonumber(split(":", var.billing_api_upstream)[1]) <= 65535, false)
+      ))
+    )
+    error_message = "Billing upstream must be a DNS hostname with an optional port from 1 to 65535."
+  }
+}
+
+variable "api_development_host_enabled" {
+  description = "Explicitly run the Identity API in Development mode; required when development IAM tenant MFA is disabled."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.api_development_host_enabled || var.environment == "development"
+    error_message = "The API Development host is permitted only in the development environment."
+  }
+}
+
+variable "development_api_tls" {
+  description = "Optional development-only internal TCP TLS using separate versioned certificate, key, and web trust secrets."
+  type = object({
+    certificate_secret_name    = string
+    certificate_secret_version = string
+    private_key_secret_name    = string
+    private_key_secret_version = string
+    trust_secret_name          = string
+    trust_secret_version       = string
+  })
+  default = null
+
+  validation {
+    condition = var.development_api_tls == null ? true : (
+      var.environment == "development" &&
+      alltrue([
+        for name in [
+          var.development_api_tls.certificate_secret_name,
+          var.development_api_tls.private_key_secret_name,
+          var.development_api_tls.trust_secret_name
+        ] : can(regex("^[a-zA-Z0-9-]{1,127}$", name))
+      ]) &&
+      alltrue([
+        for version in [
+          var.development_api_tls.certificate_secret_version,
+          var.development_api_tls.private_key_secret_version,
+          var.development_api_tls.trust_secret_version
+        ] : can(regex("^[a-fA-F0-9]{32}$", version))
+      ]) &&
+      length(toset([
+        lower(var.development_api_tls.certificate_secret_name),
+        lower(var.development_api_tls.private_key_secret_name),
+        lower(var.development_api_tls.trust_secret_name)
+      ])) == 3 &&
+      alltrue([
+        for name in [
+          var.iam == null ? "" : var.iam.database_secret_name,
+          var.iam == null ? "" : var.iam.auth0_secret_name,
+          var.worker == null ? "" : var.worker.database_secret_name,
+          var.worker == null ? "" : (var.worker.provider_logs == null ? "" : var.worker.provider_logs.database_secret_name),
+          var.worker == null ? "" : (var.worker.provider_logs == null ? "" : var.worker.provider_logs.auth0_secret_name),
+          var.invitation_delivery == null ? "" : var.invitation_delivery.encryption_secret_name,
+          var.invitation_delivery == null ? "" : var.invitation_delivery.sendgrid_secret_name,
+          var.managed_verification == null ? "" : var.managed_verification.auth0_secret_name,
+          var.managed_verification == null ? "" : var.managed_verification.sendgrid_secret_name,
+          var.enterprise_sso == null ? "" : var.enterprise_sso.secret_name,
+          var.shared_rate_limiting == null ? "" : var.shared_rate_limiting.hash_secret_name,
+          var.development_registry == null ? "" : var.development_registry.password_secret_name,
+          var.migration == null ? "" : var.migration.connection_secret_name
+          ] : !contains([
+            lower(var.development_api_tls.certificate_secret_name),
+            lower(var.development_api_tls.private_key_secret_name),
+            lower(var.development_api_tls.trust_secret_name)
+        ], lower(name))
+      ])
+    )
+    error_message = "Development API TLS requires three distinct versioned secrets, separate from other workload secrets."
+  }
 }
 
 variable "company_prefix" {
@@ -241,7 +383,7 @@ variable "worker" {
 }
 
 variable "invitation_delivery" {
-  description = "Optional invitation worker configuration. Null leaves invitations and delivery disabled."
+  description = "Optional invitation configuration. Null disables invitations; delivery can be paused independently."
   type = object({
     encryption_secret_name  = string
     sendgrid_secret_name    = string
@@ -249,6 +391,7 @@ variable "invitation_delivery" {
     sender_email            = string
     sendgrid_template_id    = string
     acceptance_uri          = string
+    delivery_enabled        = optional(bool, true)
   })
   default = null
 
@@ -474,7 +617,7 @@ variable "development_registry" {
 }
 
 variable "iam" {
-  description = "Optional API identity configuration. Null keeps IAM disabled until the ingress proxy trust boundary is verified."
+  description = "Optional API identity configuration. HTTP ingress requires a trusted proxy; development TCP TLS uses no forwarded-header trust."
   type = object({
     issuer                      = string
     auth0_management_issuer     = optional(string)
@@ -484,7 +627,7 @@ variable "iam" {
     mfa_claim_namespace         = string
     allowed_client_ids          = list(string)
     cors_origins                = optional(list(string), [])
-    trusted_proxy_network       = string
+    trusted_proxy_network       = optional(string)
     mfa_required                = bool
     database_secret_name        = string
     database_secret_version     = string
@@ -511,8 +654,10 @@ variable "iam" {
       length(var.iam.cors_origins) <= 32 &&
       length(distinct(var.iam.cors_origins)) == length(var.iam.cors_origins) &&
       alltrue([for origin in var.iam.cors_origins : can(regex("^https://[a-z0-9.-]+(:[0-9]{1,5})?$", origin))]) &&
-      can(cidrhost(var.iam.trusted_proxy_network, 0)) &&
-      !endswith(var.iam.trusted_proxy_network, "/0") &&
+      (var.iam.trusted_proxy_network == null ? true : (
+        can(cidrhost(var.iam.trusted_proxy_network, 0)) &&
+        !endswith(var.iam.trusted_proxy_network, "/0")
+      )) &&
       can(regex("^[a-zA-Z0-9-]+$", var.iam.database_secret_name)) &&
       can(regex("^[a-fA-F0-9]{32}$", var.iam.database_secret_version)) &&
       can(regex("^[a-zA-Z0-9-]+$", var.iam.auth0_secret_name)) &&

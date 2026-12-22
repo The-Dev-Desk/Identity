@@ -410,6 +410,11 @@ jobs:
           WEB_NAME: ${{ secrets.WEB_NAME }}
           API_IMAGE: ${{ needs.publish-dev-apps.outputs.api }}
           WEB_IMAGE: ${{ needs.publish-dev-apps.outputs.web }}
+          WEB_API_UPSTREAM: ${{ secrets.WEB_API_UPSTREAM }}
         run: |
           ./infra/deploy-dev-app.ps1 -ResourceGroup $env:RESOURCE_GROUP -AppName $env:API_NAME -ContainerName api -Image $env:API_IMAGE
-          ./infra/deploy-dev-app.ps1 -ResourceGroup $env:RESOURCE_GROUP -AppName $env:WEB_NAME -ContainerName web -Image $env:WEB_IMAGE
+          $webArguments = @{ ResourceGroup = $env:RESOURCE_GROUP; AppName = $env:WEB_NAME; ContainerName = 'web'; Image = $env:WEB_IMAGE }
+          if ($null -ne $env:WEB_API_UPSTREAM -and $env:WEB_API_UPSTREAM -ne '') {
+            $webArguments.ApiUpstream = $env:WEB_API_UPSTREAM
+          }
+          ./infra/deploy-dev-app.ps1 @webArguments

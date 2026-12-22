@@ -1,16 +1,16 @@
 locals {
-  deliver_invitations = local.deploy_apps && var.invitation_delivery != null
+  deliver_invitations = local.deploy_apps && (var.invitation_delivery == null ? false : var.invitation_delivery.delivery_enabled)
   manage_worker       = local.deploy_apps && var.worker != null
   api_encryption_secret_name = var.invitation_delivery != null ? var.invitation_delivery.encryption_secret_name : (
     var.managed_verification == null ? null : var.managed_verification.encryption_secret_name
   )
   worker_active = var.worker == null ? false : (
-    var.invitation_delivery != null || var.worker.maintenance_enabled ||
+    local.deliver_invitations || var.worker.maintenance_enabled ||
     var.worker.monitoring_enabled || var.worker.provider_logs != null
   )
   worker_secret_names = merge(
     var.worker == null ? {} : { database = var.worker.database_secret_name },
-    var.invitation_delivery == null ? {} : { sendgrid = var.invitation_delivery.sendgrid_secret_name },
+    local.deliver_invitations ? { sendgrid = var.invitation_delivery.sendgrid_secret_name } : {},
     var.worker == null ? {} : (var.worker.provider_logs == null ? {} : {
       provider-database = var.worker.provider_logs.database_secret_name
       auth0-log         = var.worker.provider_logs.auth0_secret_name
@@ -38,8 +38,8 @@ resource "azurerm_role_assignment" "worker_secrets" {
 resource "azurerm_container_app" "worker" {
   count                        = local.manage_worker ? 1 : 0
   name                         = local.names.worker_app
-  resource_group_name          = var.resource_group_name
-  container_app_environment_id = azurerm_container_app_environment.main.id
+  resource_group_name          = local.workload_resource_group_name
+  container_app_environment_id = local.container_apps_environment_id
   revision_mode                = "Single"
   workload_profile_name        = "Consumption"
 
@@ -67,9 +67,9 @@ resource "azurerm_container_app" "worker" {
   dynamic "secret" {
     for_each = merge(
       { database = "${azurerm_key_vault.main.vault_uri}secrets/${var.worker.database_secret_name}/${var.worker.database_secret_version}" },
-      var.invitation_delivery == null ? {} : {
+      local.deliver_invitations ? {
         sendgrid = "${azurerm_key_vault.main.vault_uri}secrets/${var.invitation_delivery.sendgrid_secret_name}/${var.invitation_delivery.sendgrid_secret_version}"
-      },
+      } : {},
       var.worker.provider_logs == null ? {} : {
         provider-database = "${azurerm_key_vault.main.vault_uri}secrets/${var.worker.provider_logs.database_secret_name}/${var.worker.provider_logs.database_secret_version}"
         auth0-log         = "${azurerm_key_vault.main.vault_uri}secrets/${var.worker.provider_logs.auth0_secret_name}/${var.worker.provider_logs.auth0_secret_version}"
@@ -92,20 +92,20 @@ resource "azurerm_container_app" "worker" {
       dynamic "env" {
         for_each = merge(
           {
-            Worker__InvitationDeliveryEnabled  = tostring(var.invitation_delivery != null)
+            Worker__InvitationDeliveryEnabled  = tostring(local.deliver_invitations)
             Worker__MaintenanceEnabled         = tostring(var.worker.maintenance_enabled)
             Worker__MonitoringEnabled          = tostring(var.worker.monitoring_enabled)
             Worker__ProviderLogsEnabled        = tostring(var.worker.provider_logs != null)
             Worker__MonitorProviderCheckpoints = tostring(var.worker.provider_logs != null && var.worker.monitoring_enabled)
           },
-          var.invitation_delivery == null ? {} : {
+          local.deliver_invitations ? {
             Worker__KeyVaultUri                     = azurerm_key_vault.main.vault_uri
             Worker__KeyVaultManagedIdentityClientId = azurerm_user_assigned_identity.runtime["worker"].client_id
             Worker__InvitationKeySecretName         = var.invitation_delivery.encryption_secret_name
             Worker__AcceptanceUri                   = var.invitation_delivery.acceptance_uri
             Worker__SendGridSenderEmail             = var.invitation_delivery.sender_email
             Worker__SendGridTemplateId              = var.invitation_delivery.sendgrid_template_id
-          },
+          } : {},
           var.worker.provider_logs == null ? {} : {
             Worker__Auth0Issuer       = var.worker.provider_logs.issuer
             Worker__Auth0ClientId     = var.worker.provider_logs.client_id
@@ -134,7 +134,7 @@ resource "azurerm_container_app" "worker" {
         secret_name = "database"
       }
       dynamic "env" {
-        for_each = var.invitation_delivery == null ? [] : [1]
+        for_each = local.deliver_invitations ? [1] : []
         content {
           name        = "Worker__SendGridApiKey"
           secret_name = "sendgrid"
