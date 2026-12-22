@@ -1,0 +1,322 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { latestSourceRun, prepareInputs, runPlan, validateProtection, validateSource, validateSourceJobs, verifyGuards } from './development-terraform-plan.mjs';
+
+const subscription = '11111111-2222-3333-4444-555555555555';
+const commit = 'a'.repeat(40);
+const legacyEnvironment = `/subscriptions/${subscription}/resourceGroups/old/providers/Microsoft.App/managedEnvironments/old`;
+const replacementEnvironment = `/subscriptions/${subscription}/resourceGroups/new/providers/Microsoft.App/managedEnvironments/new`;
+const imports = [{
+  address: 'azurerm_user_assigned_identity.runtime["api"]',
+  id: `/subscriptions/${subscription}/resourceGroups/example/providers/Microsoft.ManagedIdentity/userAssignedIdentities/example`,
+}];
+const protection = {
+  can_admins_bypass: false,
+  protection_rules: [{ type: 'required_reviewers', prevent_self_review: true, reviewers: [{ type: 'User' }] }],
+  deployment_branch_policy: { protected_branches: false, custom_branch_policies: true },
+};
+const policies = { total_count: 1, branch_policies: [{ name: 'main', type: 'branch' }] };
+const requiredJobs = [
+  'validate-terraform', 'web', 'build-and-test',
+  'scan-images (api, src/Identity.Api/Dockerfile)',
+  'scan-images (worker, src/Identity.Worker/Dockerfile)',
+  'scan-images (migrate, infra/Dockerfile.migrate)',
+];
+
+test('prepares development inputs and declarative imports', () => {
+  const result = prepareInputs('identity', subscription, '{}', JSON.stringify(imports));
+  assert.equal(result.variables.environment, 'development');
+  assert.equal(result.variables.subscription_id, subscription);
+  assert.equal(result.imports.import[0].to, 'azurerm_user_assigned_identity.runtime["api"]');
+  assert.equal(result.imports.import[0].id, imports[0].id);
+});
+
+test('rejects invalid inputs without including their contents in errors', () => {
+  assert.throws(() => prepareInputs('identity', subscription, '{"secret":"PRIVATE"', '[]'), (error) => {
+    assert.doesNotMatch(error.message, /PRIVATE/);
+    return true;
+  });
+  assert.throws(() => prepareInputs('identity', subscription, '{"environment":"production"}', '[]'));
+  assert.throws(() => prepareInputs('billing', subscription, '{"subscription_id":"other"}', '[]'));
+  assert.throws(() => prepareInputs('billing', subscription, '{}', JSON.stringify([...imports, ...imports])));
+  assert.throws(() => prepareInputs('billing', subscription, '{}', JSON.stringify([imports[0], { ...imports[0], address: 'azurerm_user_assigned_identity.other' }])));
+  assert.throws(() => prepareInputs('billing', subscription, '{}', JSON.stringify([{ ...imports[0], address: 'x.y;bad' }])));
+  assert.throws(() => prepareInputs('billing', subscription, '{}', JSON.stringify([{ ...imports[0], id: '${unsafe}' }])));
+  assert.throws(() => prepareInputs('billing', subscription, '{}', JSON.stringify([{ ...imports[0], id: 'https://example.invalid/container' }])));
+  assert.throws(() => prepareInputs('billing', subscription, '{}', JSON.stringify([{ ...imports[0], id: imports[0].id.replace(subscription, 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee') }])));
+});
+
+test('requires a valid source at current main', () => {
+  validateSource('accounts', 'example/platform', commit, commit, commit);
+  assert.throws(() => validateSource('accounts', 'example/platform', commit, commit, 'b'.repeat(40)));
+  assert.throws(() => validateSource('unknown', 'example/platform', commit, commit, commit));
+});
+
+test('requires approval and a main-only environment, with explicit opt-in for self-review', () => {
+  validateProtection(protection, policies);
+  const selfReview = {
+    ...protection,
+    protection_rules: [{ ...protection.protection_rules[0], prevent_self_review: false }],
+  };
+  validateProtection(selfReview, policies, true);
+  assert.throws(() => validateProtection(selfReview, policies));
+  assert.throws(() => validateProtection({
+    ...protection,
+    protection_rules: [{ ...protection.protection_rules[0], prevent_self_review: undefined }],
+  }, policies, true));
+  assert.throws(() => validateProtection({ ...protection, can_admins_bypass: true }, policies));
+  assert.throws(() => validateProtection({ ...selfReview, protection_rules: [] }, policies, true));
+  assert.throws(() => validateProtection(protection, { total_count: 1, branch_policies: [{ name: '*', type: 'branch' }] }));
+  assert.throws(() => validateProtection(protection, { total_count: 2, branch_policies: [{ name: 'main', type: 'branch' }] }));
+});
+
+test('requires successful jobs from the latest current-main CI attempt', () => {
+  const runs = { total_count: 1, workflow_runs: [{ id: 1, run_attempt: 2, head_sha: commit, event: 'push' }] };
+  assert.equal(latestSourceRun(runs, commit).run_attempt, 2);
+  const jobs = { total_count: 1, jobs: [{ name: 'validate', status: 'completed', conclusion: 'success' }] };
+  validateSourceJobs(jobs, ['validate']);
+  assert.throws(() => latestSourceRun(runs, 'b'.repeat(40)));
+  assert.throws(() => validateSourceJobs(jobs, ['missing']));
+  assert.throws(() => validateSourceJobs({ ...jobs, jobs: [{ ...jobs.jobs[0], conclusion: 'failure' }] }, ['validate']));
+});
+
+test('generated imports validate with Terraform', { skip: !process.env.TERRAFORM_TEST_BINARY }, () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'terraform-import-test-'));
+  const resource = path.join(dir, 'main.tf');
+  const json = path.join(dir, 'imports.tf.json');
+  try {
+    writeFileSync(resource, 'resource "terraform_data" "test" {}');
+    const prepared = prepareInputs('identity', subscription, '{}', JSON.stringify([{
+      address: 'terraform_data.test',
+      id: `/subscriptions/${subscription}/resourceGroups/example`,
+    }]));
+    writeFileSync(json, JSON.stringify(prepared.imports));
+    const result = spawnSync(process.env.TERRAFORM_TEST_BINARY, [`-chdir=${dir}`, 'validate', '-no-color'], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+  } finally {
+    rmSync(resource);
+    rmSync(json);
+    rmdirSync(dir);
+  }
+});
+
+function fixture() {
+  const base = mkdtempSync(path.join(os.tmpdir(), 'identity-plan-test-'));
+  const source = path.join(base, 'terraform-source');
+  const infra = path.join(source, 'infra');
+  const root = path.join(infra, 'terraform');
+  const temp = path.join(base, 'runner');
+  mkdirSync(root, { recursive: true });
+  mkdirSync(temp);
+  const lock = path.join(root, '.terraform.lock.hcl');
+  writeFileSync(lock, 'test lock');
+  const env = {
+    ...process.env,
+    COMPONENT: 'identity',
+    SOURCE_REPOSITORY: 'example/identity',
+    SOURCE_COMMIT: commit,
+    WORKFLOW_COMMIT: commit,
+    WORKFLOW_TOKEN: 'workflow-token',
+    GITHUB_REPOSITORY: 'example/identity',
+    GITHUB_WORKSPACE: base,
+    GITHUB_RUN_ID: '123',
+    GITHUB_RUN_ATTEMPT: '1',
+    RUNNER_TEMP: temp,
+    GH_TOKEN: 'test-token',
+    ARM_CLIENT_ID: 'client',
+    ARM_TENANT_ID: 'tenant',
+    ARM_SUBSCRIPTION_ID: subscription,
+    STATE_ACCOUNT: 'state',
+    STATE_CONTAINER: 'state-container',
+    STATE_KEY: 'identity.tfstate',
+    PLAN_ACCOUNT: 'plans',
+    PLAN_CONTAINER: 'private-plans',
+    LEGACY_ENVIRONMENT_ID: legacyEnvironment,
+    EXPECTED_ENVIRONMENT_ID: replacementEnvironment,
+    PRIVATE_TFVARS: JSON.stringify({ example: 'private-value', external_container_apps_environment_id: replacementEnvironment }),
+    PRIVATE_IMPORTS: JSON.stringify(imports),
+  };
+  return {
+    env, root, temp,
+    cleanup() {
+      rmSync(lock);
+      rmdirSync(root);
+      rmdirSync(infra);
+      rmdirSync(source);
+      rmdirSync(temp);
+      rmdirSync(base);
+    },
+  };
+}
+
+function ghResult(args) {
+  const endpoint = args[1];
+  if (endpoint.endsWith('/deployment-branch-policies')) return JSON.stringify(policies);
+  if (endpoint.endsWith('/environments/development-terraform-plan')) return JSON.stringify(protection);
+  if (endpoint.includes('/actions/workflows/')) {
+    return JSON.stringify({ total_count: 1, workflow_runs: [{ id: 1, run_attempt: 1, head_sha: commit, event: 'push' }] });
+  }
+  if (endpoint.includes('/actions/runs/')) {
+    return JSON.stringify({ total_count: requiredJobs.length, jobs: requiredJobs.map((name) => ({ name, status: 'completed', conclusion: 'success' })) });
+  }
+  return commit;
+}
+
+test('passes the environment opt-in through to protection checks', () => {
+  const f = fixture();
+  delete f.env.ALLOW_DEVELOPMENT_SELF_REVIEW;
+  const log = path.join(f.temp, 'diagnostic.txt');
+  const runner = (command, args) => {
+    if (command === 'git') return { status: 0, stdout: commit, stderr: '' };
+    if (command === 'gh' && args[1].endsWith('/environments/development-terraform-plan')) {
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          ...protection,
+          protection_rules: [{ ...protection.protection_rules[0], prevent_self_review: false }],
+        }),
+        stderr: '',
+      };
+    }
+    return { status: 0, stdout: ghResult(args), stderr: '' };
+  };
+  try {
+    assert.throws(() => verifyGuards(f.env, f.root, 'development-terraform-plan', log, runner));
+    verifyGuards({ ...f.env, ALLOW_DEVELOPMENT_SELF_REVIEW: 'true' }, f.root, 'development-terraform-plan', log, runner);
+  } finally {
+    rmSync(log, { force: true });
+    f.cleanup();
+  }
+});
+
+test('exposes private Terraform inputs only to the plan or apply step', () => {
+  for (const name of ['plan', 'apply']) {
+    const workflow = readFileSync(new URL(`../.github/workflows/terraform-development-${name}.yml`, import.meta.url), 'utf8');
+    const [job, steps] = workflow.split(/^    steps:\r?$/m);
+    assert.ok(steps, `${name} workflow must have steps`);
+    const step = steps.split(name === 'plan' ? '      - name: Create restricted plan' : '      - name: Apply exact reviewed plan')[1];
+    assert.ok(step, `${name} workflow must have its Terraform step`);
+    for (const variable of ['WORKFLOW_TOKEN', 'ARM_CLIENT_ID', 'ARM_TENANT_ID', 'ARM_SUBSCRIPTION_ID', 'STATE_ACCOUNT', 'PLAN_ACCOUNT', 'PRIVATE_TFVARS', 'PRIVATE_IMPORTS', 'LEGACY_ENVIRONMENT_ID', 'EXPECTED_ENVIRONMENT_ID']) {
+      assert.doesNotMatch(job, new RegExp(`^      ${variable}:`, 'm'));
+      assert.match(step, new RegExp(`^          ${variable}:`, 'm'));
+    }
+  }
+});
+
+test('does not fall back to another component when private settings are missing', () => {
+  for (const name of ['plan', 'apply']) {
+    const workflow = readFileSync(new URL(`../.github/workflows/terraform-development-${name}.yml`, import.meta.url), 'utf8');
+    for (const [variable, suffix] of [['STATE_KEY', 'STATE_KEY'], ['PRIVATE_TFVARS', 'TFVARS'], ['PRIVATE_IMPORTS', 'IMPORTS']]) {
+      const line = workflow.split(/\r?\n/).find((value) => value.trimStart().startsWith(`${variable}:`));
+      assert.ok(line, `${name} workflow must provide ${variable}`);
+      for (const [component, prefix] of [['accounts', 'ACCOUNTS'], ['billing', 'BILLING'], ['identity', 'IDENTITY']]) {
+        assert.ok(line.includes(`inputs.component == '${component}' && secrets.${prefix}_${suffix}`));
+      }
+      assert.match(line, /\|\| '' \}\}$/);
+    }
+    for (const [variable, identityValue] of [['SOURCE_REPOSITORY', 'github.repository'], ['SOURCE_COMMIT', 'github.sha']]) {
+      const line = workflow.split(/\r?\n/).find((value) => value.trimStart().startsWith(`${variable}:`));
+      assert.ok(line?.includes(`inputs.component == 'identity' && ${identityValue} || ''`));
+    }
+  }
+});
+
+test('queues Terraform, deployment, and migration jobs in the same concurrency group', () => {
+  for (const name of ['ci', 'migrate-development', 'terraform-development-plan', 'terraform-development-apply']) {
+    const workflow = readFileSync(new URL(`../.github/workflows/${name}.yml`, import.meta.url), 'utf8');
+    assert.match(workflow, /group: development-deployment\r?\n\s+cancel-in-progress: false\r?\n\s+queue: max/);
+    if (name.startsWith('terraform-')) {
+      assert.match(workflow, /group: development-terraform\r?\n\s+cancel-in-progress: false\r?\n\s+queue: max/);
+    }
+  }
+});
+
+test('uploads only restricted plan files and cleans temporary inputs', () => {
+  const f = fixture();
+  const uploads = new Map();
+  const commands = [];
+  const runner = (command, args) => {
+    commands.push([command, ...args]);
+    if (command === 'az' && args[1] === 'container') return { status: 0, stdout: '{"properties":{"publicAccess":null}}', stderr: '' };
+    if (command === 'git' || command === 'gh') return { status: 0, stdout: command === 'gh' ? ghResult(args) : commit, stderr: '' };
+    if (command === 'terraform' && args[1] === 'plan') {
+      const variables = JSON.parse(readFileSync(args.find((arg) => arg.startsWith('-var-file=')).slice(10), 'utf8'));
+      assert.equal(variables.example, 'private-value');
+      assert.equal(variables.environment, 'development');
+      assert.equal(JSON.parse(readFileSync(path.join(f.root, 'zz-development-imports.tf.json'), 'utf8')).import.length, 1);
+      writeFileSync(args.find((arg) => arg.startsWith('-out=')).slice(5), 'saved-plan');
+    }
+    if (command === 'terraform' && args[1] === 'show') return { status: 0, stdout: 'private-plan-text', stderr: '' };
+    if (command === 'az') uploads.set(args[args.indexOf('--name') + 1], readFileSync(args[args.indexOf('--file') + 1], 'utf8'));
+    return { status: 0, stdout: '', stderr: '' };
+  };
+  const original = console.log;
+  const messages = [];
+  console.log = (message) => messages.push(message);
+  try {
+    runPlan(f.env, runner);
+    assert.deepEqual([...uploads.keys()], ['identity/123-1.tfplan', 'identity/123-1.txt', 'identity/123-1.json']);
+    assert.equal(uploads.get('identity/123-1.txt'), 'private-plan-text');
+    assert.equal(JSON.parse(uploads.get('identity/123-1.json')).sourceCommit, commit);
+    assert.equal(JSON.parse(uploads.get('identity/123-1.json')).workflowCommit, f.env.WORKFLOW_COMMIT);
+    assert.ok(commands.some(([command, , action]) => command === 'terraform' && action === 'test'));
+    assert.doesNotMatch(messages.join('\n'), /private-value|private-plan-text|test-token/);
+    assert.deepEqual(readdirSync(f.temp), []);
+    assert.deepEqual(readdirSync(f.root), ['.terraform.lock.hcl']);
+  } finally {
+    console.log = original;
+    f.cleanup();
+  }
+});
+
+test('uploads a private diagnostic and does not upload a plan when validation fails', () => {
+  const f = fixture();
+  const uploads = [];
+  const runner = (command, args) => {
+    if (command === 'az' && args[1] === 'container') return { status: 0, stdout: '{"properties":{"publicAccess":null}}', stderr: '' };
+    if (command === 'git' || command === 'gh') return { status: 0, stdout: command === 'gh' ? ghResult(args) : commit, stderr: '' };
+    if (command === 'terraform' && args[1] === 'validate') return { status: 1, stdout: '', stderr: 'private diagnostic' };
+    if (command === 'az') uploads.push(args[args.indexOf('--name') + 1]);
+    return { status: 0, stdout: '', stderr: '' };
+  };
+  const original = console.error;
+  const messages = [];
+  console.error = (message) => messages.push(message);
+  try {
+    runPlan(f.env, runner);
+    assert.deepEqual(uploads, ['identity/123-1-diagnostic.txt']);
+    assert.doesNotMatch(messages.join('\n'), /private diagnostic/);
+    assert.equal(process.exitCode, 1);
+    assert.deepEqual(readdirSync(f.temp), []);
+  } finally {
+    process.exitCode = 0;
+    console.error = original;
+    f.cleanup();
+  }
+});
+
+test('does not upload diagnostics when the plan container is public', () => {
+  const f = fixture();
+  const uploads = [];
+  const runner = (command, args) => {
+    if (command === 'az' && args[1] === 'container') return { status: 0, stdout: '{"properties":{"publicAccess":"Blob"}}', stderr: '' };
+    if (command === 'az' && args[2] === 'upload') uploads.push(true);
+    return { status: 0, stdout: '', stderr: '' };
+  };
+  const original = console.error;
+  console.error = () => {};
+  try {
+    runPlan(f.env, runner);
+    assert.deepEqual(uploads, []);
+    assert.equal(process.exitCode, 1);
+    assert.deepEqual(readdirSync(f.temp), []);
+  } finally {
+    process.exitCode = 0;
+    console.error = original;
+    f.cleanup();
+  }
+});
