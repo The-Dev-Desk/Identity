@@ -10,6 +10,8 @@ export default defineConfig(({ command, mode }) => {
   }
   const certificate = process.env.LOCAL_HTTPS_CERT_PATH
   const key = process.env.LOCAL_HTTPS_KEY_PATH
+  const apiCaPath = process.env.LOCAL_API_CA_PATH
+  const apiCa = apiCaPath ? readFileSync(apiCaPath, 'utf8') : undefined
   const localHost = process.env.LOCAL_HTTPS_HOST
   const useHttps = command === 'serve' && !process.env.VITEST
   if (useHttps && (!certificate || !key)) {
@@ -29,13 +31,15 @@ export default defineConfig(({ command, mode }) => {
       ...(localHost ? { allowedHosts: [localHost], hmr: { host: localHost } } : {}),
       proxy: {
         '^/billing-api/v1(?:/|$)': {
-          target: 'https://localhost:7228',
+          target: process.env.BILLING_API_URL || 'https://localhost:7228',
           changeOrigin: true,
+          ...(apiCa ? { ca: apiCa } : {}),
           rewrite: (path) => path.replace(/^\/billing-api\/v1/, '/v1'),
         },
         '/v1': {
-          target: 'https://localhost:7225',
+          target: process.env.IDENTITY_API_URL || 'https://localhost:7225',
           changeOrigin: true,
+          ...(apiCa ? { ca: apiCa } : {}),
         },
       },
     },
