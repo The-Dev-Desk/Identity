@@ -113,10 +113,49 @@ uses `development-terraform-apply` and requires approval. It checks the
 reviewed plan and metadata hashes, source and workflow commits, backend, inputs,
 provider lock, and plan age, and rejects protected foundation deletion. Plan,
 apply, development image deployment, and migration jobs share a queued
-concurrency group; the Terraform workflows also serialize across all three
+concurrency group; the Terraform workflows also serialize across all four
 roots. GitHub's queue is bounded at 100 pending jobs. The pinned actionlint
 release does not yet recognize `queue`, so CI narrowly ignores that syntax
 diagnostic while tests verify the intended group and queue settings.
+
+#### Development capacity
+
+Dispatch **Change development capacity** and select an explicit
+`capacity_mode`:
+
+- `testing` keeps one worker replica when at least one worker function is
+  configured. It does not enable functions that are disabled in the private
+  configuration.
+- `idle` sets the worker minimum to zero without removing its configured
+  functions, identities, or secrets. With no worker ingress or scale rule, it
+  cannot restart itself; select `testing` to resume configured work.
+
+The workflow first runs the protected plan job, then waits for the separate
+apply-environment approval. Review the complete restricted plan, including
+changes unrelated to capacity, and approve only if all changes are intended.
+The apply job is bound to the exact plan, inputs, and hashes produced by that
+run; it does not apply if the plan fails or approval is denied.
+
+The existing plan and apply workflows can also be dispatched separately. For
+Identity, choose the same mode for both; for other components select
+`not-applicable`. Every Identity plan requires an explicit mode, including
+unrelated changes, so an operator cannot silently resume the worker by
+omitting the choice. Keep
+`development_capacity_mode` out of the private Terraform variables; the
+workflow supplies it. The Terraform output records the selected mode, not the
+actual worker health or replica count.
+
+Before idling, check for in-flight work and recovery requirements. Invitation
+delivery, maintenance, monitoring, and provider-log processing stop while the
+worker is down; pending work and alerts may require attention on restart.
+Verify zero replicas after idling, and verify worker health and processing after
+resuming. Existing worker image-deployment safety checks still apply; capacity
+mode does not bypass them. API and web scale-to-zero behavior is unchanged.
+SQL availability and auto-pause are separate; an exhausted free SQL allowance
+can leave a database unavailable until the next month. VNet load balancer,
+public IP, and other fixed or usage-based charges do not disappear in idle mode.
+These controls require the workflow changes, protected environments, and
+deployment prerequisites to be set up and verified before use.
 
 For an approved no-overlap development cutover, the separately dispatched
 `Remove reviewed legacy development environment` workflow uses the same apply
@@ -150,7 +189,7 @@ reviewer is available.
 Configure the plan environment with scoped OIDC credentials as secrets
 `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and `AZURE_SUBSCRIPTION_ID`; restricted
 state backend settings `STATE_ACCOUNT`, `STATE_CONTAINER`, and the distinct
-`ACCOUNTS_STATE_KEY`, `IDENTITY_STATE_KEY`, and `BILLING_STATE_KEY`; and private
+`FOUNDATION_STATE_KEY`, `ACCOUNTS_STATE_KEY`, `IDENTITY_STATE_KEY`, and `BILLING_STATE_KEY`; and private
 plan storage settings `PLAN_ACCOUNT` and `PLAN_CONTAINER`. Configure each
 federated credential for its exact protected-environment subject. GitHub may
 include immutable owner and repository IDs in that subject; use the actual
@@ -167,8 +206,8 @@ access to the plan container, state-locking access, and only the Azure resource
 permissions required by the reviewed changes. Its `DIAGNOSTIC_ACCOUNT` and
 `DIAGNOSTIC_CONTAINER` must identify separate restricted writable storage.
 
-Provide `ACCOUNTS_TFVARS`, `IDENTITY_TFVARS`, and `BILLING_TFVARS` as private
-JSON objects, and `ACCOUNTS_IMPORTS`, `IDENTITY_IMPORTS`, and `BILLING_IMPORTS`
+Provide `FOUNDATION_TFVARS`, `ACCOUNTS_TFVARS`, `IDENTITY_TFVARS`, and `BILLING_TFVARS` as private
+JSON objects, and `FOUNDATION_IMPORTS`, `ACCOUNTS_IMPORTS`, `IDENTITY_IMPORTS`, and `BILLING_IMPORTS`
 as JSON arrays of objects with `address` and `id` fields. Use `[]` when no
 additional imports are needed. Inputs must use versioned secret references,
 not credential values. Database adoption already declared in Terraform must
@@ -176,11 +215,35 @@ not be duplicated in the import array. Review state ownership and every
 import before planning; a saved plan is sensitive even when inputs contain
 only references.
 
+Identity can opt into a separately managed development workspace, Key Vault,
+and SQL server with `external_development_foundation`. It reads vault and SQL
+metadata but does not manage those resources or the external vault's network
+ACL. Ensure the vault allows the actual clients and has separately managed
+secret versions and RBAC. Workspace IDs are supplied directly; verify the
+workspace and its ownership before planning. Identity still manages its own
+SQL subnet rule and, when enabled, its database adoption.
+
+For a new development deployment that does not use a migration job, leave
+`migration` unset, omit `app_images.migration`, and explicitly set
+`omit_development_migration_identity = true`. This setting defaults to false
+and is rejected for production or when a migration job is configured. It
+would remove an existing managed migration identity from the plan, so inspect
+the state and review any deletion before enabling it.
+
+The managed workspace, vault, and SQL server now use indexed Terraform
+addresses; update any explicit import addresses accordingly. Their moved
+blocks preserve existing state addresses. All three are protected from
+destruction while configured: switching a state that already owns them to an
+external foundation requires a separately reviewed state-ownership migration,
+not an ordinary apply. Back up state and data, verify the destination owner,
+and do not remove the protection or allow duplicate ownership. The workspace
+destruction guard also applies to the default configuration.
+
 The private Platform repository requires a narrowly scoped GitHub App with
 read-only Contents and Actions access. Configure its credentials and source as environment
 secrets `PLATFORM_READER_APP_ID`, `PLATFORM_READER_PRIVATE_KEY`,
 `PLATFORM_SOURCE_OWNER`, and `PLATFORM_SOURCE_NAME`. Set
-`ACCOUNTS_SOURCE_COMMIT`, `BILLING_SOURCE_REPOSITORY`, and
+`FOUNDATION_SOURCE_COMMIT`, `ACCOUNTS_SOURCE_COMMIT`, `BILLING_SOURCE_REPOSITORY`, and
 `BILLING_SOURCE_COMMIT` to the exact source repositories and current-main
 commits. The Identity source is the workflow's own current-main commit. Refresh
 these settings when source changes and never place private configuration,

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { hash, prepareInputs, validateEnvironmentInputs } from './development-terraform-plan.mjs';
-import { runApply, validateBinding, validatePlanChanges } from './development-terraform-apply.mjs';
+import { runApply, validateBinding, validatePlanChanges, verifyNoOverlap } from './development-terraform-apply.mjs';
 
 const subscription = '11111111-2222-3333-4444-555555555555';
 const commit = 'a'.repeat(40);
@@ -35,6 +35,7 @@ function fixture() {
   const env = {
     ...process.env,
     COMPONENT: 'identity',
+    CAPACITY_MODE: 'testing',
     SOURCE_REPOSITORY: 'example/identity',
     SOURCE_COMMIT: commit,
     WORKFLOW_COMMIT: commit,
@@ -61,7 +62,7 @@ function fixture() {
     PRIVATE_IMPORTS: '[]',
     APPROVED_PLAN_RUN: '123-1',
   };
-  const prepared = prepareInputs(env.COMPONENT, subscription, env.PRIVATE_TFVARS, env.PRIVATE_IMPORTS);
+  const prepared = prepareInputs(env.COMPONENT, subscription, env.PRIVATE_TFVARS, env.PRIVATE_IMPORTS, env.CAPACITY_MODE);
   const plan = Buffer.from('saved-plan');
   const text = Buffer.from('private-plan-text');
   const metadata = {
@@ -107,6 +108,8 @@ test('binds a recent plan to reviewed metadata, inputs, source, and backend', ()
     assert.throws(() => validateBinding(f.env, f.metadata, { ...f.contents, metadata: Buffer.from('{}') }, f.prepared, readFileSync(f.lock), created, now));
     assert.throws(() => validateBinding(f.env, f.metadata, f.contents, f.prepared, readFileSync(f.lock), new Date(now - 86_400_001).toISOString(), now));
     assert.throws(() => validateBinding({ ...f.env, LEGACY_ENVIRONMENT_ID: replacement }, f.metadata, f.contents, f.prepared, readFileSync(f.lock), created, now));
+    const idle = prepareInputs('identity', subscription, f.env.PRIVATE_TFVARS, f.env.PRIVATE_IMPORTS, 'idle');
+    assert.throws(() => validateBinding(f.env, f.metadata, f.contents, idle, readFileSync(f.lock), created, now));
   } finally {
     f.cleanup();
   }
@@ -115,10 +118,15 @@ test('binds a recent plan to reviewed metadata, inputs, source, and backend', ()
 test('rejects foundation deletion and mismatched or overlapping environments', () => {
   validatePlanChanges({ resource_changes: [{ type: 'azurerm_container_app', change: { actions: ['delete', 'create'] } }] });
   for (const resource of [
+    { type: 'azurerm_resource_group', change: { actions: ['delete'] } },
+    { type: 'azurerm_key_vault', change: { actions: ['delete'] } },
+    { type: 'azurerm_mssql_server', change: { actions: ['delete'] } },
     { type: 'azurerm_mssql_database', change: { actions: ['delete'] } },
     { type: 'azurerm_mssql_database', change: { actions: ['forget'] } },
+    { type: 'azurerm_virtual_network', change: { actions: ['delete'] } },
     { type: 'azapi_resource', change: { actions: ['delete'], before: { type: 'Microsoft.Sql/servers/databases@2025-01-01' } } },
     { type: 'azapi_resource', change: { actions: ['delete'], before: { type: 'Microsoft.KeyVault/vaults@2023-07-01' } } },
+    { type: 'azapi_resource', change: { actions: ['delete'], before: { type: 'Microsoft.OperationalInsights/workspaces@2023-09-01' } } },
     { type: 'azapi_resource', change: { actions: ['delete'] } },
   ]) {
     assert.throws(() => validatePlanChanges({ resource_changes: [resource] }));
@@ -127,6 +135,17 @@ test('rejects foundation deletion and mismatched or overlapping environments', (
   validateEnvironmentInputs(env, { external_container_apps_environment_id: replacement });
   assert.throws(() => validateEnvironmentInputs(env, { external_container_apps_environment_id: legacy }));
   assert.throws(() => validateEnvironmentInputs({ ...env, LEGACY_ENVIRONMENT_ID: replacement }, { external_container_apps_environment_id: replacement }));
+  validateEnvironmentInputs({ ...env, COMPONENT: 'foundation' }, {});
+  assert.throws(() => validateEnvironmentInputs({ ...env, COMPONENT: 'foundation', LEGACY_ENVIRONMENT_ID: replacement }, {}));
+});
+
+test('allows foundation deployment before the replacement environment but not during overlap', async () => {
+  const env = { COMPONENT: 'foundation', LEGACY_ENVIRONMENT_ID: legacy, EXPECTED_ENVIRONMENT_ID: replacement };
+  const runner = () => ({ status: 0, stdout: 'token' });
+  await verifyNoOverlap(env, runner, '', async () => 404);
+  await verifyNoOverlap(env, runner, '', async (id) => id === legacy ? 404 : 200);
+  await assert.rejects(() => verifyNoOverlap(env, runner, '', async () => 200));
+  await assert.rejects(() => verifyNoOverlap(env, runner, '', async (id) => id === legacy ? 404 : 403));
 });
 
 function runnerFor(f, commands, uploads) {
@@ -181,6 +200,24 @@ test('applies only the reviewed plan after checking no overlap', async () => {
     assert.deepEqual(readdirSync(f.root), ['.terraform.lock.hcl']);
   } finally {
     console.log = original;
+    f.cleanup();
+  }
+});
+
+test('does not apply when the selected capacity mode differs from the reviewed plan', async () => {
+  const f = fixture();
+  const commands = [];
+  const uploads = [];
+  const original = console.error;
+  console.error = () => {};
+  try {
+    await runApply({ ...f.env, CAPACITY_MODE: 'idle' }, runnerFor(f, commands, uploads), async () => 404);
+    assert.equal(commands.filter(([command, , action]) => command === 'terraform' && action === 'apply').length, 0);
+    assert.equal(uploads.length, 1);
+    assert.equal(process.exitCode, 1);
+  } finally {
+    process.exitCode = 0;
+    console.error = original;
     f.cleanup();
   }
 });

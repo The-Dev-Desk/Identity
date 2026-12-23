@@ -1,6 +1,6 @@
 locals {
   development                 = var.environment == "development"
-  database_server_resource_id = "/subscriptions/${var.subscription_id}/resourceGroups/${var.resource_group_name}/providers/Microsoft.Sql/servers/${local.names.database}"
+  database_server_resource_id = local.external_foundation ? var.external_development_foundation.sql_server_id : "/subscriptions/${var.subscription_id}/resourceGroups/${var.resource_group_name}/providers/Microsoft.Sql/servers/${local.names.database}"
   database_resource_id        = "${local.database_server_resource_id}/databases/${var.database_name}"
   adopted_database_keys       = var.adopt_existing_development_database ? toset(["existing"]) : toset([])
 }
@@ -8,7 +8,7 @@ locals {
 resource "azapi_resource" "database" {
   count     = var.adopt_existing_development_database ? 0 : 1
   type      = "Microsoft.Sql/servers/databases@2025-01-01"
-  parent_id = azurerm_mssql_server.database.id
+  parent_id = local.sql_server_id
   name      = var.database_name
   location  = var.location
 

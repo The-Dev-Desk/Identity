@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmdirSync, rmSync, w
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { latestSourceRun, prepareInputs, runPlan, validateProtection, validateSource, validateSourceJobs, verifyGuards } from './development-terraform-plan.mjs';
+import { hash, latestSourceRun, prepareInputs, runPlan, validateProtection, validateSource, validateSourceJobs, verifyGuards } from './development-terraform-plan.mjs';
 
 const subscription = '11111111-2222-3333-4444-555555555555';
 const commit = 'a'.repeat(40);
@@ -28,26 +28,37 @@ const requiredJobs = [
 ];
 
 test('prepares development inputs and declarative imports', () => {
-  const result = prepareInputs('identity', subscription, '{}', JSON.stringify(imports));
+  const result = prepareInputs('identity', subscription, '{}', JSON.stringify(imports), 'testing');
   assert.equal(result.variables.environment, 'development');
+  assert.equal(result.variables.development_capacity_mode, 'testing');
   assert.equal(result.variables.subscription_id, subscription);
   assert.equal(result.imports.import[0].to, 'azurerm_user_assigned_identity.runtime["api"]');
   assert.equal(result.imports.import[0].id, imports[0].id);
 });
 
 test('rejects invalid inputs without including their contents in errors', () => {
-  assert.throws(() => prepareInputs('identity', subscription, '{"secret":"PRIVATE"', '[]'), (error) => {
+  assert.throws(() => prepareInputs('identity', subscription, '{"secret":"PRIVATE"', '[]', 'testing'), (error) => {
     assert.doesNotMatch(error.message, /PRIVATE/);
     return true;
   });
-  assert.throws(() => prepareInputs('identity', subscription, '{"environment":"production"}', '[]'));
-  assert.throws(() => prepareInputs('billing', subscription, '{"subscription_id":"other"}', '[]'));
-  assert.throws(() => prepareInputs('billing', subscription, '{}', JSON.stringify([...imports, ...imports])));
-  assert.throws(() => prepareInputs('billing', subscription, '{}', JSON.stringify([imports[0], { ...imports[0], address: 'azurerm_user_assigned_identity.other' }])));
-  assert.throws(() => prepareInputs('billing', subscription, '{}', JSON.stringify([{ ...imports[0], address: 'x.y;bad' }])));
-  assert.throws(() => prepareInputs('billing', subscription, '{}', JSON.stringify([{ ...imports[0], id: '${unsafe}' }])));
-  assert.throws(() => prepareInputs('billing', subscription, '{}', JSON.stringify([{ ...imports[0], id: 'https://example.invalid/container' }])));
-  assert.throws(() => prepareInputs('billing', subscription, '{}', JSON.stringify([{ ...imports[0], id: imports[0].id.replace(subscription, 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee') }])));
+  assert.throws(() => prepareInputs('identity', subscription, '{"environment":"production"}', '[]', 'testing'));
+  assert.throws(() => prepareInputs('billing', subscription, '{"subscription_id":"other"}', '[]', 'not-applicable'));
+  assert.throws(() => prepareInputs('billing', subscription, '{}', JSON.stringify([...imports, ...imports]), 'not-applicable'));
+  assert.throws(() => prepareInputs('billing', subscription, '{}', JSON.stringify([imports[0], { ...imports[0], address: 'azurerm_user_assigned_identity.other' }]), 'not-applicable'));
+  assert.throws(() => prepareInputs('billing', subscription, '{}', JSON.stringify([{ ...imports[0], address: 'x.y;bad' }]), 'not-applicable'));
+  assert.throws(() => prepareInputs('billing', subscription, '{}', JSON.stringify([{ ...imports[0], id: '${unsafe}' }]), 'not-applicable'));
+  assert.throws(() => prepareInputs('billing', subscription, '{}', JSON.stringify([{ ...imports[0], id: 'https://example.invalid/container' }]), 'not-applicable'));
+  assert.throws(() => prepareInputs('billing', subscription, '{}', JSON.stringify([{ ...imports[0], id: imports[0].id.replace(subscription, 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee') }]), 'not-applicable'));
+});
+
+test('requires an explicit development capacity mode without conflicting private inputs', () => {
+  assert.equal(prepareInputs('identity', subscription, '{}', '[]', 'idle').variables.development_capacity_mode, 'idle');
+  for (const mode of [undefined, 'not-applicable', 'production', '']) {
+    assert.throws(() => prepareInputs('identity', subscription, '{}', '[]', mode));
+  }
+  assert.throws(() => prepareInputs('identity', subscription, '{"development_capacity_mode":"testing"}', '[]', 'idle'));
+  assert.throws(() => prepareInputs('billing', subscription, '{}', '[]', 'idle'));
+  assert.equal(prepareInputs('billing', subscription, '{}', '[]', 'not-applicable').variables.development_capacity_mode, undefined);
 });
 
 test('requires a valid source at current main', () => {
@@ -93,7 +104,7 @@ test('generated imports validate with Terraform', { skip: !process.env.TERRAFORM
     const prepared = prepareInputs('identity', subscription, '{}', JSON.stringify([{
       address: 'terraform_data.test',
       id: `/subscriptions/${subscription}/resourceGroups/example`,
-    }]));
+    }]), 'testing');
     writeFileSync(json, JSON.stringify(prepared.imports));
     const result = spawnSync(process.env.TERRAFORM_TEST_BINARY, [`-chdir=${dir}`, 'validate', '-no-color'], { encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -117,6 +128,7 @@ function fixture() {
   const env = {
     ...process.env,
     COMPONENT: 'identity',
+    CAPACITY_MODE: 'testing',
     SOURCE_REPOSITORY: 'example/identity',
     SOURCE_COMMIT: commit,
     WORKFLOW_COMMIT: commit,
@@ -125,6 +137,7 @@ function fixture() {
     GITHUB_WORKSPACE: base,
     GITHUB_RUN_ID: '123',
     GITHUB_RUN_ATTEMPT: '1',
+    GITHUB_OUTPUT: path.join(base, 'github-output'),
     RUNNER_TEMP: temp,
     GH_TOKEN: 'test-token',
     ARM_CLIENT_ID: 'client',
@@ -143,6 +156,7 @@ function fixture() {
   return {
     env, root, temp,
     cleanup() {
+      rmSync(env.GITHUB_OUTPUT, { force: true });
       rmSync(lock);
       rmdirSync(root);
       rmdirSync(infra);
@@ -213,7 +227,7 @@ test('does not fall back to another component when private settings are missing'
     for (const [variable, suffix] of [['STATE_KEY', 'STATE_KEY'], ['PRIVATE_TFVARS', 'TFVARS'], ['PRIVATE_IMPORTS', 'IMPORTS']]) {
       const line = workflow.split(/\r?\n/).find((value) => value.trimStart().startsWith(`${variable}:`));
       assert.ok(line, `${name} workflow must provide ${variable}`);
-      for (const [component, prefix] of [['accounts', 'ACCOUNTS'], ['billing', 'BILLING'], ['identity', 'IDENTITY']]) {
+      for (const [component, prefix] of [['foundation', 'FOUNDATION'], ['accounts', 'ACCOUNTS'], ['billing', 'BILLING'], ['identity', 'IDENTITY']]) {
         assert.ok(line.includes(`inputs.component == '${component}' && secrets.${prefix}_${suffix}`));
       }
       assert.match(line, /\|\| '' \}\}$/);
@@ -235,6 +249,16 @@ test('queues Terraform, deployment, and migration jobs in the same concurrency g
   }
 });
 
+test('capacity workflow invokes the protected plan before the bound apply', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/development-capacity.yml', import.meta.url), 'utf8');
+  assert.match(workflow, /uses: \.\/\.github\/workflows\/terraform-development-plan\.yml/);
+  assert.match(workflow, /needs: plan/);
+  assert.match(workflow, /uses: \.\/\.github\/workflows\/terraform-development-apply\.yml/);
+  for (const field of ['plan_run', 'plan_sha256', 'metadata_sha256']) {
+    assert.ok(workflow.includes(`${field}: \${{ needs.plan.outputs.${field} }}`));
+  }
+});
+
 test('uploads only restricted plan files and cleans temporary inputs', () => {
   const f = fixture();
   const uploads = new Map();
@@ -247,6 +271,7 @@ test('uploads only restricted plan files and cleans temporary inputs', () => {
       const variables = JSON.parse(readFileSync(args.find((arg) => arg.startsWith('-var-file=')).slice(10), 'utf8'));
       assert.equal(variables.example, 'private-value');
       assert.equal(variables.environment, 'development');
+      assert.equal(variables.development_capacity_mode, 'testing');
       assert.equal(JSON.parse(readFileSync(path.join(f.root, 'zz-development-imports.tf.json'), 'utf8')).import.length, 1);
       writeFileSync(args.find((arg) => arg.startsWith('-out=')).slice(5), 'saved-plan');
     }
@@ -263,6 +288,10 @@ test('uploads only restricted plan files and cleans temporary inputs', () => {
     assert.equal(uploads.get('identity/123-1.txt'), 'private-plan-text');
     assert.equal(JSON.parse(uploads.get('identity/123-1.json')).sourceCommit, commit);
     assert.equal(JSON.parse(uploads.get('identity/123-1.json')).workflowCommit, f.env.WORKFLOW_COMMIT);
+    assert.equal(
+      readFileSync(f.env.GITHUB_OUTPUT, 'utf8'),
+      `plan_run=123-1\nplan_sha256=${hash(uploads.get('identity/123-1.tfplan'))}\nmetadata_sha256=${hash(uploads.get('identity/123-1.json'))}\n`,
+    );
     assert.ok(commands.some(([command, , action]) => command === 'terraform' && action === 'test'));
     assert.doesNotMatch(messages.join('\n'), /private-value|private-plan-text|test-token/);
     assert.deepEqual(readdirSync(f.temp), []);

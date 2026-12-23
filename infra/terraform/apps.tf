@@ -4,10 +4,10 @@ locals {
     var.development_registry == null ? "" : var.development_registry.server
   ) : azurerm_container_registry.production[0].login_server
   registry_secret_scope = local.development && var.development_registry != null ? (
-    "${azurerm_key_vault.main.id}/secrets/${var.development_registry.password_secret_name}"
+    "${local.key_vault_id}/secrets/${var.development_registry.password_secret_name}"
   ) : null
   registry_secret_url = local.development && var.development_registry != null ? (
-    "${azurerm_key_vault.main.vault_uri}secrets/${var.development_registry.password_secret_name}/${var.development_registry.password_secret_version}"
+    "${local.key_vault_uri}secrets/${var.development_registry.password_secret_name}/${var.development_registry.password_secret_version}"
   ) : null
   api_secret_names = merge(
     var.iam == null ? {} : {
@@ -64,14 +64,14 @@ resource "azurerm_role_assignment" "development_registry_secret" {
 
 resource "azurerm_role_assignment" "api_secrets" {
   for_each             = local.deploy_apps ? local.api_secret_names : {}
-  scope                = "${azurerm_key_vault.main.id}/secrets/${each.value}"
+  scope                = "${local.key_vault_id}/secrets/${each.value}"
   role_definition_name = "Key Vault Secrets User"
   principal_id         = azurerm_user_assigned_identity.runtime["api"].principal_id
 }
 
 resource "azurerm_role_assignment" "web_api_tls_trust" {
   count                = local.deploy_apps && var.development_api_tls != null ? 1 : 0
-  scope                = "${azurerm_key_vault.main.id}/secrets/${var.development_api_tls.trust_secret_name}"
+  scope                = "${local.key_vault_id}/secrets/${var.development_api_tls.trust_secret_name}"
   role_definition_name = "Key Vault Secrets User"
   principal_id         = azurerm_user_assigned_identity.runtime["web"].principal_id
 }
@@ -108,22 +108,22 @@ resource "azurerm_container_app" "api" {
   dynamic "secret" {
     for_each = merge(
       var.iam == null ? {} : {
-        database = "${azurerm_key_vault.main.vault_uri}secrets/${var.iam.database_secret_name}/${var.iam.database_secret_version}"
-        auth0    = "${azurerm_key_vault.main.vault_uri}secrets/${var.iam.auth0_secret_name}/${var.iam.auth0_secret_version}"
+        database = "${local.key_vault_uri}secrets/${var.iam.database_secret_name}/${var.iam.database_secret_version}"
+        auth0    = "${local.key_vault_uri}secrets/${var.iam.auth0_secret_name}/${var.iam.auth0_secret_version}"
       },
       var.managed_verification == null ? {} : {
-        verification-auth0    = "${azurerm_key_vault.main.vault_uri}secrets/${var.managed_verification.auth0_secret_name}/${var.managed_verification.auth0_secret_version}"
-        verification-sendgrid = "${azurerm_key_vault.main.vault_uri}secrets/${var.managed_verification.sendgrid_secret_name}/${var.managed_verification.sendgrid_secret_version}"
+        verification-auth0    = "${local.key_vault_uri}secrets/${var.managed_verification.auth0_secret_name}/${var.managed_verification.auth0_secret_version}"
+        verification-sendgrid = "${local.key_vault_uri}secrets/${var.managed_verification.sendgrid_secret_name}/${var.managed_verification.sendgrid_secret_version}"
       },
       var.shared_rate_limiting == null ? {} : {
-        rate-limit-hash = "${azurerm_key_vault.main.vault_uri}secrets/${var.shared_rate_limiting.hash_secret_name}/${var.shared_rate_limiting.hash_secret_version}"
+        rate-limit-hash = "${local.key_vault_uri}secrets/${var.shared_rate_limiting.hash_secret_name}/${var.shared_rate_limiting.hash_secret_version}"
       },
       var.enterprise_sso == null ? {} : {
-        sso-auth0 = "${azurerm_key_vault.main.vault_uri}secrets/${var.enterprise_sso.secret_name}/${var.enterprise_sso.secret_version}"
+        sso-auth0 = "${local.key_vault_uri}secrets/${var.enterprise_sso.secret_name}/${var.enterprise_sso.secret_version}"
       },
       var.development_api_tls == null ? {} : {
-        tls-certificate = "${azurerm_key_vault.main.vault_uri}secrets/${var.development_api_tls.certificate_secret_name}/${var.development_api_tls.certificate_secret_version}"
-        tls-private-key = "${azurerm_key_vault.main.vault_uri}secrets/${var.development_api_tls.private_key_secret_name}/${var.development_api_tls.private_key_secret_version}"
+        tls-certificate = "${local.key_vault_uri}secrets/${var.development_api_tls.certificate_secret_name}/${var.development_api_tls.certificate_secret_version}"
+        tls-private-key = "${local.key_vault_uri}secrets/${var.development_api_tls.private_key_secret_name}/${var.development_api_tls.private_key_secret_version}"
       }
     )
     content {
@@ -206,7 +206,7 @@ resource "azurerm_container_app" "api" {
             Iam__Auth0InvitationConnection = var.iam.auth0_invitation_connection
           }),
           local.api_encryption_secret_name == null ? {} : {
-            Iam__KeyVaultUri                     = azurerm_key_vault.main.vault_uri
+            Iam__KeyVaultUri                     = local.key_vault_uri
             Iam__KeyVaultManagedIdentityClientId = azurerm_user_assigned_identity.runtime["api"].client_id
             Iam__KeyVaultInvitationKeySecretName = local.api_encryption_secret_name
           },
@@ -380,7 +380,7 @@ resource "azurerm_container_app" "web" {
     content {
       name                = "api-tls-trust"
       identity            = azurerm_user_assigned_identity.runtime["web"].id
-      key_vault_secret_id = "${azurerm_key_vault.main.vault_uri}secrets/${var.development_api_tls.trust_secret_name}/${var.development_api_tls.trust_secret_version}"
+      key_vault_secret_id = "${local.key_vault_uri}secrets/${var.development_api_tls.trust_secret_name}/${var.development_api_tls.trust_secret_version}"
     }
   }
   ingress {

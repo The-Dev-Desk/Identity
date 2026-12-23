@@ -1,0 +1,32 @@
+name: Change development capacity
+
+on:
+  workflow_dispatch:
+    inputs:
+      capacity_mode:
+        description: Idle pauses the worker; testing restores configured worker functions
+        type: choice
+        required: true
+        options: [idle, testing]
+
+permissions:
+  actions: read
+  contents: read
+  id-token: write
+
+jobs:
+  plan:
+    uses: ./.github/workflows/terraform-development-plan.yml
+    with:
+      component: identity
+      capacity_mode: ${{ inputs.capacity_mode }}
+
+  apply:
+    needs: plan
+    uses: ./.github/workflows/terraform-development-apply.yml
+    with:
+      component: identity
+      capacity_mode: ${{ inputs.capacity_mode }}
+      plan_run: ${{ needs.plan.outputs.plan_run }}
+      plan_sha256: ${{ needs.plan.outputs.plan_sha256 }}
+      metadata_sha256: ${{ needs.plan.outputs.metadata_sha256 }}

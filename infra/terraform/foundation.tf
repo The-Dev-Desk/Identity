@@ -24,9 +24,28 @@ locals {
   }, var.resource_names)
   container_apps_environment_id = var.external_container_apps_environment_id == null ? azurerm_container_app_environment.main[0].id : var.external_container_apps_environment_id
   workload_resource_group_name  = var.workload_resource_group_name == null ? var.resource_group_name : var.workload_resource_group_name
+  external_foundation           = var.external_development_foundation != null
+  log_workspace_id              = local.external_foundation ? var.external_development_foundation.workspace_id : azurerm_log_analytics_workspace.main[0].id
+  key_vault_id                  = local.external_foundation ? data.azurerm_key_vault.external[0].id : azurerm_key_vault.main[0].id
+  key_vault_uri                 = local.external_foundation ? data.azurerm_key_vault.external[0].vault_uri : azurerm_key_vault.main[0].vault_uri
+  sql_server_id                 = local.external_foundation ? data.azurerm_mssql_server.external[0].id : azurerm_mssql_server.database[0].id
+  sql_server_fqdn               = local.external_foundation ? data.azurerm_mssql_server.external[0].fully_qualified_domain_name : azurerm_mssql_server.database[0].fully_qualified_domain_name
+}
+
+data "azurerm_key_vault" "external" {
+  count               = local.external_foundation ? 1 : 0
+  name                = split("/", var.external_development_foundation.key_vault_id)[8]
+  resource_group_name = split("/", var.external_development_foundation.key_vault_id)[4]
+}
+
+data "azurerm_mssql_server" "external" {
+  count               = local.external_foundation ? 1 : 0
+  name                = split("/", var.external_development_foundation.sql_server_id)[8]
+  resource_group_name = split("/", var.external_development_foundation.sql_server_id)[4]
 }
 
 resource "azurerm_log_analytics_workspace" "main" {
+  count                           = local.external_foundation ? 0 : 1
   name                            = local.names.workspace
   location                        = var.location
   resource_group_name             = var.resource_group_name
@@ -34,19 +53,28 @@ resource "azurerm_log_analytics_workspace" "main" {
   retention_in_days               = local.development ? 30 : 90
   local_authentication_enabled    = false
   allow_resource_only_permissions = true
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+moved {
+  from = azurerm_log_analytics_workspace.main
+  to   = azurerm_log_analytics_workspace.main[0]
 }
 
 resource "azurerm_application_insights" "main" {
   name                         = local.names.insights
   location                     = var.location
   resource_group_name          = var.resource_group_name
-  workspace_id                 = azurerm_log_analytics_workspace.main.id
+  workspace_id                 = local.log_workspace_id
   application_type             = "web"
   local_authentication_enabled = false
 }
 
 resource "azurerm_user_assigned_identity" "runtime" {
-  for_each            = toset(["api", "web", "worker", "provider", "migration"])
+  for_each            = toset(concat(["api", "web", "worker", "provider"], var.omit_development_migration_identity ? [] : ["migration"]))
   name                = local.names[each.key]
   location            = var.location
   resource_group_name = var.resource_group_name
@@ -62,6 +90,7 @@ resource "azurerm_user_assigned_identity" "runtime" {
 }
 
 resource "azurerm_key_vault" "main" {
+  count                         = local.external_foundation ? 0 : 1
   name                          = local.names.vault
   location                      = var.location
   resource_group_name           = var.resource_group_name
@@ -84,7 +113,13 @@ resource "azurerm_key_vault" "main" {
   }
 }
 
+moved {
+  from = azurerm_key_vault.main
+  to   = azurerm_key_vault.main[0]
+}
+
 resource "azurerm_mssql_server" "database" {
+  count                         = local.external_foundation ? 0 : 1
   name                          = local.names.database
   resource_group_name           = var.resource_group_name
   location                      = var.location
@@ -104,10 +139,15 @@ resource "azurerm_mssql_server" "database" {
   }
 }
 
+moved {
+  from = azurerm_mssql_server.database
+  to   = azurerm_mssql_server.database[0]
+}
+
 resource "azurerm_mssql_virtual_network_rule" "development" {
   count     = local.development ? 1 : 0
   name      = local.names.sql_network_rule
-  server_id = azurerm_mssql_server.database.id
+  server_id = local.sql_server_id
   subnet_id = var.container_apps_subnet_id
 }
 
@@ -136,7 +176,7 @@ resource "azurerm_monitor_diagnostic_setting" "environment" {
   count                          = var.external_container_apps_environment_id == null ? 1 : 0
   name                           = "container-apps-logs"
   target_resource_id             = azurerm_container_app_environment.main[0].id
-  log_analytics_workspace_id     = azurerm_log_analytics_workspace.main.id
+  log_analytics_workspace_id     = local.log_workspace_id
   log_analytics_destination_type = "Dedicated"
 
   enabled_log {
@@ -166,8 +206,8 @@ resource "azurerm_container_registry" "production" {
 locals {
   private_endpoints = local.development ? {} : merge(
     {
-      sql      = { id = azurerm_mssql_server.database.id, group = "sqlServer" }
-      vault    = { id = azurerm_key_vault.main.id, group = "vault" }
+      sql      = { id = local.sql_server_id, group = "sqlServer" }
+      vault    = { id = local.key_vault_id, group = "vault" }
       registry = { id = azurerm_container_registry.production[0].id, group = "registry" }
     },
     var.image_storage_enabled ? {
@@ -204,7 +244,7 @@ resource "azurerm_private_endpoint" "production" {
 }
 
 resource "azurerm_role_assignment" "registry_pull" {
-  for_each             = local.development ? {} : { for key in ["api", "web", "worker", "migration"] : key => azurerm_user_assigned_identity.runtime[key] }
+  for_each             = local.development ? {} : { for key, identity in azurerm_user_assigned_identity.runtime : key => identity if contains(["api", "web", "worker", "migration"], key) }
   scope                = azurerm_container_registry.production[0].id
   role_definition_name = "AcrPull"
   principal_id         = each.value.principal_id

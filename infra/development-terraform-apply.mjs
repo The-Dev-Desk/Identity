@@ -12,7 +12,7 @@ import {
 const protectedTypes = new Set([
   'azurerm_resource_group', 'azurerm_key_vault', 'azurerm_key_vault_secret',
   'azurerm_log_analytics_workspace', 'azurerm_mssql_database', 'azurerm_mssql_server',
-  'azurerm_storage_account', 'azurerm_storage_container',
+  'azurerm_storage_account', 'azurerm_storage_container', 'azurerm_virtual_network',
 ]);
 
 export function validatePlanChanges(plan) {
@@ -30,6 +30,7 @@ export function validatePlanChanges(plan) {
       if (typeof type !== 'string' ||
           /^Microsoft\.Sql\/servers(?:\/databases)?(?:@|$)/i.test(type) ||
           /^Microsoft\.KeyVault\/vaults(?:@|$)/i.test(type) ||
+          /^Microsoft\.OperationalInsights\/workspaces(?:@|$)/i.test(type) ||
           /^Microsoft\.Storage\/storageAccounts(?:@|$)/i.test(type)) {
         throw new Error('The saved plan would delete an unknown or protected AzAPI resource.');
       }
@@ -97,7 +98,7 @@ export function azureStatus(id, token, timeoutMs = 20_000, requestFn = request) 
   });
 }
 
-async function verifyNoOverlap(env, runner, log, status) {
+export async function verifyNoOverlap(env, runner, log, status) {
   const tokenResult = runner('az', [
     'account', 'get-access-token', '--resource', 'https://management.azure.com/',
     '--query', 'accessToken', '--output', 'tsv',
@@ -110,14 +111,14 @@ async function verifyNoOverlap(env, runner, log, status) {
   const legacy = await status(env.LEGACY_ENVIRONMENT_ID, token);
   if (legacy !== 404) throw new Error('The old environment still exists or its absence could not be verified.');
   const replacement = await status(env.EXPECTED_ENVIRONMENT_ID, token);
-  if (env.COMPONENT === 'accounts' ? ![200, 404].includes(replacement) : replacement !== 200) {
+  if (['accounts', 'foundation'].includes(env.COMPONENT) ? ![200, 404].includes(replacement) : replacement !== 200) {
     throw new Error('The replacement environment is unavailable or its status could not be verified.');
   }
 }
 
 export async function runApply(env = process.env, runner = spawnSync, status = azureStatus) {
   requireEnvironment(env, [
-    'COMPONENT', 'SOURCE_REPOSITORY', 'SOURCE_COMMIT', 'WORKFLOW_COMMIT', 'WORKFLOW_TOKEN',
+    'COMPONENT', 'CAPACITY_MODE', 'SOURCE_REPOSITORY', 'SOURCE_COMMIT', 'WORKFLOW_COMMIT', 'WORKFLOW_TOKEN',
     'GITHUB_REPOSITORY', 'GITHUB_WORKSPACE', 'GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT',
     'RUNNER_TEMP', 'GH_TOKEN', 'ARM_CLIENT_ID', 'ARM_TENANT_ID', 'ARM_SUBSCRIPTION_ID',
     'STATE_ACCOUNT', 'STATE_CONTAINER', 'STATE_KEY', 'PLAN_ACCOUNT', 'PLAN_CONTAINER',
@@ -129,7 +130,7 @@ export async function runApply(env = process.env, runner = spawnSync, status = a
       !/^[0-9]+-[0-9]+$/.test(env.APPROVED_PLAN_RUN)) {
     throw new Error('Invalid workflow or reviewed plan run identity.');
   }
-  const prepared = prepareInputs(env.COMPONENT, env.ARM_SUBSCRIPTION_ID, env.PRIVATE_TFVARS, env.PRIVATE_IMPORTS);
+  const prepared = prepareInputs(env.COMPONENT, env.ARM_SUBSCRIPTION_ID, env.PRIVATE_TFVARS, env.PRIVATE_IMPORTS, env.CAPACITY_MODE);
   validateEnvironmentInputs(env, prepared.variables);
   const work = mkdtempSync(path.join(env.RUNNER_TEMP, 'development-apply-'));
   const log = path.join(work, 'diagnostic.txt');
