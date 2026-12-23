@@ -8,11 +8,13 @@ import { pathToFileURL } from 'node:url';
 
 export const roots = {
   accounts: ['infra', 'terraform', 'accounts'],
+  foundation: ['infra', 'terraform', 'shared-foundation'],
   identity: ['infra', 'terraform'],
   billing: ['infra', 'terraform'],
 };
 const requiredChecks = {
   accounts: { 'ci.yml': ['validate-accounts-terraform', 'build'] },
+  foundation: { 'ci.yml': ['validate-shared-foundation-terraform', 'build'] },
   identity: {
     'ci.yml': [
       'validate-terraform', 'web', 'build-and-test',
@@ -28,7 +30,7 @@ const requiredChecks = {
   },
 };
 
-export function prepareInputs(component, subscription, variablesJson, importsJson) {
+export function prepareInputs(component, subscription, variablesJson, importsJson, capacityMode) {
   if (!Object.hasOwn(roots, component) || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(subscription)) {
     throw new Error('Invalid component or subscription configuration.');
   }
@@ -49,6 +51,14 @@ export function prepareInputs(component, subscription, variablesJson, importsJso
   }
   if (component === 'identity' && variables.environment && variables.environment !== 'development') {
     throw new Error('Identity Terraform must target development.');
+  }
+  if (component === 'identity') {
+    if (!['testing', 'idle'].includes(capacityMode) || Object.hasOwn(variables, 'development_capacity_mode')) {
+      throw new Error('Select an Identity capacity mode in the workflow; do not set it in private variables.');
+    }
+    variables.development_capacity_mode = capacityMode;
+  } else if (capacityMode !== 'not-applicable') {
+    throw new Error('Capacity mode must be not-applicable for other Terraform roots.');
   }
   variables.subscription_id = subscription;
   if (component === 'identity') variables.environment = 'development';
@@ -140,6 +150,7 @@ export function validateEnvironmentInputs(env, variables) {
   if (env.LEGACY_ENVIRONMENT_ID.toLowerCase() === env.EXPECTED_ENVIRONMENT_ID.toLowerCase()) {
     throw new Error('The legacy and replacement environments must be distinct.');
   }
+  if (env.COMPONENT === 'foundation') return;
   let configured;
   if (env.COMPONENT === 'accounts') {
     configured = `/subscriptions/${env.ARM_SUBSCRIPTION_ID}/resourceGroups/${variables.resource_group_name}/providers/Microsoft.App/managedEnvironments/${variables.environment_name}`;
@@ -212,9 +223,9 @@ export function verifyGuards(env, source, environmentName, log, runner) {
 
 export function runPlan(env = process.env, runner = spawnSync) {
   requireEnvironment(env, [
-    'COMPONENT', 'SOURCE_REPOSITORY', 'SOURCE_COMMIT', 'WORKFLOW_COMMIT', 'WORKFLOW_TOKEN',
+    'COMPONENT', 'CAPACITY_MODE', 'SOURCE_REPOSITORY', 'SOURCE_COMMIT', 'WORKFLOW_COMMIT', 'WORKFLOW_TOKEN',
     'GITHUB_REPOSITORY', 'GITHUB_WORKSPACE',
-    'GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT', 'RUNNER_TEMP', 'GH_TOKEN',
+    'GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT', 'GITHUB_OUTPUT', 'RUNNER_TEMP', 'GH_TOKEN',
     'ARM_CLIENT_ID', 'ARM_TENANT_ID', 'ARM_SUBSCRIPTION_ID',
     'STATE_ACCOUNT', 'STATE_CONTAINER', 'STATE_KEY', 'PLAN_ACCOUNT', 'PLAN_CONTAINER',
     'PRIVATE_TFVARS', 'PRIVATE_IMPORTS', 'LEGACY_ENVIRONMENT_ID', 'EXPECTED_ENVIRONMENT_ID',
@@ -222,7 +233,7 @@ export function runPlan(env = process.env, runner = spawnSync) {
   if (!/^[0-9]+$/.test(env.GITHUB_RUN_ID) || !/^[0-9]+$/.test(env.GITHUB_RUN_ATTEMPT)) {
     throw new Error('Invalid workflow run identity.');
   }
-  const prepared = prepareInputs(env.COMPONENT, env.ARM_SUBSCRIPTION_ID, env.PRIVATE_TFVARS, env.PRIVATE_IMPORTS);
+  const prepared = prepareInputs(env.COMPONENT, env.ARM_SUBSCRIPTION_ID, env.PRIVATE_TFVARS, env.PRIVATE_IMPORTS, env.CAPACITY_MODE);
   validateEnvironmentInputs(env, prepared.variables);
   const work = mkdtempSync(path.join(env.RUNNER_TEMP, 'development-plan-'));
   const log = path.join(work, 'diagnostic.txt');
@@ -280,9 +291,11 @@ export function runPlan(env = process.env, runner = spawnSync) {
     upload(env, binary, `${prefix}.tfplan`, log, runner);
     upload(env, text, `${prefix}.txt`, log, runner);
     upload(env, metadata, `${prefix}.json`, log, runner);
+    const metadataDigest = hash(readFileSync(metadata));
+    appendFileSync(env.GITHUB_OUTPUT, `plan_run=${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}\nplan_sha256=${digest}\nmetadata_sha256=${metadataDigest}\n`);
     console.log(`Plan run: ${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}`);
     console.log(`Plan SHA-256: ${digest}`);
-    console.log(`Metadata SHA-256: ${hash(readFileSync(metadata))}`);
+    console.log(`Metadata SHA-256: ${metadataDigest}`);
     console.log('Review the restricted text plan and its metadata. This workflow does not apply changes.');
   } catch (error) {
     appendFileSync(log, `${error.message}\n`, { mode: 0o600 });

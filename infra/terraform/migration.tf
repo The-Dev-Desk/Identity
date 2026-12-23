@@ -1,6 +1,6 @@
 resource "azurerm_role_assignment" "migration_secret" {
   count                = local.deploy_apps && var.migration != null ? 1 : 0
-  scope                = "${azurerm_key_vault.main.id}/secrets/${var.migration.connection_secret_name}"
+  scope                = "${local.key_vault_id}/secrets/${var.migration.connection_secret_name}"
   role_definition_name = "Key Vault Secrets User"
   principal_id         = azurerm_user_assigned_identity.runtime["migration"].principal_id
 }
@@ -43,7 +43,7 @@ resource "azapi_resource" "migration_job" {
           [{
             name        = "migration-connection"
             identity    = azurerm_user_assigned_identity.runtime["migration"].id
-            keyVaultUrl = "${azurerm_key_vault.main.vault_uri}secrets/${var.migration.connection_secret_name}/${var.migration.connection_secret_version}"
+            keyVaultUrl = "${local.key_vault_uri}secrets/${var.migration.connection_secret_name}/${var.migration.connection_secret_version}"
           }],
           local.development ? [{
             name        = "registry-password"

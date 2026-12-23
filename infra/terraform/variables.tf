@@ -13,6 +13,17 @@ variable "environment" {
   }
 }
 
+variable "development_capacity_mode" {
+  description = "Development worker capacity: testing runs configured work; idle scales the worker to zero."
+  type        = string
+  default     = "testing"
+
+  validation {
+    condition     = contains(["testing", "idle"], var.development_capacity_mode) && (var.environment == "development" || var.development_capacity_mode == "testing")
+    error_message = "Capacity mode must be testing or idle, and idle is development-only."
+  }
+}
+
 variable "database_name" {
   description = "Database name; use the existing name when adopting a database."
   type        = string
@@ -46,6 +57,32 @@ variable "location" {
 variable "resource_group_name" {
   description = "Name of the existing resource group."
   type        = string
+}
+
+variable "external_development_foundation" {
+  description = "Optional separately managed development workspace, Key Vault, and SQL server. Their lifecycle and vault networking remain outside this root."
+  type = object({
+    workspace_id  = string
+    key_vault_id  = string
+    sql_server_id = string
+  })
+  default = null
+
+  validation {
+    condition = var.external_development_foundation == null ? true : (
+      var.environment == "development" &&
+      alltrue([
+        for item in [
+          { id = var.external_development_foundation.workspace_id, kind = "microsoft\\.operationalinsights/workspaces" },
+          { id = var.external_development_foundation.key_vault_id, kind = "microsoft\\.keyvault/vaults" },
+          { id = var.external_development_foundation.sql_server_id, kind = "microsoft\\.sql/servers" }
+        ] :
+        can(regex("(?i)^/subscriptions/[^/]+/resourcegroups/[^/]+/providers/${item.kind}/[^/]+$", item.id)) &&
+        try(lower(split("/", item.id)[2]) == lower(var.subscription_id), false)
+      ])
+    )
+    error_message = "The external development foundation must contain workspace, vault, and SQL server IDs in the configured subscription."
+  }
 }
 
 variable "external_container_apps_environment_id" {
@@ -304,18 +341,18 @@ variable "development_vault_ip_rules" {
 }
 
 variable "app_images" {
-  description = "Immutable application and migration image references. Null omits workloads and plans deletion of any already managed workloads."
+  description = "Immutable application image references and, when needed, a migration image. Null omits workloads and plans deletion of any already managed workloads."
   type = object({
     api       = string
     web       = string
     worker    = string
-    migration = string
+    migration = optional(string)
   })
   default = null
 
   validation {
     condition = var.app_images == null ? true : alltrue([
-      for image in values(var.app_images) : can(regex("^[a-zA-Z0-9.-]+(/[a-z0-9._-]+)+@sha256:[a-f0-9]{64}$", image))
+      for image in values(var.app_images) : image == null ? true : can(regex("^[a-zA-Z0-9.-]+(/[a-z0-9._-]+)+@sha256:[a-f0-9]{64}$", image))
     ])
     error_message = "Application images must be immutable references ending in a lowercase SHA-256 digest."
   }
@@ -683,7 +720,7 @@ variable "migration" {
 
   validation {
     condition = var.migration == null ? true : (
-      var.app_images != null &&
+      (var.app_images == null ? false : var.app_images.migration != null) &&
       (var.environment != "development" || var.development_registry != null) &&
       can(regex("^[a-zA-Z0-9-]+$", var.migration.connection_secret_name)) &&
       can(regex("^[a-fA-F0-9]{32}$", var.migration.connection_secret_version)) &&
@@ -702,7 +739,17 @@ variable "migration" {
     )
     error_message = "Migration requires an image and a distinct, versioned database connection secret."
   }
+}
 
+variable "omit_development_migration_identity" {
+  description = "For a new development deployment with no migration job, omit the otherwise managed migration identity. Review existing identity state before enabling."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.omit_development_migration_identity || (var.environment == "development" && var.migration == null)
+    error_message = "Omitting the migration identity is supported only in development when no migration job is configured."
+  }
 }
 
 variable "security_alert" {

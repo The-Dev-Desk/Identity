@@ -3,14 +3,19 @@ output "container_apps_environment_id" {
   value       = local.container_apps_environment_id
 }
 
+output "development_capacity_mode" {
+  description = "Selected development worker capacity mode."
+  value       = local.development ? var.development_capacity_mode : null
+}
+
 output "vault_uri" {
   description = "Key Vault URI. Provision secret values separately."
-  value       = azurerm_key_vault.main.vault_uri
+  value       = local.key_vault_uri
 }
 
 output "database_fqdn" {
   description = "Azure SQL server hostname."
-  value       = azurerm_mssql_server.database.fully_qualified_domain_name
+  value       = local.sql_server_fqdn
 }
 
 output "registry_server" {

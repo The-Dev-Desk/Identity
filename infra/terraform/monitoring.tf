@@ -24,7 +24,7 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "security_failures" {
   location                = var.location
   evaluation_frequency    = "PT1M"
   window_duration         = "PT5M"
-  scopes                  = [azurerm_log_analytics_workspace.main.id]
+  scopes                  = [local.log_workspace_id]
   severity                = 2
   enabled                 = true
   auto_mitigation_enabled = true
@@ -63,7 +63,7 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "worker_health" {
   location                = var.location
   evaluation_frequency    = "PT5M"
   window_duration         = "PT${var.operations_alert.health_window_minutes}M"
-  scopes                  = [azurerm_log_analytics_workspace.main.id]
+  scopes                  = [local.log_workspace_id]
   severity                = 2
   enabled                 = true
   auto_mitigation_enabled = true
@@ -100,7 +100,7 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "worker_backlog" {
   location                = var.location
   evaluation_frequency    = "PT5M"
   window_duration         = "PT15M"
-  scopes                  = [azurerm_log_analytics_workspace.main.id]
+  scopes                  = [local.log_workspace_id]
   severity                = 2
   enabled                 = true
   auto_mitigation_enabled = true
@@ -140,7 +140,7 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "worker_failures" {
   location                = var.location
   evaluation_frequency    = "PT5M"
   window_duration         = "PT15M"
-  scopes                  = [azurerm_log_analytics_workspace.main.id]
+  scopes                  = [local.log_workspace_id]
   severity                = 2
   enabled                 = true
   auto_mitigation_enabled = true

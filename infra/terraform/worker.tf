@@ -23,14 +23,14 @@ resource "azurerm_role_assignment" "invitation_key" {
     local.deploy_apps && local.api_encryption_secret_name != null ? ["api"] : [],
     local.deliver_invitations ? ["worker"] : []
   ))
-  scope                = "${azurerm_key_vault.main.id}/secrets/${local.api_encryption_secret_name}"
+  scope                = "${local.key_vault_id}/secrets/${local.api_encryption_secret_name}"
   role_definition_name = "Key Vault Secrets User"
   principal_id         = azurerm_user_assigned_identity.runtime[each.key].principal_id
 }
 
 resource "azurerm_role_assignment" "worker_secrets" {
   for_each             = local.manage_worker ? local.worker_secret_names : {}
-  scope                = "${azurerm_key_vault.main.id}/secrets/${each.value}"
+  scope                = "${local.key_vault_id}/secrets/${each.value}"
   role_definition_name = "Key Vault Secrets User"
   principal_id         = azurerm_user_assigned_identity.runtime["worker"].principal_id
 }
@@ -66,13 +66,13 @@ resource "azurerm_container_app" "worker" {
   }
   dynamic "secret" {
     for_each = merge(
-      { database = "${azurerm_key_vault.main.vault_uri}secrets/${var.worker.database_secret_name}/${var.worker.database_secret_version}" },
+      { database = "${local.key_vault_uri}secrets/${var.worker.database_secret_name}/${var.worker.database_secret_version}" },
       local.deliver_invitations ? {
-        sendgrid = "${azurerm_key_vault.main.vault_uri}secrets/${var.invitation_delivery.sendgrid_secret_name}/${var.invitation_delivery.sendgrid_secret_version}"
+        sendgrid = "${local.key_vault_uri}secrets/${var.invitation_delivery.sendgrid_secret_name}/${var.invitation_delivery.sendgrid_secret_version}"
       } : {},
       var.worker.provider_logs == null ? {} : {
-        provider-database = "${azurerm_key_vault.main.vault_uri}secrets/${var.worker.provider_logs.database_secret_name}/${var.worker.provider_logs.database_secret_version}"
-        auth0-log         = "${azurerm_key_vault.main.vault_uri}secrets/${var.worker.provider_logs.auth0_secret_name}/${var.worker.provider_logs.auth0_secret_version}"
+        provider-database = "${local.key_vault_uri}secrets/${var.worker.provider_logs.database_secret_name}/${var.worker.provider_logs.database_secret_version}"
+        auth0-log         = "${local.key_vault_uri}secrets/${var.worker.provider_logs.auth0_secret_name}/${var.worker.provider_logs.auth0_secret_version}"
       }
     )
     content {
@@ -82,7 +82,7 @@ resource "azurerm_container_app" "worker" {
     }
   }
   template {
-    min_replicas = local.worker_active ? 1 : 0
+    min_replicas = local.worker_active && !(local.development && var.development_capacity_mode == "idle") ? 1 : 0
     max_replicas = 1
     container {
       name   = "worker"
@@ -99,7 +99,7 @@ resource "azurerm_container_app" "worker" {
             Worker__MonitorProviderCheckpoints = tostring(var.worker.provider_logs != null && var.worker.monitoring_enabled)
           },
           local.deliver_invitations ? {
-            Worker__KeyVaultUri                     = azurerm_key_vault.main.vault_uri
+            Worker__KeyVaultUri                     = local.key_vault_uri
             Worker__KeyVaultManagedIdentityClientId = azurerm_user_assigned_identity.runtime["worker"].client_id
             Worker__InvitationKeySecretName         = var.invitation_delivery.encryption_secret_name
             Worker__AcceptanceUri                   = var.invitation_delivery.acceptance_uri

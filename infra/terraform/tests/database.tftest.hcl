@@ -4,6 +4,18 @@ mock_provider "azurerm" {
       tenant_id = "00000000-0000-0000-0000-000000000000"
     }
   }
+  mock_data "azurerm_key_vault" {
+    defaults = {
+      id        = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/shared/providers/Microsoft.KeyVault/vaults/example-shared"
+      vault_uri = "https://example-shared.vault.azure.net/"
+    }
+  }
+  mock_data "azurerm_mssql_server" {
+    defaults = {
+      id                          = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/shared/providers/Microsoft.Sql/servers/example-shared"
+      fully_qualified_domain_name = "example-shared.database.windows.net"
+    }
+  }
   mock_resource "azurerm_log_analytics_workspace" {
     defaults = {
       id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example-rg/providers/Microsoft.OperationalInsights/workspaces/example"
@@ -139,16 +151,103 @@ run "development_database_uses_free_limit" {
 
   assert {
     condition = (
-      azurerm_mssql_server.database.public_network_access_enabled &&
-      azurerm_mssql_server.database.azuread_administrator[0].azuread_authentication_only &&
-      azurerm_key_vault.main.network_acls[0].default_action == "Deny" &&
-      contains(azurerm_key_vault.main.network_acls[0].virtual_network_subnet_ids, var.container_apps_subnet_id) &&
-      azurerm_log_analytics_workspace.main.retention_in_days == 30 &&
+      azurerm_mssql_server.database[0].public_network_access_enabled &&
+      azurerm_mssql_server.database[0].azuread_administrator[0].azuread_authentication_only &&
+      azurerm_key_vault.main[0].network_acls[0].default_action == "Deny" &&
+      contains(azurerm_key_vault.main[0].network_acls[0].virtual_network_subnet_ids, var.container_apps_subnet_id) &&
+      azurerm_log_analytics_workspace.main[0].retention_in_days == 30 &&
       length(azurerm_mssql_virtual_network_rule.development) == 1 &&
       length(azurerm_private_endpoint.production) == 0
     )
     error_message = "Development must restrict SQL and vault access to configured networks and require Entra-only SQL authentication."
   }
+}
+
+run "external_development_foundation_is_not_owned_by_identity" {
+  command = plan
+
+  variables {
+    environment = "development"
+    external_development_foundation = {
+      workspace_id  = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/shared/providers/Microsoft.OperationalInsights/workspaces/example-shared"
+      key_vault_id  = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/shared/providers/Microsoft.KeyVault/vaults/example-shared"
+      sql_server_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/shared/providers/Microsoft.Sql/servers/example-shared"
+    }
+  }
+
+  assert {
+    condition = (
+      length(azurerm_log_analytics_workspace.main) == 0 &&
+      length(azurerm_key_vault.main) == 0 &&
+      length(azurerm_mssql_server.database) == 0 &&
+      azurerm_application_insights.main.workspace_id == var.external_development_foundation.workspace_id &&
+      azapi_resource.database[0].parent_id == var.external_development_foundation.sql_server_id &&
+      azurerm_mssql_virtual_network_rule.development[0].server_id == var.external_development_foundation.sql_server_id &&
+      output.vault_uri == "https://example-shared.vault.azure.net/" &&
+      output.database_fqdn == "example-shared.database.windows.net"
+    )
+    error_message = "The external foundation must be referenced without creating or managing the shared resources."
+  }
+}
+
+run "external_foundation_is_development_only" {
+  command = plan
+
+  variables {
+    environment = "production"
+    external_development_foundation = {
+      workspace_id  = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/shared/providers/Microsoft.OperationalInsights/workspaces/example-shared"
+      key_vault_id  = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/shared/providers/Microsoft.KeyVault/vaults/example-shared"
+      sql_server_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/shared/providers/Microsoft.Sql/servers/example-shared"
+    }
+  }
+
+  expect_failures = [var.external_development_foundation]
+}
+
+run "external_foundation_adopts_database_on_external_server" {
+  command = plan
+
+  variables {
+    environment                         = "development"
+    adopt_existing_development_database = true
+    external_development_foundation = {
+      workspace_id  = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/shared/providers/Microsoft.OperationalInsights/workspaces/example-shared"
+      key_vault_id  = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/shared/providers/Microsoft.KeyVault/vaults/example-shared"
+      sql_server_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/shared/providers/Microsoft.Sql/servers/example-shared"
+    }
+  }
+
+  override_resource {
+    target = azapi_resource.adopted_database["existing"]
+    values = {
+      id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/shared/providers/Microsoft.Sql/servers/example-shared/databases/Identity"
+    }
+  }
+
+  assert {
+    condition = (
+      length(azapi_resource.database) == 0 &&
+      azapi_resource.adopted_database["existing"].parent_id == var.external_development_foundation.sql_server_id &&
+      data.azapi_resource.database_to_adopt["existing"].resource_id == "${var.external_development_foundation.sql_server_id}/databases/Identity"
+    )
+    error_message = "Database adoption must target the external server and must not create another database."
+  }
+}
+
+run "external_foundation_rejects_another_subscription" {
+  command = plan
+
+  variables {
+    environment = "development"
+    external_development_foundation = {
+      workspace_id  = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/shared/providers/Microsoft.OperationalInsights/workspaces/example-shared"
+      key_vault_id  = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/shared/providers/Microsoft.KeyVault/vaults/example-shared"
+      sql_server_id = "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/shared/providers/Microsoft.Sql/servers/example-shared"
+    }
+  }
+
+  expect_failures = [var.external_development_foundation]
 }
 
 run "development_database_adoption" {
@@ -620,13 +719,13 @@ run "production_database_uses_provisioned_compute" {
 
   assert {
     condition = (
-      !azurerm_mssql_server.database.public_network_access_enabled &&
-      azurerm_mssql_server.database.minimum_tls_version == "1.2" &&
-      azurerm_mssql_server.database.azuread_administrator[0].azuread_authentication_only &&
-      !azurerm_key_vault.main.public_network_access_enabled &&
-      azurerm_key_vault.main.purge_protection_enabled &&
-      azurerm_key_vault.main.rbac_authorization_enabled &&
-      azurerm_key_vault.main.network_acls[0].default_action == "Deny" &&
+      !azurerm_mssql_server.database[0].public_network_access_enabled &&
+      azurerm_mssql_server.database[0].minimum_tls_version == "1.2" &&
+      azurerm_mssql_server.database[0].azuread_administrator[0].azuread_authentication_only &&
+      !azurerm_key_vault.main[0].public_network_access_enabled &&
+      azurerm_key_vault.main[0].purge_protection_enabled &&
+      azurerm_key_vault.main[0].rbac_authorization_enabled &&
+      azurerm_key_vault.main[0].network_acls[0].default_action == "Deny" &&
       !azurerm_container_registry.production[0].public_network_access_enabled &&
       !azurerm_container_registry.production[0].admin_enabled &&
       azurerm_container_registry.production[0].sku == "Premium" &&
@@ -634,8 +733,8 @@ run "production_database_uses_provisioned_compute" {
       !azurerm_container_app_environment.main[0].internal_load_balancer_enabled &&
       azurerm_container_app_environment.main[0].public_network_access == "Enabled" &&
       azurerm_container_app_environment.main[0].logs_destination == "azure-monitor" &&
-      !azurerm_log_analytics_workspace.main.local_authentication_enabled &&
-      azurerm_log_analytics_workspace.main.retention_in_days == 90 &&
+      !azurerm_log_analytics_workspace.main[0].local_authentication_enabled &&
+      azurerm_log_analytics_workspace.main[0].retention_in_days == 90 &&
       !azurerm_application_insights.main.local_authentication_enabled &&
       azurerm_monitor_diagnostic_setting.environment[0].log_analytics_destination_type == "Dedicated" &&
       length(azurerm_private_endpoint.production) == 3 &&
@@ -903,6 +1002,96 @@ run "development_workloads_keep_api_private" {
   }
 }
 
+run "development_without_migration_resources" {
+  command = plan
+
+  variables {
+    environment                         = "development"
+    omit_development_migration_identity = true
+    app_images = {
+      api    = "ghcr.io/example/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      web    = "ghcr.io/example/web@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      worker = "ghcr.io/example/worker@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+    development_registry = {
+      server                  = "ghcr.io"
+      username                = "example"
+      password_secret_name    = "registry-password"
+      password_secret_version = "00000000000000000000000000000000"
+    }
+  }
+
+  assert {
+    condition = (
+      !contains(keys(azurerm_user_assigned_identity.runtime), "migration") &&
+      length(azapi_resource.migration_job) == 0 &&
+      length(azurerm_role_assignment.migration_secret) == 0 &&
+      !contains(keys(azurerm_role_assignment.development_registry_secret), "migration")
+    )
+    error_message = "The opt-in development configuration must not create migration resources."
+  }
+}
+
+run "migration_job_requires_migration_image" {
+  command = plan
+
+  variables {
+    environment = "development"
+    app_images = {
+      api    = "ghcr.io/example/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      web    = "ghcr.io/example/web@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      worker = "ghcr.io/example/worker@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+    development_registry = {
+      server                  = "ghcr.io"
+      username                = "example"
+      password_secret_name    = "registry-password"
+      password_secret_version = "00000000000000000000000000000000"
+    }
+    migration = {
+      connection_secret_name    = "migration-database"
+      connection_secret_version = "55555555555555555555555555555555"
+    }
+  }
+  expect_failures = [var.migration]
+}
+
+run "omitting_migration_identity_rejects_job" {
+  command = plan
+
+  variables {
+    environment                         = "development"
+    omit_development_migration_identity = true
+    app_images = {
+      api       = "ghcr.io/example/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      web       = "ghcr.io/example/web@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      worker    = "ghcr.io/example/worker@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      migration = "ghcr.io/example/migration@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+    development_registry = {
+      server                  = "ghcr.io"
+      username                = "example"
+      password_secret_name    = "registry-password"
+      password_secret_version = "00000000000000000000000000000000"
+    }
+    migration = {
+      connection_secret_name    = "migration-database"
+      connection_secret_version = "55555555555555555555555555555555"
+    }
+  }
+  expect_failures = [var.omit_development_migration_identity]
+}
+
+run "omitting_migration_identity_rejects_production" {
+  command = plan
+
+  variables {
+    environment                         = "production"
+    omit_development_migration_identity = true
+  }
+  expect_failures = [var.omit_development_migration_identity]
+}
+
 run "development_workloads_can_use_external_environment" {
   command = plan
 
@@ -959,8 +1148,8 @@ run "development_workloads_can_use_external_environment" {
       azapi_resource.migration_job[0].parent_id == "/subscriptions/${var.subscription_id}/resourceGroups/${var.workload_resource_group_name}" &&
       one([for value in azurerm_container_app.web[0].template[0].container[0].env : value.value if value.name == "BILLING_PROXY_ENABLED"]) == "true" &&
       one([for value in azurerm_container_app.web[0].template[0].container[0].env : value.value if value.name == "BILLING_API_UPSTREAM"]) == var.billing_api_upstream &&
-      azurerm_mssql_server.database.resource_group_name == var.resource_group_name &&
-      azurerm_key_vault.main.resource_group_name == var.resource_group_name &&
+      azurerm_mssql_server.database[0].resource_group_name == var.resource_group_name &&
+      azurerm_key_vault.main[0].resource_group_name == var.resource_group_name &&
       alltrue([
         for alert in [
           azurerm_monitor_scheduled_query_rules_alert_v2.security_failures[0],
@@ -1458,7 +1647,7 @@ run "invitation_delivery_is_private_and_secret_scoped" {
       one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__VerificationAuth0ClientId"]) == "verification-client" &&
       one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__VerificationSenderEmail"]) == "verify@example.invalid" &&
       one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__VerificationTemplateId"]) == "d-aabbcc" &&
-      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__KeyVaultUri"]) == azurerm_key_vault.main.vault_uri &&
+      one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__KeyVaultUri"]) == azurerm_key_vault.main[0].vault_uri &&
       one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.value if env.name == "Iam__KeyVaultManagedIdentityClientId"]) == azurerm_user_assigned_identity.runtime["api"].client_id &&
       one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.secret_name if env.name == "Iam__VerificationAuth0ClientSecret"]) == "verification-auth0" &&
       one([for env in azurerm_container_app.api[0].template[0].container[0].env : env.secret_name if env.name == "Iam__VerificationSendGridApiKey"]) == "verification-sendgrid" &&
@@ -2276,7 +2465,7 @@ run "managed_database_state_moves_without_replacement" {
   }
 
   override_resource {
-    target          = azurerm_mssql_server.database
+    target          = azurerm_mssql_server.database[0]
     override_during = plan
     values = {
       id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.Sql/servers/example"
@@ -2287,4 +2476,89 @@ run "managed_database_state_moves_without_replacement" {
     condition     = azapi_resource.database[0].id == run.legacy_managed_database.database_id
     error_message = "The original database state must move to the indexed address without replacement."
   }
+}
+
+run "development_worker_idle_preserves_configuration" {
+  command   = apply
+  state_key = "worker-capacity"
+
+  variables {
+    environment               = "development"
+    development_capacity_mode = "idle"
+    app_images = {
+      api       = "ghcr.io/example/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      web       = "ghcr.io/example/web@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      worker    = "ghcr.io/example/worker@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      migration = "ghcr.io/example/migration@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+    development_registry = {
+      server                  = "ghcr.io"
+      username                = "example"
+      password_secret_name    = "registry-password"
+      password_secret_version = "00000000000000000000000000000000"
+    }
+    worker = {
+      database_secret_name    = "worker-database"
+      database_secret_version = "33333333333333333333333333333333"
+      maintenance_enabled     = true
+      monitoring_enabled      = true
+    }
+  }
+
+  assert {
+    condition = (
+      azurerm_container_app.worker[0].template[0].min_replicas == 0 &&
+      azurerm_container_app.worker[0].template[0].max_replicas == 1 &&
+      length(azurerm_container_app.worker[0].ingress) == 0 &&
+      one([for value in azurerm_container_app.worker[0].template[0].container[0].env : value.value if value.name == "Worker__MaintenanceEnabled"]) == "true" &&
+      one([for value in azurerm_container_app.worker[0].template[0].container[0].env : value.value if value.name == "Worker__MonitoringEnabled"]) == "true" &&
+      length(azurerm_role_assignment.worker_secrets) == 1 &&
+      output.development_capacity_mode == "idle"
+    )
+    error_message = "Idle must scale the worker to zero without removing its configured functions or credentials."
+  }
+}
+
+run "development_worker_testing_restores_configured_capacity" {
+  command   = apply
+  state_key = "worker-capacity"
+
+  variables {
+    environment               = "development"
+    development_capacity_mode = "testing"
+    app_images = {
+      api       = "ghcr.io/example/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      web       = "ghcr.io/example/web@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      worker    = "ghcr.io/example/worker@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      migration = "ghcr.io/example/migration@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+    development_registry = {
+      server                  = "ghcr.io"
+      username                = "example"
+      password_secret_name    = "registry-password"
+      password_secret_version = "00000000000000000000000000000000"
+    }
+    worker = {
+      database_secret_name    = "worker-database"
+      database_secret_version = "33333333333333333333333333333333"
+      maintenance_enabled     = true
+      monitoring_enabled      = true
+    }
+  }
+
+  assert {
+    condition     = azurerm_container_app.worker[0].template[0].min_replicas == 1 && output.development_capacity_mode == "testing"
+    error_message = "Testing must restore the configured active worker."
+  }
+}
+
+run "idle_capacity_rejected_in_production" {
+  command = plan
+
+  variables {
+    environment               = "production"
+    development_capacity_mode = "idle"
+  }
+
+  expect_failures = [var.development_capacity_mode]
 }
