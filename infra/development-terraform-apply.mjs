@@ -65,15 +65,34 @@ export function validateBinding(env, metadata, contents, prepared, lock, created
   }
 }
 
-export function azureStatus(id, token) {
+export function azureStatus(id, token, timeoutMs = 20_000, requestFn = request) {
   return new Promise((resolve, reject) => {
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+      reject(new Error('Azure environment check timed out.'));
+      return;
+    }
+    let timer;
+    let settled = false;
+    const finish = (error, code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (error) reject(error);
+      else resolve(code);
+    };
     const url = new URL(`https://management.azure.com${id}?api-version=2024-03-01`);
-    const req = request(url, { method: 'GET', headers: { Authorization: `Bearer ${token}` }, timeout: 20_000 }, (res) => {
+    const req = requestFn(url, { method: 'GET', headers: { Authorization: `Bearer ${token}` }, timeout: timeoutMs }, (res) => {
+      res.on('aborted', () => finish(new Error('Azure environment response was interrupted.')));
+      res.on('error', () => finish(new Error('Azure environment response was interrupted.')));
+      res.on('close', () => {
+        if (!res.complete) finish(new Error('Azure environment response was interrupted.'));
+      });
+      res.on('end', () => finish(null, res.statusCode));
       res.resume();
-      res.on('end', () => resolve(res.statusCode));
     });
+    timer = setTimeout(() => req.destroy(new Error('Azure environment check timed out.')), timeoutMs);
     req.on('timeout', () => req.destroy(new Error('Azure environment check timed out.')));
-    req.on('error', () => reject(new Error('Azure environment check failed.')));
+    req.on('error', () => finish(new Error('Azure environment check failed.')));
     req.end();
   });
 }

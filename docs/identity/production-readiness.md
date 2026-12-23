@@ -135,7 +135,9 @@ with the reviewed inventory, refuses an existing replacement, and writes
 preflight and result diagnostics only to
 private storage. It removes only the reviewed apps, jobs, certificates, and
 old environment; SQL, Key Vault, and managed identities are not targeted.
-If it fails after deletion begins, re-inventory and review the remainder before
+Azure environment deletion is asynchronous and can take time; the job waits for
+confirmed absence. If it fails after deletion begins, inspect its private
+diagnostic and Azure state, then re-inventory and review the remainder before
 retrying. The Azure-managed network resources are cleaned up by Azure.
 
 Independent review is the default. For a temporary development-only exception,

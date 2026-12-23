@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { mkdtempSync, mkdirSync, readdirSync, rmdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { hash } from './development-terraform-plan.mjs';
-import { runTeardown, validateInventory, verifyInventory } from './development-environment-teardown.mjs';
+import { azureStatus } from './development-terraform-apply.mjs';
+import { runTeardown, validateInventory, verifyInventory, waitForEnvironmentDeletion } from './development-environment-teardown.mjs';
 
 const subscription = '11111111-2222-3333-4444-555555555555';
 const commit = 'a'.repeat(40);
@@ -45,6 +47,7 @@ function fixture() {
       APPROVED_INVENTORY_SHA256: hash(json),
       DNS_RECOVERY_CONFIRMED: 'true',
       INVENTORY_ACCESS_CONFIRMED: 'true',
+      TEARDOWN_DEADLINE_UNIX_MS: String(Date.now() + 50 * 60 * 1000),
     },
     temp,
     cleanup() {
@@ -141,6 +144,77 @@ test('requires an exact live inventory and rejects unknown or malformed workload
   assert.throws(() => verifyInventory(inventory, apps, jobs, certificates, [...resources, { id: `${legacy}/storages/unreviewed` }]));
 });
 
+test('waits for asynchronous deletion and rejects unverifiable or overdue deletion', async () => {
+  let checks = 0;
+  let delays = 0;
+  await waitForEnvironmentDeletion(legacy, 'token', async () => ++checks === 3 ? 404 : 200, 90_000,
+    async () => { delays++; }, () => 0);
+  assert.equal(delays, 2);
+  await assert.rejects(() => waitForEnvironmentDeletion(legacy, 'token', async () => 403, 90_000, async () => {}, () => 0));
+  let time = 0;
+  await assert.rejects(() => waitForEnvironmentDeletion(legacy, 'token', async () => 200, 60_000,
+    async (ms) => { time += ms; }, () => time));
+});
+
+test('bounds Azure status requests and rejects interrupted responses', async () => {
+  const fakeRequest = (event) => (_url, _options, callback) => {
+    const req = new EventEmitter();
+    req.destroy = () => req.emit('error', new Error('interrupted'));
+    req.end = () => {
+      if (event === 'timeout') return;
+      queueMicrotask(() => {
+        const res = new EventEmitter();
+        res.statusCode = 404;
+        res.complete = event === 'end';
+        res.resume = () => {};
+        callback(res);
+        res.emit(event);
+      });
+    };
+    return req;
+  };
+  assert.equal(await azureStatus(legacy, 'token', 100, fakeRequest('end')), 404);
+  for (const event of ['aborted', 'close', 'timeout']) {
+    await assert.rejects(() => azureStatus(legacy, 'token', 5, fakeRequest(event)));
+  }
+});
+
+test('reserves time for a private diagnostic when preflight uses the deadline', async () => {
+  const f = fixture();
+  const commands = [];
+  const baseRunner = runnerFor(commands);
+  const original = console.error;
+  let time = 0;
+  f.env.TEARDOWN_DEADLINE_UNIX_MS = '1000';
+  console.error = () => {};
+  try {
+    await runTeardown(f.env, (command, args, options) => {
+      const result = baseRunner(command, args, options);
+      if (args.includes('teardown/123-1-preflight.txt')) time = 1000;
+      return result;
+    }, async (id) => id === legacy ? 200 : 404, async () => {}, () => time);
+    assert.equal(commands.filter((args) => args[0] === 'az' && args.includes('delete')).length, 0);
+    assert.ok(commands.some((args) => args.includes('teardown/123-1-failure.txt')));
+    assert.equal(process.exitCode, 1);
+  } finally {
+    process.exitCode = 0;
+    console.error = original;
+    f.cleanup();
+  }
+});
+
+test('rejects invalid deadlines without creating temporary files', async () => {
+  const f = fixture();
+  try {
+    for (const deadline of ['invalid', String(Date.now() + 60 * 60 * 1000)]) {
+      await assert.rejects(() => runTeardown({ ...f.env, TEARDOWN_DEADLINE_UNIX_MS: deadline }));
+      assert.deepEqual(readdirSync(f.temp), []);
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
 test('deletes only reviewed resources after protected checks and a private preflight', async () => {
   const f = fixture();
   const commands = [];
@@ -157,6 +231,7 @@ test('deletes only reviewed resources after protected checks and a private prefl
     const deletes = commands.filter(([command, ...args]) => command === 'az' && args.includes('delete'));
     assert.deepEqual(deletes.map((args) => args[args.indexOf(args.includes('--certificate') ? '--certificate' : '--ids') + 1]),
       [...inventory.apps, ...inventory.jobs, ...inventory.certificates, legacy]);
+    assert.ok(deletes.at(-1).includes('--no-wait'));
     const preflight = commands.findIndex((args) => args.includes('upload'));
     assert.ok(preflight >= 0 && preflight < commands.indexOf(deletes[0]));
     assert.doesNotMatch(messages.join('\n'), /private-token|subscriptions/);
