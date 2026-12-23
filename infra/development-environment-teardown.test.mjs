@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { hash } from './development-terraform-plan.mjs';
-import { runTeardown, validateInventory, verifyInventory } from './development-environment-teardown.mjs';
+import { runTeardown, validateInventory, verifyInventory, waitForEnvironmentDeletion } from './development-environment-teardown.mjs';
 
 const subscription = '11111111-2222-3333-4444-555555555555';
 const commit = 'a'.repeat(40);
@@ -141,6 +141,18 @@ test('requires an exact live inventory and rejects unknown or malformed workload
   assert.throws(() => verifyInventory(inventory, apps, jobs, certificates, [...resources, { id: `${legacy}/storages/unreviewed` }]));
 });
 
+test('waits for asynchronous deletion and rejects unverifiable or overdue deletion', async () => {
+  let checks = 0;
+  let delays = 0;
+  await waitForEnvironmentDeletion(legacy, 'token', async () => ++checks === 3 ? 404 : 200,
+    async () => { delays++; }, () => 0);
+  assert.equal(delays, 2);
+  await assert.rejects(() => waitForEnvironmentDeletion(legacy, 'token', async () => 403, async () => {}, () => 0));
+  let time = 0;
+  await assert.rejects(() => waitForEnvironmentDeletion(legacy, 'token', async () => 200,
+    async (ms) => { time += ms; }, () => time));
+});
+
 test('deletes only reviewed resources after protected checks and a private preflight', async () => {
   const f = fixture();
   const commands = [];
@@ -157,6 +169,7 @@ test('deletes only reviewed resources after protected checks and a private prefl
     const deletes = commands.filter(([command, ...args]) => command === 'az' && args.includes('delete'));
     assert.deepEqual(deletes.map((args) => args[args.indexOf(args.includes('--certificate') ? '--certificate' : '--ids') + 1]),
       [...inventory.apps, ...inventory.jobs, ...inventory.certificates, legacy]);
+    assert.ok(deletes.at(-1).includes('--no-wait'));
     const preflight = commands.findIndex((args) => args.includes('upload'));
     assert.ok(preflight >= 0 && preflight < commands.indexOf(deletes[0]));
     assert.doesNotMatch(messages.join('\n'), /private-token|subscriptions/);

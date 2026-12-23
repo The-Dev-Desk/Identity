@@ -79,7 +79,18 @@ export function verifyInventory(inventory, apps, jobs, certificates, resources) 
   }
 }
 
-export async function runTeardown(env = process.env, runner = spawnSync, status = azureStatus) {
+export async function waitForEnvironmentDeletion(id, token, status, delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), now = Date.now) {
+  const deadline = now() + 50 * 60 * 1000;
+  while (now() < deadline) {
+    const result = await status(id, token);
+    if (result === 404) return;
+    if (result !== 200) throw new Error('Legacy environment deletion status could not be verified.');
+    await delay(30_000);
+  }
+  throw new Error('Legacy environment deletion did not finish within the workflow deadline.');
+}
+
+export async function runTeardown(env = process.env, runner = spawnSync, status = azureStatus, delay, now) {
   requireEnvironment(env, [
     'SOURCE_REPOSITORY', 'SOURCE_COMMIT', 'WORKFLOW_COMMIT', 'WORKFLOW_TOKEN', 'GITHUB_REPOSITORY',
     'GITHUB_WORKSPACE', 'GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT', 'RUNNER_TEMP', 'GH_TOKEN',
@@ -133,10 +144,8 @@ export async function runTeardown(env = process.env, runner = spawnSync, status 
     for (const id of inventory.certificates) {
       az(['containerapp', 'env', 'certificate', 'delete', '--resource-group', match[1], '--name', match[2], '--certificate', id, '--yes', '--output', 'none']);
     }
-    az(['containerapp', 'env', 'delete', '--ids', env.LEGACY_ENVIRONMENT_ID, '--yes', '--output', 'none']);
-    if (await status(env.LEGACY_ENVIRONMENT_ID, token.stdout.trim()) !== 404) {
-      throw new Error('Legacy environment deletion could not be verified.');
-    }
+    az(['containerapp', 'env', 'delete', '--ids', env.LEGACY_ENVIRONMENT_ID, '--yes', '--no-wait', '--output', 'none']);
+    await waitForEnvironmentDeletion(env.LEGACY_ENVIRONMENT_ID, token.stdout.trim(), status, delay, now);
     upload(diagnosticEnv, log, `${prefix}-result.txt`, log, runner);
     console.log('The reviewed legacy environment was removed. Deploy and verify the replacement separately.');
   } catch (error) {
