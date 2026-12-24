@@ -28,7 +28,7 @@ function fixture(identity) {
   const env = {
     PROBE_IDENTITY: identity, ARM_SUBSCRIPTION_ID: subscription,
     STATE_CONTAINER: 'state-container', PLAN_CONTAINER: 'plan-container',
-    PRIVATE_TFVARS: JSON.stringify(variables),
+    PRIVATE_TFVARS: JSON.stringify(variables), GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '1',
   };
   const principal = identity === 'plan' ? plan : apply;
   const calls = [];
@@ -37,6 +37,8 @@ function fixture(identity) {
     calls.push({ method, container, url });
     const role = Object.values(variables.role_assignments).find((entry) => entry.principal_id === principal && entry.container === container);
     if (method === 'GET' && url.includes('?restype=container')) return { status: role ? 200 : 403 };
+    if (method === 'GET' && url.includes('data-access-canary-')) return { status: 200, body: 'non-sensitive shared access probe' };
+    if (method === 'DELETE' && url.includes('data-access-canary-')) return { status: 403 };
     if (method === 'PUT') return {
       status: role?.role_definition_id.endsWith(contributor) ? 201 : 403,
       headers: new Headers({ 'x-ms-version-id': 'example-version' }),
@@ -51,12 +53,12 @@ function fixture(identity) {
 for (const identity of ['plan', 'apply']) test(`verifies and cleans disposable ${identity} writes and denied operations`, async () => {
   const f = fixture(identity);
   await probeDataAccess(f.env, f.principal, f.request, () => id);
-  assert.equal(f.calls.filter((call) => call.method === 'DELETE').length, 2);
+  assert.equal(f.calls.filter((call) => call.method === 'DELETE').length, identity === 'plan' ? 2 : 3);
   if (identity === 'plan') {
-    assert.equal(f.calls.filter((call) => call.container === 'diag-container').length, 1);
+    assert.equal(f.calls.filter((call) => call.container === 'diag-container').length, 2);
   } else {
     assert.equal(f.calls.filter((call) => call.container === 'plan-container' && call.method === 'PUT').length, 1);
-    assert.equal(f.calls.filter((call) => call.container === 'plan-container' && call.method === 'DELETE').length, 0);
+    assert.equal(f.calls.filter((call) => call.container === 'plan-container' && call.method === 'DELETE').length, 1);
   }
 });
 
@@ -77,7 +79,7 @@ test('removes unexpected write access before reporting it', async () => {
     return f.request(method, url, ...args);
   };
   await assert.rejects(probeDataAccess(f.env, f.principal, request, () => id), /Unexpected write access/);
-  assert.equal(f.calls.filter((call) => call.container === 'plan-container' && call.method === 'DELETE').length, 1);
+  assert.equal(f.calls.filter((call) => call.container === 'plan-container' && call.method === 'DELETE').length, 2);
 });
 
 test('reports uncertain creation without suppressing cleanup details', async () => {
@@ -107,4 +109,28 @@ test('removes the current blob and reports missing version metadata', async () =
   };
   await assert.rejects(probeDataAccess(f.env, f.principal, request, () => id), /Version cleanup requires inspection/);
   assert.equal(f.calls.filter((call) => call.method === 'DELETE').length, 1);
+});
+
+test('rejects write-only diagnostic access even when listing is denied', async () => {
+  const f = fixture('plan');
+  const request = async (method, url, ...args) => {
+    if (url.includes('/diag-container/') && method === 'PUT') {
+      return { status: 201, headers: new Headers({ 'x-ms-version-id': 'example-version' }) };
+    }
+    if (url.includes('/diag-container/') && ['GET', 'DELETE'].includes(method)) return { status: 403 };
+    return f.request(method, url, ...args);
+  };
+  await assert.rejects(probeDataAccess(f.env, f.principal, request, () => id), /Cleanup required for diag-container/);
+});
+
+test('requires apply to read, but not delete, the shared plan canary', async () => {
+  const f = fixture('apply');
+  await assert.rejects(probeDataAccess(f.env, f.principal, async (method, url, ...args) => {
+    if (method === 'GET' && url.includes('data-access-canary-')) return { status: 403 };
+    return f.request(method, url, ...args);
+  }, () => id), /cannot read the plan canary/);
+  await assert.rejects(probeDataAccess(f.env, f.principal, async (method, url, ...args) => {
+    if (method === 'DELETE' && url.includes('data-access-canary-')) return { status: 202 };
+    return f.request(method, url, ...args);
+  }, () => id), /Unexpected plan canary delete result/);
 });

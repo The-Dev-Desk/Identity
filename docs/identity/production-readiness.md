@@ -255,10 +255,12 @@ identify the apply identity. Remove all three decoys after every probe outcome.
 
 After provisioning, `state-backend-data-probe` checks the reviewed replacement
 account using each protected plan and apply identity. It verifies the expected
-container reads, disposable writes and denied operations. Inspect its log
-after every outcome and remove all reported disposable blob versions; deleting
-the current blob alone leaves versions behind when versioning is enabled.
-Temporary elevated cleanup access must be removed immediately afterward.
+container reads, disposable writes and denied operations. The plan identity
+leaves a non-sensitive canary for the apply identity to read and test for
+denied deletion. Inspect the log after every outcome and remove the canary,
+all disposable blobs and their versions; deleting the current blob alone
+leaves versions behind when versioning is enabled. Temporary elevated cleanup
+access must be removed immediately afterward.
 
 The `state-backend` component creates a new, separately owned state account
 using an existing backend and a distinct unused state key. Its plan refuses an

@@ -41,14 +41,26 @@ export function probeConfiguration(env, principal) {
 
 export async function probeDataAccess(env, principal, request, newId = randomUUID) {
   const { account, containers, expected } = probeConfiguration(env, principal);
+  if (!/^[0-9]+$/.test(env.GITHUB_RUN_ID ?? '') || !/^[0-9]+$/.test(env.GITHUB_RUN_ATTEMPT ?? '')) {
+    throw new Error('Invalid workflow run identity.');
+  }
+  const canary = `data-access-canary-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}.txt`;
   const requestBlob = (method, container, name, headers = {}, body) => request(method,
     `https://${account}.blob.core.windows.net/${container}/${name}`, headers, body);
+  if (env.PROBE_IDENTITY === 'apply') {
+    console.log(`Shared probe canary: ${env.PLAN_CONTAINER}/${canary}`);
+    const read = await requestBlob('GET', env.PLAN_CONTAINER, canary);
+    if (read.status !== 200 || read.body !== 'non-sensitive shared access probe') {
+      throw new Error('Apply identity cannot read the plan canary.');
+    }
+    const denied = await requestBlob('DELETE', env.PLAN_CONTAINER, canary);
+    if (denied.status !== 403) throw new Error(`Unexpected plan canary delete result: ${denied.status}; inspect and clean it up.`);
+  }
   for (const container of containers) {
     const role = expected.get(container);
     const listing = await request('GET', `https://${account}.blob.core.windows.net/${container}?restype=container&comp=list&maxresults=1`);
     const expectedStatus = role ? 200 : 403;
     if (listing.status !== expectedStatus) throw new Error(`Unexpected list access to ${container}: ${listing.status}.`);
-    if (!role) continue;
     const id = newId();
     if (!guid.test(id)) throw new Error('Invalid disposable blob ID.');
     const name = `data-access-probe-${id}.txt`;
@@ -81,6 +93,20 @@ export async function probeDataAccess(env, principal, request, newId = randomUUI
     } else if (role === contributor || response.status !== 403) {
       throw new Error(`Unexpected write result for ${container}/${name}: ${response.status}.`);
     }
+  }
+  if (env.PROBE_IDENTITY === 'plan') {
+    console.log(`Shared probe canary: ${env.PLAN_CONTAINER}/${canary}`);
+    let response;
+    try {
+      response = await requestBlob('PUT', env.PLAN_CONTAINER, canary,
+        { 'x-ms-blob-type': 'BlockBlob', 'if-none-match': '*' }, 'non-sensitive shared access probe');
+    } catch {
+      throw new Error(`Unknown creation result for shared canary ${canary}; inspect and clean it up.`);
+    }
+    if (response.status !== 201) throw new Error(`Shared canary creation failed: ${response.status}; inspect and clean it up.`);
+    const version = response.headers.get('x-ms-version-id');
+    console.log(`Shared probe canary version: ${env.PLAN_CONTAINER}/${canary} ${version ?? '(missing)'}`);
+    if (!version) throw new Error(`Version cleanup requires inspection of shared canary ${canary}.`);
   }
 }
 

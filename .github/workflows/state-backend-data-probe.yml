@@ -13,20 +13,11 @@ concurrency:
   queue: max
 
 jobs:
-  probe:
+  plan:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        include:
-          - identity: plan
-            environment: development-terraform-plan
-          - identity: apply
-            environment: development-terraform-apply
-    environment: ${{ matrix.environment }}
+    environment: development-terraform-plan
     concurrency:
       group: development-deployment
       cancel-in-progress: false
@@ -54,7 +45,46 @@ jobs:
           ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-          PROBE_IDENTITY: ${{ matrix.identity }}
+          PROBE_IDENTITY: plan
+          PRIVATE_TFVARS: ${{ secrets.STATE_BACKEND_TFVARS }}
+          STATE_CONTAINER: ${{ secrets.STATE_CONTAINER }}
+          PLAN_CONTAINER: ${{ secrets.PLAN_CONTAINER }}
+        run: node infra/state-backend-data-probe.mjs
+
+  apply:
+    needs: plan
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: development-terraform-apply
+    concurrency:
+      group: development-deployment
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout reviewed probe
+        uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - name: Authenticate to Azure
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Verify reviewed storage access
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW_COMMIT: ${{ github.sha }}
+          ALLOW_DEVELOPMENT_SELF_REVIEW: ${{ vars.ALLOW_DEVELOPMENT_SELF_REVIEW }}
+          ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          PROBE_IDENTITY: apply
           PRIVATE_TFVARS: ${{ secrets.STATE_BACKEND_TFVARS }}
           STATE_CONTAINER: ${{ secrets.STATE_CONTAINER }}
           PLAN_CONTAINER: ${{ secrets.PLAN_CONTAINER }}
