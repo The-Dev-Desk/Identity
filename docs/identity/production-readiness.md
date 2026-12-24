@@ -295,10 +295,17 @@ set `IDENTITY_STAGED_TFVARS` and `IDENTITY_STAGED_IMPORTS` in both protected
 Terraform environments, then set the environment variable
 `IDENTITY_INPUT_PROFILE` to `staged` in both. The imports secret is a JSON
 array, including `[]` when no imports are needed. An unset profile retains
-the original inputs; any other profile or missing staged secret fails closed.
+the original inputs; an unknown profile or missing selected secret fails closed.
 Plan and apply bind the selected inputs by hash. A staged input set is a full
 configuration, not a patch: omitting workloads can plan their deletion, so
 review all changes and state ownership before applying.
+
+For a separate Identity migration-stage configuration, use
+`IDENTITY_MIGRATION_TFVARS`, `IDENTITY_MIGRATION_IMPORTS`, and
+`IDENTITY_INPUT_PROFILE=migration` in both protected environments. These
+inputs are independent of the original and staged profiles and must define
+the complete desired configuration. Review the full plan, existing state,
+permissions, and recovery before applying.
 
 Billing supports the same independent staging mechanism using
 `BILLING_STAGED_TFVARS`, `BILLING_STAGED_IMPORTS`,

@@ -52,6 +52,23 @@ test('selects staged Identity inputs without replacing or falling back to existi
   assert.deepEqual(selectPrivateInputs({ ...env, COMPONENT: 'billing', IDENTITY_INPUT_PROFILE: 'staged' }), [env.PRIVATE_TFVARS, env.PRIVATE_IMPORTS]);
 });
 
+test('selects independent Identity migration inputs and fails closed if incomplete', () => {
+  const env = {
+    COMPONENT: 'identity',
+    IDENTITY_INPUT_PROFILE: 'migration',
+    PRIVATE_TFVARS: '{"original":true}',
+    PRIVATE_IMPORTS: '[]',
+    IDENTITY_STAGED_TFVARS: '{"staged":true}',
+    IDENTITY_STAGED_IMPORTS: '[]',
+    IDENTITY_MIGRATION_TFVARS: '{"migration":true}',
+    IDENTITY_MIGRATION_IMPORTS: '[]',
+  };
+  assert.deepEqual(selectPrivateInputs(env), [env.IDENTITY_MIGRATION_TFVARS, env.IDENTITY_MIGRATION_IMPORTS]);
+  assert.throws(() => selectPrivateInputs({ ...env, IDENTITY_MIGRATION_TFVARS: '' }));
+  assert.throws(() => selectPrivateInputs({ ...env, IDENTITY_MIGRATION_IMPORTS: '' }));
+  assert.deepEqual(selectPrivateInputs({ ...env, COMPONENT: 'billing' }), [env.PRIVATE_TFVARS, env.PRIVATE_IMPORTS]);
+});
+
 test('selects only Billing staged inputs and fails closed on incomplete profiles', () => {
   const env = {
     COMPONENT: 'billing',
@@ -360,12 +377,15 @@ test('exposes private Terraform inputs only to the plan or apply step', () => {
     assert.ok(steps, `${name} workflow must have steps`);
     const step = steps.split(name === 'plan' ? '      - name: Create restricted plan' : '      - name: Apply exact reviewed plan')[1];
     assert.ok(step, `${name} workflow must have its Terraform step`);
-    for (const variable of ['WORKFLOW_TOKEN', 'ARM_CLIENT_ID', 'ARM_TENANT_ID', 'ARM_SUBSCRIPTION_ID', 'STATE_ACCOUNT', 'PLAN_ACCOUNT', 'PRIVATE_TFVARS', 'PRIVATE_IMPORTS', 'IDENTITY_INPUT_PROFILE', 'IDENTITY_STAGED_TFVARS', 'IDENTITY_STAGED_IMPORTS', 'BILLING_INPUT_PROFILE', 'BILLING_STAGED_TFVARS', 'BILLING_STAGED_IMPORTS', 'BILLING_MIGRATION_TFVARS', 'BILLING_MIGRATION_IMPORTS', 'LEGACY_ENVIRONMENT_ID', 'EXPECTED_ENVIRONMENT_ID']) {
+    for (const variable of ['WORKFLOW_TOKEN', 'ARM_CLIENT_ID', 'ARM_TENANT_ID', 'ARM_SUBSCRIPTION_ID', 'STATE_ACCOUNT', 'PLAN_ACCOUNT', 'PRIVATE_TFVARS', 'PRIVATE_IMPORTS', 'IDENTITY_INPUT_PROFILE', 'IDENTITY_STAGED_TFVARS', 'IDENTITY_STAGED_IMPORTS', 'IDENTITY_MIGRATION_TFVARS', 'IDENTITY_MIGRATION_IMPORTS', 'BILLING_INPUT_PROFILE', 'BILLING_STAGED_TFVARS', 'BILLING_STAGED_IMPORTS', 'BILLING_MIGRATION_TFVARS', 'BILLING_MIGRATION_IMPORTS', 'LEGACY_ENVIRONMENT_ID', 'EXPECTED_ENVIRONMENT_ID']) {
       assert.doesNotMatch(job, new RegExp(`^      ${variable}:`, 'm'));
       assert.match(step, new RegExp(`^          ${variable}:`, 'm'));
     }
     for (const [variable, source] of [['BILLING_INPUT_PROFILE', 'vars.BILLING_INPUT_PROFILE'], ['BILLING_STAGED_TFVARS', 'secrets.BILLING_STAGED_TFVARS'], ['BILLING_STAGED_IMPORTS', 'secrets.BILLING_STAGED_IMPORTS'], ['BILLING_MIGRATION_TFVARS', 'secrets.BILLING_MIGRATION_TFVARS'], ['BILLING_MIGRATION_IMPORTS', 'secrets.BILLING_MIGRATION_IMPORTS']]) {
       assert.ok(step.includes(`${variable}: \${{ inputs.component == 'billing' && ${source} || '' }}`));
+    }
+    for (const suffix of ['TFVARS', 'IMPORTS']) {
+      assert.ok(step.includes(`IDENTITY_MIGRATION_${suffix}: \${{ inputs.component == 'identity' && secrets.IDENTITY_MIGRATION_${suffix} || '' }}`));
     }
   }
 });
@@ -410,13 +430,14 @@ test('capacity workflow invokes the protected plan before the bound apply', () =
   }
 });
 
-for (const staged of [false, true]) test(`uploads only restricted plan files using ${staged ? 'staged' : 'original'} inputs and cleans temporary inputs`, () => {
+for (const profile of ['', 'staged', 'migration']) test(`uploads only restricted plan files using ${profile || 'original'} inputs and cleans temporary inputs`, () => {
   const f = fixture();
-  if (staged) {
+  if (profile) {
+    const prefix = `IDENTITY_${profile.toUpperCase()}`;
     Object.assign(f.env, {
-      IDENTITY_INPUT_PROFILE: 'staged',
-      IDENTITY_STAGED_TFVARS: f.env.PRIVATE_TFVARS,
-      IDENTITY_STAGED_IMPORTS: f.env.PRIVATE_IMPORTS,
+      IDENTITY_INPUT_PROFILE: profile,
+      [`${prefix}_TFVARS`]: f.env.PRIVATE_TFVARS,
+      [`${prefix}_IMPORTS`]: f.env.PRIVATE_IMPORTS,
       PRIVATE_TFVARS: '',
       PRIVATE_IMPORTS: '',
     });
