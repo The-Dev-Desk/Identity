@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { delegationCondition, probe, verifyProtection } from './state-backend-rbac-probe.mjs';
+
+const subscription = '11111111-1111-1111-1111-111111111111';
+const plan = '22222222-2222-2222-2222-222222222222';
+const apply = '33333333-3333-3333-3333-333333333333';
+const reader = 'acdd72a7-3385-48ef-bd42-f606fba81ae7';
+const storage = '17d1049b-9a84-46fb-8f53-869881c3d3ab';
+const blobReader = '2a2b9908-6ea1-4ae2-8e65-a410df84e7d1';
+const blobContributor = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe';
+const rbac = 'f58310d9-a9f6-439a-9e8d-f62e7b41a168';
+const scope = `/subscriptions/${subscription}/resourceGroups/example`;
+const reviewed = {
+  a: { role_definition_id: blobContributor, principal_id: plan },
+  b: { role_definition_id: blobContributor, principal_id: apply },
+  c: { role_definition_id: blobReader, principal_id: apply },
+};
+
+function fixture() {
+  let number = 0;
+  const entry = (role, principal, extra = {}) => ({
+    id: `${scope}/providers/Microsoft.Authorization/roleAssignments/${String(++number).repeat(8)}-1111-1111-1111-111111111111`,
+    properties: { scope, roleDefinitionId: role, principalId: principal, ...extra },
+  });
+  const entries = [
+    entry(reader, plan), entry(storage, apply), entry(blobContributor, apply),
+    entry(reader, apply), entry(blobReader, plan),
+    entry(rbac, apply, { condition: delegationCondition(reviewed), conditionVersion: '2.0' }),
+  ];
+  const env = {
+    ARM_SUBSCRIPTION_ID: subscription,
+    PRIVATE_TFVARS: JSON.stringify({ subscription_id: subscription, resource_group_name: 'example', role_assignments: reviewed }),
+  };
+  const results = [201, 200, 403, 403, 403, 403];
+  const calls = [];
+  const request = async (method, path, body) => {
+    calls.push({ method, path, body });
+    if (method === 'GET') return { status: 200, body: { value: path.includes('/resources?') ? [] : entries } };
+    return { status: results.shift() };
+  };
+  return { entries, env, results, request, calls };
+}
+
+test('probes allowed writes and deletes and denies both role and principal violations', async () => {
+  const f = fixture();
+  await probe(f.env, f.request);
+  assert.deepEqual(f.calls.map((call) => call.method), ['GET', 'GET', 'PUT', 'DELETE', 'PUT', 'DELETE', 'PUT', 'DELETE']);
+});
+
+test('rejects altered conditions and unsafe inputs before writing', async () => {
+  const f = fixture();
+  f.entries.at(-1).properties.condition = 'true';
+  await assert.rejects(probe(f.env, f.request), /exact conditional delegation/);
+  assert.equal(f.calls.filter((call) => call.method !== 'GET').length, 0);
+  assert.throws(() => delegationCondition({ invalid: { principal_id: plan, role_definition_id: reader } }), /Only reviewed blob roles/);
+});
+
+test('fails explicitly when access is not denied or cleanup fails', async () => {
+  const f = fixture();
+  f.results.splice(0, f.results.length, 201, 200, 409);
+  await assert.rejects(probe(f.env, f.request), /not denied/);
+  const cleanup = fixture();
+  cleanup.results.splice(0, cleanup.results.length, 201, 403);
+  await assert.rejects(probe(cleanup.env, cleanup.request), /requires administrator cleanup/);
+});
+
+test('requires current main and protected approval before probing', () => {
+  const sha = 'a'.repeat(40);
+  const env = {
+    GITHUB_REF: 'refs/heads/main', GITHUB_REPOSITORY: 'example/identity',
+    GH_TOKEN: 'token', WORKFLOW_COMMIT: sha,
+  };
+  const environment = {
+    can_admins_bypass: false,
+    protection_rules: [{ type: 'required_reviewers', prevent_self_review: true, reviewers: [{ type: 'User' }] }],
+    deployment_branch_policy: { protected_branches: false, custom_branch_policies: true },
+  };
+  const outputs = [
+    sha, sha, JSON.stringify(environment),
+    JSON.stringify({ total_count: 1, branch_policies: [{ name: 'main', type: 'branch' }] }),
+    JSON.stringify({ total_count: 1, workflow_runs: [{ id: 1, run_attempt: 1, event: 'push', head_sha: sha }] }),
+    JSON.stringify({ total_count: 1, jobs: [{ name: 'build-and-test', status: 'completed', conclusion: 'success' }] }),
+  ];
+  verifyProtection(env, () => ({ status: 0, stdout: outputs.shift() }));
+  assert.throws(() => verifyProtection({ ...env, GITHUB_REF: 'refs/heads/test' }), /main branch/);
+});
