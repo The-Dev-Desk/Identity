@@ -39,7 +39,8 @@ export function delegationCondition(assignments) {
 }
 
 export async function probe(env, request, newId = randomUUID) {
-  const variables = JSON.parse(env.PRIVATE_TFVARS || '{}');
+  let variables;
+  try { variables = JSON.parse(env.PRIVATE_TFVARS || '{}'); } catch { throw new Error('Invalid private Terraform inputs.'); }
   if (!guid.test(variables.subscription_id ?? '') ||
       !same(variables.subscription_id, env.ARM_SUBSCRIPTION_ID) ||
       !/^[a-z0-9_.()-]{1,90}$/i.test(variables.resource_group_name ?? '')) {
@@ -106,6 +107,13 @@ export async function probe(env, request, newId = randomUUID) {
   if (![200, 204].includes(removed.status)) {
     throw new Error(`Disposable assignment ${id} requires administrator cleanup (${removed.status}).`);
   }
+  let checkRemoved;
+  try {
+    checkRemoved = await request('GET', assignmentPath(id));
+  } catch {
+    throw new Error(`Assignment ${id} has an unknown cleanup result; administrator inspection is required.`);
+  }
+  if (checkRemoved.status !== 404) throw new Error(`Disposable assignment ${id} requires administrator inspection.`);
   for (const [principal, role, decoy] of [
     [apply, roles.reader, applyReader],
     [plan, roles.blobReader, blobDecoys[0]],
@@ -128,6 +136,12 @@ export async function probe(env, request, newId = randomUUID) {
       throw new Error(`Decoy assignment ${decoyId} has an unknown deletion result; administrator inspection is required.`);
     }
     if (deniedDelete.status !== 403) throw new Error(`Disallowed assignment delete was not denied (${deniedDelete.status}).`);
+    const checkDecoy = await request('GET', assignmentPath(decoyId));
+    if (checkDecoy.status !== 200 || !same(checkDecoy.body?.properties?.scope, scope) ||
+        !same(checkDecoy.body?.properties?.principalId, principal) ||
+        suffix(checkDecoy.body?.properties?.roleDefinitionId) !== role) {
+      throw new Error('The denied-operation decoy could not be verified.');
+    }
   }
 }
 

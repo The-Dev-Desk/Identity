@@ -36,7 +36,12 @@ function fixture() {
   const calls = [];
   const request = async (method, path, body) => {
     calls.push({ method, path, body });
-    if (method === 'GET') return { status: 200, body: { value: path.includes('/resources?') ? [] : entries } };
+    if (method === 'GET') {
+      if (path.includes('/resources?')) return { status: 200, body: { value: [] } };
+      if (path.includes('/roleAssignments?')) return { status: 200, body: { value: entries } };
+      const entry = entries.find((item) => path.startsWith(`${item.id}?`));
+      return entry ? { status: 200, body: entry } : { status: 404 };
+    }
     return { status: results.shift() };
   };
   return { entries, env, results, request, calls };
@@ -45,7 +50,7 @@ function fixture() {
 test('probes allowed writes and deletes and denies both role and principal violations', async () => {
   const f = fixture();
   await probe(f.env, f.request);
-  assert.deepEqual(f.calls.map((call) => call.method), ['GET', 'GET', 'PUT', 'DELETE', 'PUT', 'DELETE', 'PUT', 'DELETE']);
+  assert.deepEqual(f.calls.map((call) => call.method), ['GET', 'GET', 'PUT', 'DELETE', 'GET', 'PUT', 'DELETE', 'GET', 'PUT', 'DELETE', 'GET']);
 });
 
 test('rejects altered conditions and unsafe inputs before writing', async () => {
@@ -63,6 +68,20 @@ test('fails explicitly when access is not denied or cleanup fails', async () => 
   const cleanup = fixture();
   cleanup.results.splice(0, cleanup.results.length, 201, 403);
   await assert.rejects(probe(cleanup.env, cleanup.request), /requires administrator cleanup/);
+});
+
+test('rejects a missing decoy even if a delete returns forbidden', async () => {
+  const f = fixture();
+  const request = async (method, path, body) => {
+    if (method === 'GET' && path.startsWith(`${f.entries[3].id}?`)) return { status: 404 };
+    return f.request(method, path, body);
+  };
+  await assert.rejects(probe(f.env, request), /decoy could not be verified/);
+});
+
+test('never probes a resource group containing resources', async () => {
+  const f = fixture();
+  await assert.rejects(probe(f.env, async () => ({ status: 200, body: { value: [{}] } })), /empty dedicated/);
 });
 
 test('requires current main and protected approval before probing', () => {
