@@ -317,6 +317,17 @@ and is rejected for production or when a migration job is configured. It
 would remove an existing managed migration identity from the plan, so inspect
 the state and review any deletion before enabling it.
 
+To prepare only a development migration job, leave `app_images` unset and
+provide an immutable `development_migration_image`, `development_registry`,
+and the versioned `migration` database-secret reference. The migration
+identity must not be omitted. This creates a manual job and its scoped secret
+grants, not the API, web app, or worker; it does not run a migration. Verify
+the image, SQL permissions, Key Vault access, network connectivity, and
+recovery before starting it. If workloads are already managed, omitting
+`app_images` plans their removal; review the full plan before applying.
+When moving to application deployment, remove
+`development_migration_image` and use `app_images.migration` instead.
+
 The managed workspace, vault, and SQL server now use indexed Terraform
 addresses; update any explicit import addresses accordingly. Their moved
 blocks preserve existing state addresses. All three are protected from

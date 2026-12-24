@@ -365,6 +365,21 @@ variable "app_images" {
 
 }
 
+variable "development_migration_image" {
+  description = "Immutable migration image for a development migration job without application workloads. Null keeps the normal app_images migration image."
+  type        = string
+  default     = null
+
+  validation {
+    condition = var.development_migration_image == null ? true : (
+      var.environment == "development" &&
+      var.app_images == null &&
+      can(regex("^[a-zA-Z0-9.-]+(/[a-z0-9._-]+)+@sha256:[a-f0-9]{64}$", var.development_migration_image))
+    )
+    error_message = "A standalone migration image requires development, a migration configuration, no application images, and an immutable SHA-256 reference."
+  }
+}
+
 variable "worker" {
   description = "Optional worker configuration. Set all processing flags false to keep it idle."
   type = object({
@@ -725,8 +740,8 @@ variable "migration" {
   default = null
 
   validation {
-    condition = var.migration == null ? true : (
-      (var.app_images == null ? false : var.app_images.migration != null) &&
+    condition = var.migration == null ? var.development_migration_image == null : (
+      (var.app_images == null ? var.development_migration_image != null : var.app_images.migration != null) &&
       (var.environment != "development" || var.development_registry != null) &&
       can(regex("^[a-zA-Z0-9-]+$", var.migration.connection_secret_name)) &&
       can(regex("^[a-fA-F0-9]{32}$", var.migration.connection_secret_version)) &&

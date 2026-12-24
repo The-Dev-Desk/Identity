@@ -1051,6 +1051,109 @@ run "development_without_migration_resources" {
   }
 }
 
+run "development_migration_without_application_workloads" {
+  command = plan
+
+  variables {
+    environment                 = "development"
+    development_migration_image = "ghcr.io/example/migration@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    development_registry = {
+      server                  = "ghcr.io"
+      username                = "example"
+      password_secret_name    = "registry-password"
+      password_secret_version = "00000000000000000000000000000000"
+    }
+    migration = {
+      connection_secret_name    = "migration-database"
+      connection_secret_version = "55555555555555555555555555555555"
+    }
+  }
+
+  assert {
+    condition = (
+      length(azurerm_container_app.api) == 0 &&
+      length(azurerm_container_app.web) == 0 &&
+      length(azurerm_container_app.worker) == 0 &&
+      keys(azurerm_role_assignment.development_registry_secret) == ["migration"] &&
+      length(azurerm_role_assignment.migration_secret) == 1 &&
+      azapi_resource.migration_job[0].body.properties.template.containers[0].image == var.development_migration_image &&
+      azapi_resource.migration_job[0].body.properties.configuration.triggerType == "Manual" &&
+      azapi_resource.migration_job[0].body.properties.configuration.replicaRetryLimit == 0
+    )
+    error_message = "Standalone development migration must deploy only its manual job and its secret grants."
+  }
+}
+
+run "standalone_migration_image_rejects_unconfigured_job" {
+  command = plan
+
+  variables {
+    environment                 = "development"
+    development_migration_image = "ghcr.io/example/migration@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+  }
+  expect_failures = [var.migration]
+}
+
+run "standalone_migration_image_rejects_production" {
+  command = plan
+
+  variables {
+    environment                 = "production"
+    development_migration_image = "ghcr.io/example/migration@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    migration = {
+      connection_secret_name    = "migration-database"
+      connection_secret_version = "55555555555555555555555555555555"
+    }
+  }
+  expect_failures = [var.development_migration_image]
+}
+
+run "standalone_migration_image_rejects_mutable_reference" {
+  command = plan
+
+  variables {
+    environment                 = "development"
+    development_migration_image = "ghcr.io/example/migration:latest"
+    development_registry = {
+      server                  = "ghcr.io"
+      username                = "example"
+      password_secret_name    = "registry-password"
+      password_secret_version = "00000000000000000000000000000000"
+    }
+    migration = {
+      connection_secret_name    = "migration-database"
+      connection_secret_version = "55555555555555555555555555555555"
+    }
+  }
+  expect_failures = [var.development_migration_image]
+}
+
+run "standalone_migration_image_rejects_application_images" {
+  command = plan
+
+  variables {
+    environment                 = "development"
+    development_migration_image = "ghcr.io/example/migration@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    app_images = {
+      api       = "ghcr.io/example/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      web       = "ghcr.io/example/web@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      worker    = "ghcr.io/example/worker@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      migration = "ghcr.io/example/migration@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+    development_registry = {
+      server                  = "ghcr.io"
+      username                = "example"
+      password_secret_name    = "registry-password"
+      password_secret_version = "00000000000000000000000000000000"
+    }
+    migration = {
+      connection_secret_name    = "migration-database"
+      connection_secret_version = "55555555555555555555555555555555"
+    }
+  }
+  expect_failures = [var.development_migration_image]
+}
+
 run "migration_job_requires_migration_image" {
   command = plan
 
