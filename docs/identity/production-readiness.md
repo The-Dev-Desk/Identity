@@ -336,6 +336,13 @@ recovery before starting it. If workloads are already managed, omitting
 When moving to application deployment, remove
 `development_migration_image` and use `app_images.migration` instead.
 
+The development image publication job attests the tested migration image.
+The migration workflow requires that attestation to match the exact image
+digest, repository, CI workflow identity, current main revision and a
+GitHub-hosted runner. An image published before this attestation was added
+must be republished for the current main revision. Provenance does not replace
+review of the workflow, migration, job configuration, backup or permissions.
+
 The managed workspace, vault, and SQL server now use indexed Terraform
 addresses; update any explicit import addresses accordingly. Their moved
 blocks preserve existing state addresses. All three are protected from
