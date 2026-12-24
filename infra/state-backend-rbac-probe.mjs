@@ -15,10 +15,12 @@ const roles = {
 const suffix = (value) => String(value ?? '').split('/').at(-1).toLowerCase();
 const same = (left, right) => String(left).toLowerCase() === String(right).toLowerCase();
 
-export function delegationCondition(assignments) {
+export function delegationCondition(assignments, recovery = false) {
   if (!assignments || typeof assignments !== 'object' || Array.isArray(assignments)) {
     throw new Error('Reviewed role assignments are required.');
   }
+  if (typeof recovery !== 'boolean') throw new Error('Invalid delegation condition mode.');
+  const requiredRoles = recovery ? [roles.blobContributor] : [roles.blobReader, roles.blobContributor];
   const allowed = new Map();
   for (const assignment of Object.values(assignments)) {
     const role = suffix(assignment.role_definition_id);
@@ -29,7 +31,9 @@ export function delegationCondition(assignments) {
     if (!allowed.has(role)) allowed.set(role, new Set());
     allowed.get(role).add(principal);
   }
-  if (allowed.size !== 2) throw new Error('Both blob roles are required for this probe.');
+  if (allowed.size !== requiredRoles.length || requiredRoles.some((role) => !allowed.has(role))) {
+    throw new Error('The reviewed blob roles do not match this probe.');
+  }
   const clause = (source) => [...allowed.entries()].sort().map(([role, principals]) =>
     `(@${source}[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {${role}} AND ` +
     `@${source}[Microsoft.Authorization/roleAssignments:PrincipalId] ForAnyOfAnyValues:GuidEquals {${[...principals].sort().join(', ')}})`
@@ -39,13 +43,21 @@ export function delegationCondition(assignments) {
 }
 
 export async function probe(env, request, tokenObjectId, newId = randomUUID) {
-  const { variables } = prepareInputs('state-backend', env.ARM_SUBSCRIPTION_ID, env.PRIVATE_TFVARS, '[]', 'not-applicable');
+  const component = env.PROBE_COMPONENT || 'state-backend';
+  if (!['state-backend', 'state-recovery'].includes(component)) throw new Error('Invalid delegation probe component.');
+  const recovery = component === 'state-recovery';
+  const { variables } = prepareInputs(component, env.ARM_SUBSCRIPTION_ID, env.PRIVATE_TFVARS, '[]', 'not-applicable');
   if (!guid.test(variables.subscription_id ?? '') ||
       !same(variables.subscription_id, env.ARM_SUBSCRIPTION_ID) ||
       !/^[a-z0-9_.()-]{1,90}$/i.test(variables.resource_group_name ?? '')) {
     throw new Error('Invalid or mismatched subscription or resource group.');
   }
-  const condition = delegationCondition(variables.role_assignments);
+  const condition = delegationCondition(variables.role_assignments, recovery);
+  const reviewed = Object.values(variables.role_assignments);
+  const recoveryTarget = recovery ? reviewed[0]?.principal_id : undefined;
+  if (recovery && (reviewed.length !== 1 || !guid.test(recoveryTarget ?? ''))) {
+    throw new Error('The probe identities do not match the reviewed role matrix.');
+  }
   const scope = `/subscriptions/${variables.subscription_id}/resourceGroups/${variables.resource_group_name}`;
   const list = async (path) => {
     const response = await request('GET', path);
@@ -62,33 +74,44 @@ export async function probe(env, request, tokenObjectId, newId = randomUUID) {
   const withRole = (role) => assignments.filter((entry) => suffix(entry.properties.roleDefinitionId) === role);
   const storageAdmins = withRole(roles.storageContributor);
   const ordinaryReaders = withRole(roles.reader);
-  if (storageAdmins.length !== 1 || ordinaryReaders.length !== 2) {
+  if (storageAdmins.length !== 1 || ordinaryReaders.length !== (recovery ? 3 : 2)) {
     throw new Error('Expected bootstrap and probe assignments are missing or ambiguous.');
   }
   const apply = storageAdmins[0].properties.principalId.toLowerCase();
-  const planReader = ordinaryReaders.find((entry) => !same(entry.properties.principalId, apply));
+  const decoyRole = recovery ? roles.blobContributor : roles.blobReader;
+  const planReaders = ordinaryReaders.filter((entry) =>
+    !same(entry.properties.principalId, apply) &&
+    withRole(decoyRole).some((decoy) => same(decoy.properties.principalId, entry.properties.principalId)));
+  const planReader = planReaders[0];
   const applyReader = ordinaryReaders.find((entry) => same(entry.properties.principalId, apply));
+  const targetReader = recovery && ordinaryReaders.find((entry) => same(entry.properties.principalId, recoveryTarget));
   const plan = planReader?.properties.principalId.toLowerCase();
-  if (!guid.test(apply) || !guid.test(plan ?? '') || !applyReader) throw new Error('Cannot identify the probe principals.');
+  if (planReaders.length !== 1 || !guid.test(apply) || !guid.test(plan ?? '') || !applyReader || (recovery && !targetReader)) {
+    throw new Error('Cannot identify the probe principals.');
+  }
   if (!guid.test(tokenObjectId ?? '') || !same(tokenObjectId, apply)) {
     throw new Error('The authenticated identity is not the expected apply principal.');
   }
-  const blobDecoys = withRole(roles.blobReader).filter((entry) => same(entry.properties.principalId, plan));
+  const blobDecoys = withRole(decoyRole).filter((entry) => same(entry.properties.principalId, plan));
   const delegation = withRole(roles.rbacAdministrator).filter((entry) => same(entry.properties.principalId, apply));
   if (blobDecoys.length !== 1 || delegation.length !== 1 ||
       delegation[0].properties.conditionVersion !== '2.0' || delegation[0].properties.condition !== condition) {
     throw new Error('Probe decoy or exact conditional delegation is missing.');
   }
-  const reviewed = Object.values(variables.role_assignments);
   const isReviewed = (principal, role) => reviewed.some((item) =>
     same(item.principal_id, principal) && suffix(item.role_definition_id) === role);
-  if (!isReviewed(apply, roles.blobReader) || isReviewed(plan, roles.blobReader)) {
+  const target = recovery ? recoveryTarget : apply;
+  const targetRole = recovery ? roles.blobContributor : roles.blobReader;
+  if (recovery
+    ? reviewed.length !== 1 || !guid.test(target ?? '') || same(target, apply) || same(target, plan) ||
+      !isReviewed(target, targetRole) || isReviewed(plan, targetRole)
+    : !isReviewed(apply, targetRole) || isReviewed(plan, targetRole)) {
     throw new Error('The probe identities do not match the reviewed role matrix.');
   }
   const assignmentPath = (id) => `${scope}/providers/Microsoft.Authorization/roleAssignments/${id}?api-version=2022-04-01`;
-  const payload = (principal, role) => ({ properties: {
+  const payload = (principal, role, principalType = 'ServicePrincipal') => ({ properties: {
     principalId: principal,
-    principalType: 'ServicePrincipal',
+    principalType,
     roleDefinitionId: `/subscriptions/${variables.subscription_id}/providers/Microsoft.Authorization/roleDefinitions/${role}`,
   } });
   const id = newId();
@@ -96,7 +119,7 @@ export async function probe(env, request, tokenObjectId, newId = randomUUID) {
   console.log(`Disposable probe assignment ID: ${id}`);
   let allowed;
   try {
-    allowed = await request('PUT', assignmentPath(id), payload(apply, roles.blobReader));
+    allowed = await request('PUT', assignmentPath(id), payload(target, targetRole, recovery ? 'User' : 'ServicePrincipal'));
   } catch {
     throw new Error(`Assignment ${id} has an unknown creation result; administrator inspection is required.`);
   }
@@ -117,16 +140,16 @@ export async function probe(env, request, tokenObjectId, newId = randomUUID) {
     throw new Error(`Assignment ${id} has an unknown cleanup result; administrator inspection is required.`);
   }
   if (checkRemoved.status !== 404) throw new Error(`Disposable assignment ${id} requires administrator inspection.`);
-  for (const [principal, role, decoy] of [
-    [apply, roles.reader, applyReader],
-    [plan, roles.blobReader, blobDecoys[0]],
+  for (const [principal, role, decoy, principalType] of [
+    recovery ? [target, roles.reader, targetReader, 'User'] : [apply, roles.reader, applyReader, 'ServicePrincipal'],
+    [plan, decoyRole, blobDecoys[0], 'ServicePrincipal'],
   ]) {
     const deniedId = newId();
     if (!guid.test(deniedId)) throw new Error('Invalid denied-assignment ID.');
     console.log(`Denied-write probe assignment ID: ${deniedId}`);
     let deniedWrite;
     try {
-      deniedWrite = await request('PUT', assignmentPath(deniedId), payload(principal, role));
+      deniedWrite = await request('PUT', assignmentPath(deniedId), payload(principal, role, principalType));
     } catch {
       throw new Error(`Assignment ${deniedId} has an unknown creation result; administrator inspection is required.`);
     }
