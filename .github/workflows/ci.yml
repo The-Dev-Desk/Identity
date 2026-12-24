@@ -196,7 +196,9 @@ jobs:
     timeout-minutes: 30
     environment: development-image-publish
     permissions:
+      attestations: write
       contents: read
+      id-token: write
       packages: write
     outputs:
       image: ${{ steps.publish.outputs.image }}
@@ -234,6 +236,13 @@ jobs:
             exit 1
           fi
           echo "image=${image}@${digest}" >> "$GITHUB_OUTPUT"
+          echo "image_name=${image}" >> "$GITHUB_OUTPUT"
+          echo "image_digest=${digest}" >> "$GITHUB_OUTPUT"
+      - name: Attest the scanned worker image
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-name: ${{ steps.publish.outputs.image_name }}
+          subject-digest: ${{ steps.publish.outputs.image_digest }}
 
   publish-dev-apps:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -335,11 +344,19 @@ jobs:
             output="$name"
             if [[ "$name" == migrate ]]; then output=migration; fi
             echo "${output}=${image}@${digest}" >> "$GITHUB_OUTPUT"
-            if [[ "$name" == migrate ]]; then
-              echo "migration_image=${image}" >> "$GITHUB_OUTPUT"
-              echo "migration_digest=${digest}" >> "$GITHUB_OUTPUT"
-            fi
+            echo "${output}_image=${image}" >> "$GITHUB_OUTPUT"
+            echo "${output}_digest=${digest}" >> "$GITHUB_OUTPUT"
           done
+      - name: Attest the scanned API image
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-name: ${{ steps.publish.outputs.api_image }}
+          subject-digest: ${{ steps.publish.outputs.api_digest }}
+      - name: Attest the scanned SPA image
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-name: ${{ steps.publish.outputs.web_image }}
+          subject-digest: ${{ steps.publish.outputs.web_digest }}
       - name: Attest the tested migration image
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
