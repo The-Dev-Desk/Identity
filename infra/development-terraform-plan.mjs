@@ -46,10 +46,12 @@ export function selectPrivateInputs(env) {
     return [env.PRIVATE_TFVARS, env.PRIVATE_IMPORTS];
   }
   const profile = env[`${prefix}_INPUT_PROFILE`];
-  const variables = env[`${prefix}_STAGED_TFVARS`];
-  const imports = env[`${prefix}_STAGED_IMPORTS`];
-  if (profile !== 'staged' || !variables || !imports) {
-    throw new Error('The selected input profile or staged private inputs are invalid.');
+  const selected = profile === 'staged' ? `${prefix}_STAGED` :
+    prefix === 'BILLING' && profile === 'migration' ? 'BILLING_MIGRATION' : null;
+  const variables = selected && env[`${selected}_TFVARS`];
+  const imports = selected && env[`${selected}_IMPORTS`];
+  if (!selected || !variables || !imports) {
+    throw new Error('The selected input profile or private inputs are invalid.');
   }
   return [variables, imports];
 }

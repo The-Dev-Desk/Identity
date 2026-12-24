@@ -310,6 +310,14 @@ Selecting one component's profile never selects another component's inputs.
 The source repository and commit are required for each profile independently;
 a missing staged pin never falls back to the original.
 
+For a separate Billing migration-stage configuration, use
+`BILLING_MIGRATION_TFVARS`, `BILLING_MIGRATION_IMPORTS`,
+`BILLING_MIGRATION_SOURCE_REPOSITORY`, `BILLING_MIGRATION_SOURCE_COMMIT`, and
+`BILLING_INPUT_PROFILE=migration` in both protected environments. These are
+independent of the original and staged inputs and fail closed when missing.
+Like staged inputs, they define the complete configuration and may plan
+deletions; review the full plan, ownership, permissions and recovery first.
+
 For a new development deployment that does not use a migration job, leave
 `migration` unset, omit `app_images.migration`, and explicitly set
 `omit_development_migration_identity = true`. This setting defaults to false
