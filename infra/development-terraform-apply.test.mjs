@@ -137,6 +137,17 @@ test('rejects foundation deletion and mismatched or overlapping environments', (
   assert.throws(() => validateEnvironmentInputs({ ...env, LEGACY_ENVIRONMENT_ID: replacement }, { external_container_apps_environment_id: replacement }));
   validateEnvironmentInputs({ ...env, COMPONENT: 'foundation' }, {});
   assert.throws(() => validateEnvironmentInputs({ ...env, COMPONENT: 'foundation', LEGACY_ENVIRONMENT_ID: replacement }, {}));
+  validateEnvironmentInputs({ ...env, COMPONENT: 'state-backend' }, {});
+  assert.throws(() => validateEnvironmentInputs({ ...env, COMPONENT: 'state-backend', LEGACY_ENVIRONMENT_ID: replacement }, {}));
+});
+
+test('only allows non-destructive state backend plans', () => {
+  for (const action of ['read', 'no-op', 'create']) {
+    validatePlanChanges({ resource_changes: [{ type: 'azurerm_role_assignment', change: { actions: [action] } }] }, 'state-backend');
+  }
+  for (const actions of [['update'], ['delete'], ['forget'], ['delete', 'create']]) {
+    assert.throws(() => validatePlanChanges({ resource_changes: [{ type: 'azurerm_role_assignment', change: { actions } }] }, 'state-backend'));
+  }
 });
 
 test('allows foundation deployment before the replacement environment but not during overlap', async () => {
@@ -146,6 +157,13 @@ test('allows foundation deployment before the replacement environment but not du
   await verifyNoOverlap(env, runner, '', async (id) => id === legacy ? 404 : 200);
   await assert.rejects(() => verifyNoOverlap(env, runner, '', async () => 200));
   await assert.rejects(() => verifyNoOverlap(env, runner, '', async (id) => id === legacy ? 404 : 403));
+});
+
+test('allows state backend creation before the replacement environment without allowing overlap', async () => {
+  const env = { COMPONENT: 'state-backend', LEGACY_ENVIRONMENT_ID: legacy, EXPECTED_ENVIRONMENT_ID: replacement };
+  const runner = () => ({ status: 0, stdout: 'token' });
+  await verifyNoOverlap(env, runner, '', async () => 404);
+  await assert.rejects(() => verifyNoOverlap(env, runner, '', async () => 200));
 });
 
 function runnerFor(f, commands, uploads) {

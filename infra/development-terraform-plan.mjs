@@ -9,12 +9,14 @@ import { pathToFileURL } from 'node:url';
 export const roots = {
   accounts: ['infra', 'terraform', 'accounts'],
   foundation: ['infra', 'terraform', 'shared-foundation'],
+  'state-backend': ['infra', 'terraform', 'state-backend'],
   identity: ['infra', 'terraform'],
   billing: ['infra', 'terraform'],
 };
 const requiredChecks = {
   accounts: { 'ci.yml': ['validate-accounts-terraform', 'build'] },
   foundation: { 'ci.yml': ['validate-shared-foundation-terraform', 'build'] },
+  'state-backend': { 'ci.yml': ['validate-state-backend-terraform', 'build'] },
   identity: {
     'ci.yml': [
       'validate-terraform', 'web', 'build-and-test',
@@ -44,6 +46,9 @@ export function prepareInputs(component, subscription, variablesJson, importsJso
   }
   if (!variables || Array.isArray(variables) || typeof variables !== 'object' || !Array.isArray(imports)) {
     throw new Error('Terraform variables and imports must be a JSON object and array.');
+  }
+  if (component === 'state-backend' && imports.length !== 0) {
+    throw new Error('The state backend root cannot import existing resources.');
   }
   if (variables.subscription_id &&
       (typeof variables.subscription_id !== 'string' || variables.subscription_id.toLowerCase() !== subscription.toLowerCase())) {
@@ -150,7 +155,7 @@ export function validateEnvironmentInputs(env, variables) {
   if (env.LEGACY_ENVIRONMENT_ID.toLowerCase() === env.EXPECTED_ENVIRONMENT_ID.toLowerCase()) {
     throw new Error('The legacy and replacement environments must be distinct.');
   }
-  if (env.COMPONENT === 'foundation') return;
+  if (env.COMPONENT === 'foundation' || env.COMPONENT === 'state-backend') return;
   let configured;
   if (env.COMPONENT === 'accounts') {
     configured = `/subscriptions/${env.ARM_SUBSCRIPTION_ID}/resourceGroups/${variables.resource_group_name}/providers/Microsoft.App/managedEnvironments/${variables.environment_name}`;
@@ -194,6 +199,26 @@ export function verifyPrivateContainer(env, account, container, log, runner) {
   if (!result?.properties || !Object.hasOwn(result.properties, 'publicAccess') ||
       (result.properties.publicAccess !== null && result.properties.publicAccess !== 'None')) {
     throw new Error('The restricted storage container permits anonymous access or its access cannot be verified.');
+  }
+}
+
+export function verifyUnusedStateKey(env, log, runner) {
+  const result = JSON.parse(execute('az', [
+    'storage', 'blob', 'exists', '--account-name', env.STATE_ACCOUNT,
+    '--container-name', env.STATE_CONTAINER, '--name', env.STATE_KEY,
+    '--auth-mode', 'login', '--only-show-errors', '--output', 'json',
+  ], { env }, log, runner));
+  if (result?.exists !== false) {
+    throw new Error('The new state backend requires an unused state key; review existing state separately.');
+  }
+  const history = JSON.parse(execute('az', [
+    'storage', 'blob', 'list', '--account-name', env.STATE_ACCOUNT,
+    '--container-name', env.STATE_CONTAINER, '--prefix', env.STATE_KEY,
+    '--include', 'dsv', '--num-results', '*', '--auth-mode', 'login',
+    '--query', '[].name', '--only-show-errors', '--output', 'json',
+  ], { env }, log, runner));
+  if (!Array.isArray(history) || history.some((name) => typeof name !== 'string' || name === env.STATE_KEY)) {
+    throw new Error('The new state backend key has blob history or its history could not be verified.');
   }
 }
 
@@ -252,6 +277,7 @@ export function runPlan(env = process.env, runner = spawnSync) {
     verifyPrivateContainer(env, env.PLAN_ACCOUNT, env.PLAN_CONTAINER, log, runner);
     diagnosticsSafe = true;
     verifyGuards(env, source, 'development-terraform-plan', log, runner);
+    if (env.COMPONENT === 'state-backend') verifyUnusedStateKey(env, log, runner);
     if (existsSync(importFile)) throw new Error('The generated import file already exists.');
     writeFileSync(vars, JSON.stringify(prepared.variables), { mode: 0o600 });
     const tf = (args) => execute('terraform', [`-chdir=${root}`, ...args], { env }, log, runner);

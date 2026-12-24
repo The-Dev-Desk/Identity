@@ -7,7 +7,7 @@ on:
         description: Terraform root in the reviewed plan
         type: choice
         required: true
-        options: [foundation, accounts, identity, billing]
+        options: [state-backend, foundation, accounts, identity, billing]
       capacity_mode:
         description: Select the same mode as the reviewed plan
         type: choice
@@ -56,7 +56,7 @@ jobs:
   apply:
     if: >-
       github.ref == 'refs/heads/main' &&
-      contains(fromJSON('["foundation","accounts","identity","billing"]'), inputs.component)
+      contains(fromJSON('["state-backend","foundation","accounts","identity","billing"]'), inputs.component)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: development-terraform-apply
@@ -75,8 +75,8 @@ jobs:
       APPROVED_PLAN_RUN: ${{ inputs.plan_run }}
       APPROVED_PLAN_SHA256: ${{ inputs.plan_sha256 }}
       APPROVED_METADATA_SHA256: ${{ inputs.metadata_sha256 }}
-      SOURCE_REPOSITORY: ${{ (inputs.component == 'accounts' || inputs.component == 'foundation') && format('{0}/{1}', secrets.PLATFORM_SOURCE_OWNER, secrets.PLATFORM_SOURCE_NAME) || inputs.component == 'billing' && secrets.BILLING_SOURCE_REPOSITORY || inputs.component == 'identity' && github.repository || '' }}
-      SOURCE_COMMIT: ${{ inputs.component == 'accounts' && secrets.ACCOUNTS_SOURCE_COMMIT || inputs.component == 'foundation' && secrets.FOUNDATION_SOURCE_COMMIT || inputs.component == 'billing' && secrets.BILLING_SOURCE_COMMIT || inputs.component == 'identity' && github.sha || '' }}
+      SOURCE_REPOSITORY: ${{ (inputs.component == 'state-backend' || inputs.component == 'accounts' || inputs.component == 'foundation') && format('{0}/{1}', secrets.PLATFORM_SOURCE_OWNER, secrets.PLATFORM_SOURCE_NAME) || inputs.component == 'billing' && secrets.BILLING_SOURCE_REPOSITORY || inputs.component == 'identity' && github.repository || '' }}
+      SOURCE_COMMIT: ${{ inputs.component == 'state-backend' && secrets.STATE_BACKEND_SOURCE_COMMIT || inputs.component == 'accounts' && secrets.ACCOUNTS_SOURCE_COMMIT || inputs.component == 'foundation' && secrets.FOUNDATION_SOURCE_COMMIT || inputs.component == 'billing' && secrets.BILLING_SOURCE_COMMIT || inputs.component == 'identity' && github.sha || '' }}
       WORKFLOW_COMMIT: ${{ github.sha }}
       TF_IN_AUTOMATION: "true"
       TF_INPUT: "false"
@@ -86,7 +86,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Obtain private Platform source access
-        if: inputs.component == 'accounts' || inputs.component == 'foundation'
+        if: inputs.component == 'state-backend' || inputs.component == 'accounts' || inputs.component == 'foundation'
         id: platform-token
         uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
         with:
@@ -101,7 +101,7 @@ jobs:
         with:
           repository: ${{ env.SOURCE_REPOSITORY }}
           ref: main
-          token: ${{ (inputs.component == 'accounts' || inputs.component == 'foundation') && steps.platform-token.outputs.token || github.token }}
+          token: ${{ (inputs.component == 'state-backend' || inputs.component == 'accounts' || inputs.component == 'foundation') && steps.platform-token.outputs.token || github.token }}
           path: terraform-source
           persist-credentials: false
       - name: Install Terraform
@@ -117,7 +117,7 @@ jobs:
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       - name: Apply exact reviewed plan
         env:
-          GH_TOKEN: ${{ (inputs.component == 'accounts' || inputs.component == 'foundation') && steps.platform-token.outputs.token || github.token }}
+          GH_TOKEN: ${{ (inputs.component == 'state-backend' || inputs.component == 'accounts' || inputs.component == 'foundation') && steps.platform-token.outputs.token || github.token }}
           WORKFLOW_TOKEN: ${{ github.token }}
           ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
@@ -127,13 +127,13 @@ jobs:
           ARM_SKIP_PROVIDER_REGISTRATION: "true"
           STATE_ACCOUNT: ${{ secrets.STATE_ACCOUNT }}
           STATE_CONTAINER: ${{ secrets.STATE_CONTAINER }}
-          STATE_KEY: ${{ inputs.component == 'foundation' && secrets.FOUNDATION_STATE_KEY || inputs.component == 'accounts' && secrets.ACCOUNTS_STATE_KEY || inputs.component == 'billing' && secrets.BILLING_STATE_KEY || inputs.component == 'identity' && secrets.IDENTITY_STATE_KEY || '' }}
+          STATE_KEY: ${{ inputs.component == 'state-backend' && secrets.STATE_BACKEND_STATE_KEY || inputs.component == 'foundation' && secrets.FOUNDATION_STATE_KEY || inputs.component == 'accounts' && secrets.ACCOUNTS_STATE_KEY || inputs.component == 'billing' && secrets.BILLING_STATE_KEY || inputs.component == 'identity' && secrets.IDENTITY_STATE_KEY || '' }}
           PLAN_ACCOUNT: ${{ secrets.PLAN_ACCOUNT }}
           PLAN_CONTAINER: ${{ secrets.PLAN_CONTAINER }}
           DIAGNOSTIC_ACCOUNT: ${{ secrets.DIAGNOSTIC_ACCOUNT }}
           DIAGNOSTIC_CONTAINER: ${{ secrets.DIAGNOSTIC_CONTAINER }}
-          PRIVATE_TFVARS: ${{ inputs.component == 'foundation' && secrets.FOUNDATION_TFVARS || inputs.component == 'accounts' && secrets.ACCOUNTS_TFVARS || inputs.component == 'billing' && secrets.BILLING_TFVARS || inputs.component == 'identity' && secrets.IDENTITY_TFVARS || '' }}
-          PRIVATE_IMPORTS: ${{ inputs.component == 'foundation' && secrets.FOUNDATION_IMPORTS || inputs.component == 'accounts' && secrets.ACCOUNTS_IMPORTS || inputs.component == 'billing' && secrets.BILLING_IMPORTS || inputs.component == 'identity' && secrets.IDENTITY_IMPORTS || '' }}
+          PRIVATE_TFVARS: ${{ inputs.component == 'state-backend' && secrets.STATE_BACKEND_TFVARS || inputs.component == 'foundation' && secrets.FOUNDATION_TFVARS || inputs.component == 'accounts' && secrets.ACCOUNTS_TFVARS || inputs.component == 'billing' && secrets.BILLING_TFVARS || inputs.component == 'identity' && secrets.IDENTITY_TFVARS || '' }}
+          PRIVATE_IMPORTS: ${{ inputs.component == 'state-backend' && secrets.STATE_BACKEND_IMPORTS || inputs.component == 'foundation' && secrets.FOUNDATION_IMPORTS || inputs.component == 'accounts' && secrets.ACCOUNTS_IMPORTS || inputs.component == 'billing' && secrets.BILLING_IMPORTS || inputs.component == 'identity' && secrets.IDENTITY_IMPORTS || '' }}
           LEGACY_ENVIRONMENT_ID: ${{ secrets.LEGACY_ENVIRONMENT_ID }}
           EXPECTED_ENVIRONMENT_ID: ${{ secrets.EXPECTED_ENVIRONMENT_ID }}
         run: node infra/development-terraform-apply.mjs

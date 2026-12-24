@@ -15,13 +15,17 @@ const protectedTypes = new Set([
   'azurerm_storage_account', 'azurerm_storage_container', 'azurerm_virtual_network',
 ]);
 
-export function validatePlanChanges(plan) {
+export function validatePlanChanges(plan, component) {
   if (!Array.isArray(plan?.resource_changes)) throw new Error('The saved plan has no resource change list.');
   for (const resource of plan.resource_changes) {
     if (typeof resource.type !== 'string' || !Array.isArray(resource.change?.actions) ||
         resource.change.actions.length === 0 ||
         resource.change.actions.some((action) => !['no-op', 'read', 'create', 'update', 'delete', 'forget'].includes(action))) {
       throw new Error('The saved plan contains an invalid resource change.');
+    }
+    if (component === 'state-backend' &&
+        resource.change.actions.some((action) => !['no-op', 'read', 'create'].includes(action))) {
+      throw new Error('The state backend plan must not update, delete, or forget resources.');
     }
     if (!resource.change.actions.some((action) => action === 'delete' || action === 'forget')) continue;
     if (protectedTypes.has(resource.type)) throw new Error('The saved plan would delete a protected foundation resource.');
@@ -111,7 +115,7 @@ export async function verifyNoOverlap(env, runner, log, status) {
   const legacy = await status(env.LEGACY_ENVIRONMENT_ID, token);
   if (legacy !== 404) throw new Error('The old environment still exists or its absence could not be verified.');
   const replacement = await status(env.EXPECTED_ENVIRONMENT_ID, token);
-  if (['accounts', 'foundation'].includes(env.COMPONENT) ? ![200, 404].includes(replacement) : replacement !== 200) {
+  if (['accounts', 'foundation', 'state-backend'].includes(env.COMPONENT) ? ![200, 404].includes(replacement) : replacement !== 200) {
     throw new Error('The replacement environment is unavailable or its status could not be verified.');
   }
 }
@@ -183,7 +187,7 @@ export async function runApply(env = process.env, runner = spawnSync, status = a
     if (hash(show('-no-color')) !== metadata.textSha256) {
       throw new Error('The reviewed text does not match the saved plan.');
     }
-    validatePlanChanges(JSON.parse(show('-json')));
+    validatePlanChanges(JSON.parse(show('-json')), env.COMPONENT);
     await verifyNoOverlap(env, runner, log, status);
     verifyGuards(env, source, 'development-terraform-apply', log, runner);
     tf(['apply', '-input=false', '-lock-timeout=5m', '-no-color', binary]);
