@@ -235,9 +235,11 @@ jobs:
             echo "::error::Registry did not return a valid worker image digest."
             exit 1
           fi
-          echo "image=${image}@${digest}" >> "$GITHUB_OUTPUT"
-          echo "image_name=${image}" >> "$GITHUB_OUTPUT"
-          echo "image_digest=${digest}" >> "$GITHUB_OUTPUT"
+          {
+            echo "image=${image}@${digest}"
+            echo "image_name=${image}"
+            echo "image_digest=${digest}"
+          } >> "$GITHUB_OUTPUT"
       - name: Attest the scanned worker image
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
@@ -349,9 +351,11 @@ jobs:
             fi
             output="$name"
             if [[ "$name" == migrate ]]; then output=migration; fi
-            echo "${output}=${image}@${digest}" >> "$GITHUB_OUTPUT"
-            echo "${output}_image=${image}" >> "$GITHUB_OUTPUT"
-            echo "${output}_digest=${digest}" >> "$GITHUB_OUTPUT"
+            {
+              echo "${output}=${image}@${digest}"
+              echo "${output}_image=${image}"
+              echo "${output}_digest=${digest}"
+            } >> "$GITHUB_OUTPUT"
           done
       - name: Attest the scanned API image
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
