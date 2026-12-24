@@ -42,6 +42,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           WORKFLOW_COMMIT: ${{ github.sha }}
           ALLOW_DEVELOPMENT_SELF_REVIEW: ${{ vars.ALLOW_DEVELOPMENT_SELF_REVIEW }}
+          ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           PRIVATE_TFVARS: ${{ secrets.STATE_BACKEND_TFVARS }}
         run: node infra/state-backend-rbac-probe.mjs

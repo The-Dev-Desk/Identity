@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { delegationCondition, probe, verifyProtection } from './state-backend-rbac-probe.mjs';
+import { delegationCondition, probe, tokenIdentity, verifyProtection } from './state-backend-rbac-probe.mjs';
 
 const subscription = '11111111-1111-1111-1111-111111111111';
 const plan = '22222222-2222-2222-2222-222222222222';
@@ -49,14 +49,26 @@ function fixture() {
 
 test('probes allowed writes and deletes and denies both role and principal violations', async () => {
   const f = fixture();
-  await probe(f.env, f.request);
+  const ids = [
+    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+    'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+    'cccccccc-cccc-cccc-cccc-cccccccccccc',
+  ];
+  await probe(f.env, f.request, apply, () => ids.shift());
   assert.deepEqual(f.calls.map((call) => call.method), ['GET', 'GET', 'PUT', 'DELETE', 'GET', 'PUT', 'DELETE', 'GET', 'PUT', 'DELETE', 'GET']);
+  const writes = f.calls.filter((call) => call.method === 'PUT');
+  assert.deepEqual(writes.map((call) => [call.body.properties.principalId, call.body.properties.roleDefinitionId.split('/').at(-1)]),
+    [[apply, blobReader], [apply, reader], [plan, blobReader]]);
+  const deletes = f.calls.filter((call) => call.method === 'DELETE').map((call) => call.path);
+  assert.ok(deletes[0].includes('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'));
+  assert.ok(deletes[1].startsWith(`${f.entries[3].id}?`));
+  assert.ok(deletes[2].startsWith(`${f.entries[4].id}?`));
 });
 
 test('rejects altered conditions and unsafe inputs before writing', async () => {
   const f = fixture();
   f.entries.at(-1).properties.condition = 'true';
-  await assert.rejects(probe(f.env, f.request), /exact conditional delegation/);
+  await assert.rejects(probe(f.env, f.request, apply), /exact conditional delegation/);
   assert.equal(f.calls.filter((call) => call.method !== 'GET').length, 0);
   assert.throws(() => delegationCondition({ invalid: { principal_id: plan, role_definition_id: reader } }), /Only reviewed blob roles/);
 });
@@ -64,10 +76,10 @@ test('rejects altered conditions and unsafe inputs before writing', async () => 
 test('fails explicitly when access is not denied or cleanup fails', async () => {
   const f = fixture();
   f.results.splice(0, f.results.length, 201, 200, 409);
-  await assert.rejects(probe(f.env, f.request), /not denied/);
+  await assert.rejects(probe(f.env, f.request, apply), /not denied/);
   const cleanup = fixture();
   cleanup.results.splice(0, cleanup.results.length, 201, 403);
-  await assert.rejects(probe(cleanup.env, cleanup.request), /requires administrator cleanup/);
+  await assert.rejects(probe(cleanup.env, cleanup.request, apply), /requires administrator cleanup/);
 });
 
 test('rejects a missing decoy even if a delete returns forbidden', async () => {
@@ -76,12 +88,32 @@ test('rejects a missing decoy even if a delete returns forbidden', async () => {
     if (method === 'GET' && path.startsWith(`${f.entries[3].id}?`)) return { status: 404 };
     return f.request(method, path, body);
   };
-  await assert.rejects(probe(f.env, request), /decoy could not be verified/);
+  await assert.rejects(probe(f.env, request, apply), /decoy could not be verified/);
 });
 
 test('never probes a resource group containing resources', async () => {
   const f = fixture();
-  await assert.rejects(probe(f.env, async () => ({ status: 200, body: { value: [{}] } })), /empty dedicated/);
+  await assert.rejects(probe(f.env, async () => ({ status: 200, body: { value: [{}] } }), apply), /empty dedicated/);
+});
+
+test('requires the Azure token identity to be the apply principal', async () => {
+  const f = fixture();
+  await assert.rejects(probe(f.env, f.request, plan), /not the expected apply principal/);
+  assert.equal(f.calls.filter((call) => call.method !== 'GET').length, 0);
+  const client = '44444444-4444-4444-4444-444444444444';
+  const tenant = '55555555-5555-5555-5555-555555555555';
+  const token = `x.${Buffer.from(JSON.stringify({ oid: apply, appid: client, tid: tenant })).toString('base64url')}.x`;
+  assert.equal(tokenIdentity(token, client, tenant), apply);
+  assert.throws(() => tokenIdentity(token, plan, tenant), /does not match/);
+  assert.throws(() => tokenIdentity('invalid', client, tenant), /Unable to identify/);
+});
+
+test('defaults an omitted subscription to the authenticated subscription', async () => {
+  const f = fixture();
+  const variables = JSON.parse(f.env.PRIVATE_TFVARS);
+  delete variables.subscription_id;
+  f.env.PRIVATE_TFVARS = JSON.stringify(variables);
+  await probe(f.env, f.request, apply);
 });
 
 test('requires current main and protected approval before probing', () => {

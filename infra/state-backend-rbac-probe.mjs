@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { latestSourceRun, validateProtection, validateSource, validateSourceJobs } from './development-terraform-plan.mjs';
+import { latestSourceRun, prepareInputs, validateProtection, validateSource, validateSourceJobs } from './development-terraform-plan.mjs';
 
 const guid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const roles = {
@@ -38,9 +38,8 @@ export function delegationCondition(assignments) {
     `((!(ActionMatches{'Microsoft.Authorization/roleAssignments/delete'})) OR (${clause('Resource')}))`;
 }
 
-export async function probe(env, request, newId = randomUUID) {
-  let variables;
-  try { variables = JSON.parse(env.PRIVATE_TFVARS || '{}'); } catch { throw new Error('Invalid private Terraform inputs.'); }
+export async function probe(env, request, tokenObjectId, newId = randomUUID) {
+  const { variables } = prepareInputs('state-backend', env.ARM_SUBSCRIPTION_ID, env.PRIVATE_TFVARS, '[]', 'not-applicable');
   if (!guid.test(variables.subscription_id ?? '') ||
       !same(variables.subscription_id, env.ARM_SUBSCRIPTION_ID) ||
       !/^[a-z0-9_.()-]{1,90}$/i.test(variables.resource_group_name ?? '')) {
@@ -71,6 +70,9 @@ export async function probe(env, request, newId = randomUUID) {
   const applyReader = ordinaryReaders.find((entry) => same(entry.properties.principalId, apply));
   const plan = planReader?.properties.principalId.toLowerCase();
   if (!guid.test(apply) || !guid.test(plan ?? '') || !applyReader) throw new Error('Cannot identify the probe principals.');
+  if (!guid.test(tokenObjectId ?? '') || !same(tokenObjectId, apply)) {
+    throw new Error('The authenticated identity is not the expected apply principal.');
+  }
   const blobDecoys = withRole(roles.blobReader).filter((entry) => same(entry.properties.principalId, plan));
   const delegation = withRole(roles.rbacAdministrator).filter((entry) => same(entry.properties.principalId, apply));
   if (blobDecoys.length !== 1 || delegation.length !== 1 ||
@@ -147,6 +149,22 @@ export async function probe(env, request, newId = randomUUID) {
   }
 }
 
+export function tokenIdentity(token, clientId, tenantId) {
+  let claims;
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) throw new Error();
+    claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+  } catch {
+    throw new Error('Unable to identify the authenticated Azure principal.');
+  }
+  if (!guid.test(claims.oid ?? '') || !guid.test(clientId ?? '') || !guid.test(tenantId ?? '') ||
+      !same(claims.appid ?? claims.azp, clientId) || !same(claims.tid, tenantId)) {
+    throw new Error('The Azure token does not match the configured client and tenant.');
+  }
+  return claims.oid;
+}
+
 export function verifyProtection(env, runner = spawnSync) {
   const command = (args) => {
     const result = runner(args[0], args.slice(1), { encoding: 'utf8', env, timeout: 30000 });
@@ -176,13 +194,14 @@ async function main() {
   const result = spawnSync('az', ['account', 'get-access-token', '--resource', 'https://management.azure.com/', '--query', 'accessToken', '-o', 'tsv'], { encoding: 'utf8', timeout: 30000 });
   if (result.status !== 0 || !result.stdout.trim()) throw new Error('Unable to obtain an Azure management token.');
   const token = result.stdout.trim();
+  const principalId = tokenIdentity(token, process.env.ARM_CLIENT_ID, process.env.ARM_TENANT_ID);
   await probe(process.env, async (method, path, body) => {
     const response = await fetch(`https://management.azure.com${path}`, {
       method,
       headers: { authorization: `Bearer ${token}`, ...(body && { 'content-type': 'application/json' }) },
       signal: AbortSignal.timeout(30000),
       ...(body && { body: JSON.stringify(body) }),
-    });
+    }, principalId);
     const text = await response.text();
     let parsed;
     try { parsed = text ? JSON.parse(text) : null; } catch { throw new Error('Azure returned an invalid response.'); }
