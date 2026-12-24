@@ -124,7 +124,7 @@ jobs:
           ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           ARM_USE_OIDC: "true"
           ARM_USE_AZUREAD: "true"
-          ARM_SKIP_PROVIDER_REGISTRATION: "true"
+          ARM_RESOURCE_PROVIDER_REGISTRATIONS: "none"
           STATE_ACCOUNT: ${{ secrets.STATE_ACCOUNT }}
           STATE_CONTAINER: ${{ secrets.STATE_CONTAINER }}
           STATE_KEY: ${{ inputs.component == 'state-backend' && secrets.STATE_BACKEND_STATE_KEY || inputs.component == 'foundation' && secrets.FOUNDATION_STATE_KEY || inputs.component == 'accounts' && secrets.ACCOUNTS_STATE_KEY || inputs.component == 'billing' && secrets.BILLING_STATE_KEY || inputs.component == 'identity' && secrets.IDENTITY_STATE_KEY || '' }}
