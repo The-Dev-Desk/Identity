@@ -92,6 +92,24 @@ test('rejects invalid inputs without including their contents in errors', () => 
   assert.throws(() => prepareInputs('billing', subscription, '{}', JSON.stringify([{ ...imports[0], id: imports[0].id.replace(subscription, 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee') }]), 'not-applicable'));
 });
 
+test('allows only the exact Billing starter role composite import in its configured scope', () => {
+  const roleId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+  const variables = JSON.stringify({ resource_group_name: 'example', migration_starter: { role_definition_id: roleId } });
+  const id = `/subscriptions/${subscription}/providers/Microsoft.Authorization/roleDefinitions/${roleId}|/subscriptions/${subscription}/resourceGroups/example`;
+  const role = { address: 'azurerm_role_definition.migration_starter[0]', id };
+  assert.equal(prepareInputs('billing', subscription, variables, JSON.stringify([role]), 'not-applicable').imports.import[0].id, id);
+  for (const invalid of [
+    { ...role, address: 'azurerm_role_definition.other[0]' },
+    { ...role, id: id.replace('|/subscriptions/', '|/subscriptions/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/resourceGroups/x/../subscriptions/') },
+    { ...role, id: id.replace('resourceGroups/example', 'resourceGroups/other') },
+    { ...role, id: id.replace(roleId, 'ffffffff-bbbb-cccc-dddd-eeeeeeeeeeee') },
+    { ...role, id: id.replace(`|/subscriptions/${subscription}`, '|/subscriptions/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee') },
+  ]) {
+    assert.throws(() => prepareInputs('billing', subscription, variables, JSON.stringify([invalid]), 'not-applicable'));
+  }
+  assert.throws(() => prepareInputs('identity', subscription, variables, JSON.stringify([role]), 'idle'));
+});
+
 test('requires an explicit development capacity mode without conflicting private inputs', () => {
   assert.equal(prepareInputs('identity', subscription, '{}', '[]', 'idle').variables.development_capacity_mode, 'idle');
   for (const mode of [undefined, 'not-applicable', 'production', '']) {

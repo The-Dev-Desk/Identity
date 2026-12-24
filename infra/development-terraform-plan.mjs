@@ -98,10 +98,22 @@ export function prepareInputs(component, subscription, variablesJson, importsJso
     const address = item?.address;
     const id = item?.id;
     const subscriptionId = typeof id === 'string' ? /^\/subscriptions\/([^/]+)\//i.exec(id)?.[1] : undefined;
+    const roleImport = typeof id === 'string'
+      ? /^\/subscriptions\/([a-z0-9-]+)\/providers\/Microsoft\.Authorization\/roleDefinitions\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\|\/subscriptions\/([a-z0-9-]+)\/resourceGroups\/([a-z0-9_.()-]+)$/i.exec(id)
+      : null;
+    const validStarterRoleImport = component === 'billing' &&
+      address === 'azurerm_role_definition.migration_starter[0]' &&
+      roleImport &&
+      roleImport[1].toLowerCase() === subscription.toLowerCase() &&
+      roleImport[3].toLowerCase() === subscription.toLowerCase() &&
+      typeof variables.migration_starter?.role_definition_id === 'string' &&
+      roleImport[2].toLowerCase() === variables.migration_starter.role_definition_id.toLowerCase() &&
+      typeof variables.resource_group_name === 'string' &&
+      roleImport[4].toLowerCase() === variables.resource_group_name.toLowerCase();
     if (typeof address !== 'string' ||
         !/^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*(?:\[(?:[0-9]+|"[a-zA-Z0-9_.-]+")\])?$/.test(address) ||
         typeof id !== 'string' ||
-        !/^(?:\/subscriptions\/[a-zA-Z0-9-]+\/[a-zA-Z0-9_./()-]+|https:\/\/[a-z0-9]{3,24}\.blob\.core\.windows\.net\/[a-z0-9-]{3,63})$/.test(id) ||
+        (!/^(?:\/subscriptions\/[a-zA-Z0-9-]+\/[a-zA-Z0-9_./()-]+|https:\/\/[a-z0-9]{3,24}\.blob\.core\.windows\.net\/[a-z0-9-]{3,63})$/.test(id) && !validStarterRoleImport) ||
         (subscriptionId && subscriptionId.toLowerCase() !== subscription.toLowerCase()) ||
         seen.has(address) || seenIds.has(id.toLowerCase())) {
       throw new Error('An import address or resource ID is invalid or duplicated.');
