@@ -362,8 +362,17 @@ test('capacity workflow invokes the protected plan before the bound apply', () =
   }
 });
 
-test('uploads only restricted plan files and cleans temporary inputs', () => {
+for (const staged of [false, true]) test(`uploads only restricted plan files using ${staged ? 'staged' : 'original'} inputs and cleans temporary inputs`, () => {
   const f = fixture();
+  if (staged) {
+    Object.assign(f.env, {
+      IDENTITY_INPUT_PROFILE: 'staged',
+      IDENTITY_STAGED_TFVARS: f.env.PRIVATE_TFVARS,
+      IDENTITY_STAGED_IMPORTS: f.env.PRIVATE_IMPORTS,
+      PRIVATE_TFVARS: '',
+      PRIVATE_IMPORTS: '',
+    });
+  }
   const uploads = new Map();
   const commands = [];
   const runner = (command, args) => {

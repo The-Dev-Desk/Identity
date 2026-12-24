@@ -273,7 +273,8 @@ test('applies a plan bound to the staged Identity inputs', async () => {
       IDENTITY_INPUT_PROFILE: 'staged',
       IDENTITY_STAGED_TFVARS: f.env.PRIVATE_TFVARS,
       IDENTITY_STAGED_IMPORTS: f.env.PRIVATE_IMPORTS,
-      PRIVATE_TFVARS: '{"different":true}',
+      PRIVATE_TFVARS: '',
+      PRIVATE_IMPORTS: '',
     };
     await runApply(staged, runnerFor(f, commands, uploads), async (id) => id === legacy ? 404 : 200);
     assert.equal(commands.filter(([command, , action]) => command === 'terraform' && action === 'apply').length, 1);

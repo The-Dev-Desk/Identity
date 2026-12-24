@@ -132,7 +132,8 @@ export async function verifyNoOverlap(env, runner, log, status) {
 }
 
 export async function runApply(env = process.env, runner = spawnSync, status = azureStatus) {
-  requireEnvironment(env, [
+  const [variables, imports] = selectPrivateInputs(env);
+  requireEnvironment({ ...env, PRIVATE_TFVARS: variables, PRIVATE_IMPORTS: imports }, [
     'COMPONENT', 'CAPACITY_MODE', 'SOURCE_REPOSITORY', 'SOURCE_COMMIT', 'WORKFLOW_COMMIT', 'WORKFLOW_TOKEN',
     'GITHUB_REPOSITORY', 'GITHUB_WORKSPACE', 'GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT',
     'RUNNER_TEMP', 'GH_TOKEN', 'ARM_CLIENT_ID', 'ARM_TENANT_ID', 'ARM_SUBSCRIPTION_ID',
@@ -145,7 +146,6 @@ export async function runApply(env = process.env, runner = spawnSync, status = a
       !/^[0-9]+-[0-9]+$/.test(env.APPROVED_PLAN_RUN)) {
     throw new Error('Invalid workflow or reviewed plan run identity.');
   }
-  const [variables, imports] = selectPrivateInputs(env);
   const prepared = prepareInputs(env.COMPONENT, env.ARM_SUBSCRIPTION_ID, variables, imports, env.CAPACITY_MODE);
   validateEnvironmentInputs(env, prepared.variables);
   const work = mkdtempSync(path.join(env.RUNNER_TEMP, 'development-apply-'));
