@@ -270,6 +270,7 @@ jobs:
           VITE_AUTH0_CLIENT_ID: ${{ vars.VITE_AUTH0_CLIENT_ID }}
           VITE_AUTH0_AUDIENCE: ${{ vars.VITE_AUTH0_AUDIENCE }}
           VITE_MANAGED_VERIFICATION_ENABLED: ${{ vars.VITE_MANAGED_VERIFICATION_ENABLED }}
+          VITE_BILLING_ENABLED: ${{ vars.VITE_BILLING_ENABLED || 'false' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -283,15 +284,20 @@ jobs:
             echo "::error::VITE_MANAGED_VERIFICATION_ENABLED must be true or false."
             exit 1
           fi
+          if [[ "$VITE_BILLING_ENABLED" != "true" && "$VITE_BILLING_ENABLED" != "false" ]]; then
+            echo "::error::VITE_BILLING_ENABLED must be true or false."
+            exit 1
+          fi
       - name: Build release images
         env:
           VITE_AUTH0_DOMAIN: ${{ vars.VITE_AUTH0_DOMAIN }}
           VITE_AUTH0_CLIENT_ID: ${{ vars.VITE_AUTH0_CLIENT_ID }}
           VITE_AUTH0_AUDIENCE: ${{ vars.VITE_AUTH0_AUDIENCE }}
           VITE_MANAGED_VERIFICATION_ENABLED: ${{ vars.VITE_MANAGED_VERIFICATION_ENABLED }}
+          VITE_BILLING_ENABLED: ${{ vars.VITE_BILLING_ENABLED || 'false' }}
         run: |
           docker build --pull --no-cache --file src/Identity.Api/Dockerfile --tag identity-api:release --label "org.opencontainers.image.revision=$GITHUB_SHA" .
-          docker build --pull --no-cache --file web/Dockerfile --tag identity-web:release --label "org.opencontainers.image.revision=$GITHUB_SHA" --build-arg VITE_AUTH0_DOMAIN --build-arg VITE_AUTH0_CLIENT_ID --build-arg VITE_AUTH0_AUDIENCE --build-arg VITE_MANAGED_VERIFICATION_ENABLED .
+          docker build --pull --no-cache --file web/Dockerfile --tag identity-web:release --label "org.opencontainers.image.revision=$GITHUB_SHA" --build-arg VITE_AUTH0_DOMAIN --build-arg VITE_AUTH0_CLIENT_ID --build-arg VITE_AUTH0_AUDIENCE --build-arg VITE_MANAGED_VERIFICATION_ENABLED --build-arg VITE_DEPLOYMENT_ENVIRONMENT=development --build-arg VITE_BILLING_ENABLED .
           docker build --pull --no-cache --file infra/Dockerfile.migrate --tag identity-migrate:release --label "org.opencontainers.image.revision=$GITHUB_SHA" .
       - name: Verify release migration image
         shell: pwsh

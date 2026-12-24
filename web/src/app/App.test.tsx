@@ -27,6 +27,7 @@ vi.mock('@auth0/auth0-react', () => ({
 beforeEach(() => {
   vi.stubEnv('VITE_MANAGED_VERIFICATION_ENABLED', 'false')
   vi.stubEnv('VITE_BILLING_ENABLED', 'false')
+  vi.stubEnv('VITE_DEPLOYMENT_ENVIRONMENT', 'production')
   auth.isAuthenticated = false
   auth.isLoading = false
   auth.error = undefined
@@ -695,7 +696,12 @@ it('uses provider verification to register after a verification link with a stal
     expect(fetchMock.mock.calls.some(([input]) => String(input).includes('/subscriptions'))).toBe(false)
   })
 
-  it('uses the opt-in local Billing route for the selected organization', async () => {
+  it.each([
+    { label: 'local Vite', dev: true, deployment: 'production' },
+    { label: 'Azure development build', dev: false, deployment: 'development' },
+  ])('uses the opt-in $label Billing route for the selected organization', async ({ dev, deployment }) => {
+    vi.stubEnv('DEV', dev)
+    vi.stubEnv('VITE_DEPLOYMENT_ENVIRONMENT', deployment)
     vi.stubEnv('VITE_BILLING_ENABLED', 'true')
     auth.isAuthenticated = true
     auth.user = { sub: 'test-subject', email: 'member@example.test', email_verified: true }
@@ -721,9 +727,14 @@ it('uses provider verification to register after a verification link with a stal
     expect(headers instanceof Headers ? headers.get('Authorization') : null).toBe('Bearer access-token')
   })
 
-  it('keeps Billing disabled in production builds even when the flag is set', async () => {
+  it.each([
+    { deployment: 'production', billing: 'true' },
+    { deployment: '', billing: 'true' },
+    { deployment: 'development', billing: 'false' },
+  ])('keeps Billing disabled for deployment=$deployment and flag=$billing', async ({ deployment, billing }) => {
     vi.stubEnv('DEV', false)
-    vi.stubEnv('VITE_BILLING_ENABLED', 'true')
+    vi.stubEnv('VITE_DEPLOYMENT_ENVIRONMENT', deployment)
+    vi.stubEnv('VITE_BILLING_ENABLED', billing)
     auth.isAuthenticated = true
     auth.user = { sub: 'test-subject', email: 'member@example.test', email_verified: true }
     auth.getAccessTokenSilently.mockResolvedValue('access-token')

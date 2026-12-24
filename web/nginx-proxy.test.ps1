@@ -26,6 +26,9 @@ server {
 server {
     listen 8082;
     default_type text/plain;
+    location = /v1/webhooks/stripe {
+        return 200 "$request_method|$request_uri|$http_stripe_signature";
+    }
     location / {
         return 200 "$request_uri|$http_authorization|$http_x_forwarded_for|$http_x_forwarded_proto|$http_host";
     }
@@ -170,6 +173,13 @@ server {
             $root = Invoke-WebRequest -Uri "$base/billing-api/v1" -NoProxy -TimeoutSec 2
             if (($root.Content -split '\|')[0] -ne '/v1') {
                 throw 'The Billing proxy did not rewrite the v1 root.'
+            }
+            $signature = 't=1700000000,v1=example'
+            $webhook = Invoke-WebRequest -Uri "$base/billing-api/v1/webhooks/stripe?test=1" `
+                -Method Post -ContentType 'application/json' -Body '{}' -NoProxy -TimeoutSec 2 `
+                -Headers @{ 'Stripe-Signature' = $signature }
+            if ($webhook.Content -cne "POST|/v1/webhooks/stripe?test=1|$signature") {
+                throw 'The Billing proxy did not preserve the webhook method, rewritten path, or signature.'
             }
             foreach ($path in @('/billing-api', '/billing-api/v1evil', '/billing-api/v2/probe')) {
                 $blocked = Invoke-WebRequest -Uri "$base$path" -NoProxy -TimeoutSec 2 -SkipHttpErrorCheck
