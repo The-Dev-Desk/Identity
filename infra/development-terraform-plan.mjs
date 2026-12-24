@@ -41,13 +41,17 @@ const requiredChecks = {
 };
 
 export function selectPrivateInputs(env) {
-  if (env.COMPONENT !== 'identity' || !env.IDENTITY_INPUT_PROFILE) {
+  const prefix = env.COMPONENT === 'identity' ? 'IDENTITY' : env.COMPONENT === 'billing' ? 'BILLING' : null;
+  if (!prefix || !env[`${prefix}_INPUT_PROFILE`]) {
     return [env.PRIVATE_TFVARS, env.PRIVATE_IMPORTS];
   }
-  if (env.IDENTITY_INPUT_PROFILE !== 'staged' || !env.IDENTITY_STAGED_TFVARS || !env.IDENTITY_STAGED_IMPORTS) {
-    throw new Error('The Identity input profile or staged private inputs are invalid.');
+  const profile = env[`${prefix}_INPUT_PROFILE`];
+  const variables = env[`${prefix}_STAGED_TFVARS`];
+  const imports = env[`${prefix}_STAGED_IMPORTS`];
+  if (profile !== 'staged' || !variables || !imports) {
+    throw new Error('The selected input profile or staged private inputs are invalid.');
   }
-  return [env.IDENTITY_STAGED_TFVARS, env.IDENTITY_STAGED_IMPORTS];
+  return [variables, imports];
 }
 
 export function prepareInputs(component, subscription, variablesJson, importsJson, capacityMode) {
