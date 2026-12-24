@@ -188,7 +188,10 @@ export function tokenIdentity(token, clientId, tenantId) {
   return claims.oid;
 }
 
-export function verifyProtection(env, runner = spawnSync) {
+export function verifyProtection(env, runner = spawnSync, environmentName = 'development-terraform-apply') {
+  if (!['development-terraform-plan', 'development-terraform-apply'].includes(environmentName)) {
+    throw new Error('Invalid protected probe environment.');
+  }
   const command = (args) => {
     const result = runner(args[0], args.slice(1), { encoding: 'utf8', env, timeout: 30000 });
     if (result.status !== 0) throw new Error('Unable to verify the workflow source and protection.');
@@ -200,7 +203,7 @@ export function verifyProtection(env, runner = spawnSync) {
   const checkedOut = command(['git', 'rev-parse', 'HEAD']);
   const main = command(['gh', 'api', `repos/${env.GITHUB_REPOSITORY}/git/ref/heads/main`, '--jq', '.object.sha']);
   validateSource('identity', env.GITHUB_REPOSITORY, env.WORKFLOW_COMMIT, checkedOut, main);
-  const base = `repos/${env.GITHUB_REPOSITORY}/environments/development-terraform-apply`;
+  const base = `repos/${env.GITHUB_REPOSITORY}/environments/${environmentName}`;
   const environment = JSON.parse(command(['gh', 'api', base]));
   const policies = JSON.parse(command(['gh', 'api', `${base}/deployment-branch-policies`]));
   validateProtection(environment, policies, env.ALLOW_DEVELOPMENT_SELF_REVIEW === 'true');
