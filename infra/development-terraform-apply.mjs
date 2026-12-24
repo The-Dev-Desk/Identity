@@ -24,8 +24,9 @@ export function validatePlanChanges(plan, component) {
       throw new Error('The saved plan contains an invalid resource change.');
     }
     if (component === 'state-backend' &&
-        resource.change.actions.some((action) => !['no-op', 'read', 'create'].includes(action))) {
-      throw new Error('The state backend plan must not update, delete, or forget resources.');
+        (resource.change.importing != null ||
+         resource.change.actions.some((action) => !['no-op', 'read', 'create'].includes(action)))) {
+      throw new Error('The state backend plan must not import, update, delete, or forget resources.');
     }
     if (!resource.change.actions.some((action) => action === 'delete' || action === 'forget')) continue;
     if (protectedTypes.has(resource.type)) throw new Error('The saved plan would delete a protected foundation resource.');

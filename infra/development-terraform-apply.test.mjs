@@ -145,6 +145,10 @@ test('only allows non-destructive state backend plans', () => {
   for (const action of ['read', 'no-op', 'create']) {
     validatePlanChanges({ resource_changes: [{ type: 'azurerm_role_assignment', change: { actions: [action] } }] }, 'state-backend');
   }
+  const imported = { resource_changes: [{ type: 'azurerm_storage_account', change: { actions: ['no-op'], importing: { id: 'existing' } } }] };
+  assert.throws(() => validatePlanChanges(imported, 'state-backend'));
+  validatePlanChanges(imported, 'foundation');
+  validatePlanChanges({ resource_changes: [{ type: 'azurerm_storage_account', change: { actions: ['no-op'], importing: null } }] }, 'state-backend');
   for (const actions of [['update'], ['delete'], ['forget'], ['delete', 'create']]) {
     assert.throws(() => validatePlanChanges({ resource_changes: [{ type: 'azurerm_role_assignment', change: { actions } }] }, 'state-backend'));
   }
