@@ -119,6 +119,26 @@ test('binds a recent plan to reviewed metadata, inputs, source, and backend', ()
   }
 });
 
+test('binds Identity migration inputs to the reviewed plan and rejects changes', () => {
+  const f = fixture();
+  try {
+    const env = {
+      ...f.env,
+      IDENTITY_INPUT_PROFILE: 'migration',
+      IDENTITY_MIGRATION_TFVARS: f.env.PRIVATE_TFVARS,
+      IDENTITY_MIGRATION_IMPORTS: f.env.PRIVATE_IMPORTS,
+    };
+    const [variables, imports] = selectPrivateInputs(env);
+    const prepared = prepareInputs('identity', subscription, variables, imports, 'testing');
+    const created = new Date().toISOString();
+    validateBinding(env, f.metadata, f.contents, prepared, readFileSync(f.lock), created, Date.now());
+    const changed = prepareInputs('identity', subscription, '{"different":true}', imports, 'testing');
+    assert.throws(() => validateBinding(env, f.metadata, f.contents, changed, readFileSync(f.lock), created, Date.now()));
+  } finally {
+    f.cleanup();
+  }
+});
+
 test('binds Billing staged inputs to the reviewed plan and rejects changes', () => {
   const f = fixture();
   try {

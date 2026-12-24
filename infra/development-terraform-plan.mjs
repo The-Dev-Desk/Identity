@@ -47,7 +47,7 @@ export function selectPrivateInputs(env) {
   }
   const profile = env[`${prefix}_INPUT_PROFILE`];
   const selected = profile === 'staged' ? `${prefix}_STAGED` :
-    prefix === 'BILLING' && profile === 'migration' ? 'BILLING_MIGRATION' : null;
+    profile === 'migration' ? `${prefix}_MIGRATION` : null;
   const variables = selected && env[`${selected}_TFVARS`];
   const imports = selected && env[`${selected}_IMPORTS`];
   if (!selected || !variables || !imports) {
