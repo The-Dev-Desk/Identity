@@ -301,11 +301,14 @@ configuration, not a patch: omitting workloads can plan their deletion, so
 review all changes and state ownership before applying.
 
 Billing supports the same independent staging mechanism using
-`BILLING_STAGED_TFVARS`, `BILLING_STAGED_IMPORTS`, and
+`BILLING_STAGED_TFVARS`, `BILLING_STAGED_IMPORTS`,
+`BILLING_STAGED_SOURCE_REPOSITORY`, `BILLING_STAGED_SOURCE_COMMIT`, and
 `BILLING_INPUT_PROFILE=staged` in both protected environments. Billing's
 staged inputs are also a complete configuration; inspect any workload or
 role-assignment removal and reconcile state ownership before applying.
 Selecting one component's profile never selects another component's inputs.
+The source repository and commit are required for each profile independently;
+a missing staged pin never falls back to the original.
 
 For a new development deployment that does not use a migration job, leave
 `migration` unset, omit `app_images.migration`, and explicitly set

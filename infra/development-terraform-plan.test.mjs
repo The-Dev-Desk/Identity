@@ -361,6 +361,8 @@ test('does not fall back to another component when private settings are missing'
     for (const [variable, identityValue] of [['SOURCE_REPOSITORY', 'github.repository'], ['SOURCE_COMMIT', 'github.sha']]) {
       const line = workflow.split(/\r?\n/).find((value) => value.trimStart().startsWith(`${variable}:`));
       assert.ok(line?.includes(`inputs.component == 'identity' && ${identityValue} || ''`));
+      const suffix = variable === 'SOURCE_REPOSITORY' ? 'SOURCE_REPOSITORY' : 'SOURCE_COMMIT';
+      assert.ok(line?.includes(`inputs.component == 'billing' && (vars.BILLING_INPUT_PROFILE == 'staged' && secrets.BILLING_STAGED_${suffix} || vars.BILLING_INPUT_PROFILE == '' && secrets.BILLING_${suffix})`));
     }
   }
 });
