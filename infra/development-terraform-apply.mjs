@@ -6,7 +6,8 @@ import {
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
-  execute, hash, prepareInputs, requireEnvironment, roots, upload, validateEnvironmentInputs, verifyGuards, verifyPrivateContainer,
+  execute, hash, prepareInputs, requireEnvironment, roots, stateBackendComponents, stateBackendGroupComponents,
+  upload, validateEnvironmentInputs, verifyGuards, verifyPrivateContainer,
 } from './development-terraform-plan.mjs';
 
 const protectedTypes = new Set([
@@ -17,7 +18,7 @@ const protectedTypes = new Set([
 
 export function validatePlanChanges(plan, component) {
   if (!Array.isArray(plan?.resource_changes)) throw new Error('The saved plan has no resource change list.');
-  if (component === 'state-backend-group' && plan.resource_changes.length !== 1) {
+  if (stateBackendGroupComponents.includes(component) && plan.resource_changes.length !== 1) {
     throw new Error('The state backend group plan must create exactly one resource group.');
   }
   for (const resource of plan.resource_changes) {
@@ -26,12 +27,12 @@ export function validatePlanChanges(plan, component) {
         resource.change.actions.some((action) => !['no-op', 'read', 'create', 'update', 'delete', 'forget'].includes(action))) {
       throw new Error('The saved plan contains an invalid resource change.');
     }
-    if (['state-backend', 'state-backend-group'].includes(component) &&
+    if (stateBackendComponents.includes(component) &&
         (resource.change.importing != null ||
          resource.change.actions.some((action) => !['no-op', 'read', 'create'].includes(action)))) {
       throw new Error('The state backend plan must not import, update, delete, or forget resources.');
     }
-    if (component === 'state-backend-group' &&
+    if (stateBackendGroupComponents.includes(component) &&
         (resource.mode !== 'managed' || resource.type !== 'azurerm_resource_group' ||
          resource.address !== 'azurerm_resource_group.backend' ||
          resource.change.actions.length !== 1 || resource.change.actions[0] !== 'create')) {
@@ -125,7 +126,7 @@ export async function verifyNoOverlap(env, runner, log, status) {
   const legacy = await status(env.LEGACY_ENVIRONMENT_ID, token);
   if (legacy !== 404) throw new Error('The old environment still exists or its absence could not be verified.');
   const replacement = await status(env.EXPECTED_ENVIRONMENT_ID, token);
-  if (['accounts', 'foundation', 'state-backend', 'state-backend-group'].includes(env.COMPONENT) ? ![200, 404].includes(replacement) : replacement !== 200) {
+  if (['accounts', 'foundation', ...stateBackendComponents].includes(env.COMPONENT) ? ![200, 404].includes(replacement) : replacement !== 200) {
     throw new Error('The replacement environment is unavailable or its status could not be verified.');
   }
 }

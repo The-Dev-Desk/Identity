@@ -62,7 +62,7 @@ test('requires an explicit development capacity mode without conflicting private
 });
 
 test('prepares only new state backends and rejects imports or capacity changes', () => {
-  for (const component of ['state-backend', 'state-backend-group']) {
+  for (const component of ['state-backend', 'state-backend-group', 'state-recovery', 'state-recovery-group']) {
     const prepared = prepareInputs(component, subscription, '{}', '[]', 'not-applicable');
     assert.equal(prepared.variables.subscription_id, subscription);
     assert.deepEqual(prepared.imports.import, []);
@@ -217,15 +217,19 @@ test('passes the environment opt-in through to protection checks', () => {
   }
 });
 
-test('requires the state backend source CI job before planning or applying', () => {
+for (const [component, validation] of [
+  ['state-backend', 'validate-state-backend-terraform'],
+  ['state-recovery', 'validate-state-backend-terraform'],
+  ['state-recovery-group', 'validate-state-backend-group-terraform'],
+]) test(`requires the ${component} source CI job before planning or applying`, () => {
   const f = fixture();
-  f.env.COMPONENT = 'state-backend';
+  f.env.COMPONENT = component;
   const log = path.join(f.temp, 'diagnostic.txt');
   let includeValidation = false;
   const runner = (command, args) => {
     if (command === 'git') return { status: 0, stdout: commit, stderr: '' };
     if (command === 'gh' && args[1].includes('/actions/runs/')) {
-      const names = includeValidation ? ['build', 'validate-state-backend-terraform'] : ['build'];
+      const names = includeValidation ? ['build', validation] : ['build'];
       return {
         status: 0,
         stdout: JSON.stringify({ total_count: names.length, jobs: names.map((name) => ({ name, status: 'completed', conclusion: 'success' })) }),
@@ -272,12 +276,18 @@ test('requires a demonstrably unused state key before planning a new backend', (
 test('wires the state backend through protected plan and apply workflows', () => {
   for (const name of ['plan', 'apply']) {
     const workflow = readFileSync(new URL(`../.github/workflows/terraform-development-${name}.yml`, import.meta.url), 'utf8');
-    assert.match(workflow, /options: \[state-backend-group, state-backend, foundation, accounts, identity, billing\]/);
+    assert.match(workflow, /options: \[state-backend-group, state-backend, state-recovery-group, state-recovery, foundation, accounts, identity, billing\]/);
     assert.match(workflow, /ARM_RESOURCE_PROVIDER_REGISTRATIONS: "none"/);
     assert.doesNotMatch(workflow, /ARM_SKIP_PROVIDER_REGISTRATION/);
-    for (const [component, prefix] of [['state-backend', 'STATE_BACKEND'], ['state-backend-group', 'STATE_BACKEND_GROUP']]) {
+    for (const [component, prefix] of [['state-backend', 'STATE_BACKEND'], ['state-backend-group', 'STATE_BACKEND_GROUP'], ['state-recovery', 'STATE_RECOVERY'], ['state-recovery-group', 'STATE_RECOVERY_GROUP']]) {
       for (const suffix of ['SOURCE_COMMIT', 'STATE_KEY', 'TFVARS', 'IMPORTS']) {
         assert.match(workflow, new RegExp(`inputs\\.component == '${component}' && secrets\\.${prefix}_${suffix}`));
+      }
+    }
+    for (const field of ['SOURCE_REPOSITORY:', 'if: inputs.component', 'token:', 'GH_TOKEN:']) {
+      const line = workflow.split(/\r?\n/).find((value) => value.trimStart().startsWith(field));
+      for (const component of ['state-recovery', 'state-recovery-group']) {
+        assert.ok(line?.includes(`inputs.component == '${component}'`), `${name}: ${field} must select ${component}`);
       }
     }
     assert.match(workflow, /if: inputs\.component == 'state-backend-group' \|\| inputs\.component == 'state-backend'/);
@@ -304,7 +314,7 @@ test('does not fall back to another component when private settings are missing'
     for (const [variable, suffix] of [['STATE_KEY', 'STATE_KEY'], ['PRIVATE_TFVARS', 'TFVARS'], ['PRIVATE_IMPORTS', 'IMPORTS']]) {
       const line = workflow.split(/\r?\n/).find((value) => value.trimStart().startsWith(`${variable}:`));
       assert.ok(line, `${name} workflow must provide ${variable}`);
-      for (const [component, prefix] of [['state-backend-group', 'STATE_BACKEND_GROUP'], ['state-backend', 'STATE_BACKEND'], ['foundation', 'FOUNDATION'], ['accounts', 'ACCOUNTS'], ['billing', 'BILLING'], ['identity', 'IDENTITY']]) {
+      for (const [component, prefix] of [['state-backend-group', 'STATE_BACKEND_GROUP'], ['state-backend', 'STATE_BACKEND'], ['state-recovery-group', 'STATE_RECOVERY_GROUP'], ['state-recovery', 'STATE_RECOVERY'], ['foundation', 'FOUNDATION'], ['accounts', 'ACCOUNTS'], ['billing', 'BILLING'], ['identity', 'IDENTITY']]) {
         assert.ok(line.includes(`inputs.component == '${component}' && secrets.${prefix}_${suffix}`));
       }
       assert.match(line, /\|\| '' \}\}$/);
@@ -405,7 +415,7 @@ test('uploads a private diagnostic and does not upload a plan when validation fa
   }
 });
 
-for (const component of ['state-backend', 'state-backend-group']) test(`does not plan ${component} over an existing state blob`, () => {
+for (const component of ['state-backend', 'state-backend-group', 'state-recovery', 'state-recovery-group']) test(`does not plan ${component} over an existing state blob`, () => {
   const f = fixture();
   Object.assign(f.env, {
     COMPONENT: component,
@@ -419,7 +429,7 @@ for (const component of ['state-backend', 'state-backend-group']) test(`does not
     commands.push([command, ...args]);
     if (command === 'git') return { status: 0, stdout: commit, stderr: '' };
     if (command === 'gh' && args[1].includes('/actions/runs/')) {
-      const names = ['build', `validate-${component}-terraform`];
+      const names = ['build', `validate-${component.replace('state-recovery', 'state-backend')}-terraform`];
       return { status: 0, stdout: JSON.stringify({ total_count: names.length, jobs: names.map((name) => ({ name, status: 'completed', conclusion: 'success' })) }), stderr: '' };
     }
     if (command === 'gh') return { status: 0, stdout: ghResult(args), stderr: '' };

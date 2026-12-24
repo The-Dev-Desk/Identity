@@ -218,6 +218,14 @@ not be duplicated in the import array. Review state ownership and every
 import before planning; a saved plan is sensitive even when inputs contain
 only references.
 
+For an independently managed recovery account, `state-recovery-group` and
+`state-recovery` reuse the same roots and guards with separate
+`STATE_RECOVERY_GROUP_*` and `STATE_RECOVERY_*` source commit, state key,
+variables, and import secrets. Use distinct unused state keys and empty import
+arrays. A separate account in the same subscription does not protect against
+subscription-wide loss or compromised administration; maintain and test an
+independently controlled recovery copy as well.
+
 When a separate group must be created before group-scoped permissions can be
 granted, `state-backend-group` creates only that new group with its own unused
 state key and `STATE_BACKEND_GROUP_SOURCE_COMMIT`. Its import array must be
@@ -237,6 +245,11 @@ disposable assignment and rejects disallowed role and principal combinations.
 An administrator must remove the decoys and investigate any reported
 assignment requiring cleanup, even after a failure. Review the continuing
 need for the delegation and other bootstrap grants after provisioning.
+For `state-recovery`, the probe requires exactly one reviewed Blob Data
+Contributor assignment for an operator other than the plan and apply
+identities. Its plan-identity decoy uses Blob Data Contributor to test that
+the approved role cannot be granted to a different principal. The apply
+identity's temporary Reader decoy continues to test a disallowed role.
 
 The `state-backend` component creates a new, separately owned state account
 using an existing backend and a distinct unused state key. Its plan refuses an

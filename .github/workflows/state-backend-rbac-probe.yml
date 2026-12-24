@@ -2,6 +2,13 @@ name: Verify state backend role delegation
 
 on:
   workflow_dispatch:
+    inputs:
+      component:
+        description: Reviewed backend role matrix to probe
+        type: choice
+        options: [state-backend, state-recovery]
+        default: state-backend
+        required: true
 
 permissions:
   actions: read
@@ -45,5 +52,6 @@ jobs:
           ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-          PRIVATE_TFVARS: ${{ secrets.STATE_BACKEND_TFVARS }}
+          PROBE_COMPONENT: ${{ inputs.component }}
+          PRIVATE_TFVARS: ${{ inputs.component == 'state-backend' && secrets.STATE_BACKEND_TFVARS || inputs.component == 'state-recovery' && secrets.STATE_RECOVERY_TFVARS || '' }}
         run: node infra/state-backend-rbac-probe.mjs

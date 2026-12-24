@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { delegationCondition, probe, runAuthenticatedProbe, tokenIdentity, verifyProtection } from './state-backend-rbac-probe.mjs';
 
 const subscription = '11111111-1111-1111-1111-111111111111';
 const plan = '22222222-2222-2222-2222-222222222222';
 const apply = '33333333-3333-3333-3333-333333333333';
+const operator = '66666666-6666-6666-6666-666666666666';
 const reader = 'acdd72a7-3385-48ef-bd42-f606fba81ae7';
 const storage = '17d1049b-9a84-46fb-8f53-869881c3d3ab';
 const blobReader = '2a2b9908-6ea1-4ae2-8e65-a410df84e7d1';
@@ -17,7 +19,8 @@ const reviewed = {
   c: { role_definition_id: blobReader, principal_id: apply },
 };
 
-function fixture() {
+function fixture(recovery = false) {
+  const assignments = recovery ? { operator: { role_definition_id: blobContributor, principal_id: operator } } : reviewed;
   let number = 0;
   const entry = (role, principal, extra = {}) => ({
     id: `${scope}/providers/Microsoft.Authorization/roleAssignments/${String(++number).repeat(8)}-1111-1111-1111-111111111111`,
@@ -25,12 +28,13 @@ function fixture() {
   });
   const entries = [
     entry(reader, plan), entry(storage, apply), entry(blobContributor, apply),
-    entry(reader, apply), entry(blobReader, plan),
-    entry(rbac, apply, { condition: delegationCondition(reviewed), conditionVersion: '2.0' }),
+    entry(reader, apply), entry(recovery ? blobContributor : blobReader, plan),
+    entry(rbac, apply, { condition: delegationCondition(assignments, recovery), conditionVersion: '2.0' }),
   ];
   const env = {
     ARM_SUBSCRIPTION_ID: subscription,
-    PRIVATE_TFVARS: JSON.stringify({ subscription_id: subscription, resource_group_name: 'example', role_assignments: reviewed }),
+    PROBE_COMPONENT: recovery ? 'state-recovery' : 'state-backend',
+    PRIVATE_TFVARS: JSON.stringify({ subscription_id: subscription, resource_group_name: 'example', role_assignments: assignments }),
   };
   const results = [201, 200, 403, 403, 403, 403];
   const calls = [];
@@ -63,6 +67,35 @@ test('probes allowed writes and deletes and denies both role and principal viola
   assert.ok(deletes[0].includes('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'));
   assert.ok(deletes[1].startsWith(`${f.entries[3].id}?`));
   assert.ok(deletes[2].startsWith(`${f.entries[4].id}?`));
+});
+
+test('probes recovery delegation for the reviewed operator only', async () => {
+  const f = fixture(true);
+  await probe(f.env, f.request, apply);
+  const writes = f.calls.filter((call) => call.method === 'PUT').map((call) => call.body.properties);
+  assert.deepEqual(writes.map((item) => [item.principalId, item.roleDefinitionId.split('/').at(-1), item.principalType]),
+    [[operator, blobContributor, 'User'], [apply, reader, 'ServicePrincipal'], [plan, blobContributor, 'ServicePrincipal']]);
+  const invalid = fixture(true);
+  const variables = JSON.parse(invalid.env.PRIVATE_TFVARS);
+  variables.role_assignments.operator.principal_id = apply;
+  invalid.env.PRIVATE_TFVARS = JSON.stringify(variables);
+  invalid.entries.at(-1).properties.condition = delegationCondition(variables.role_assignments, true);
+  await assert.rejects(probe(invalid.env, invalid.request, apply), /reviewed role matrix/);
+  assert.equal(invalid.calls.filter((call) => call.method !== 'GET').length, 0);
+  const multiple = fixture(true);
+  const multiVariables = JSON.parse(multiple.env.PRIVATE_TFVARS);
+  multiVariables.role_assignments.extra = { role_definition_id: blobContributor, principal_id: plan };
+  multiple.env.PRIVATE_TFVARS = JSON.stringify(multiVariables);
+  multiple.entries.at(-1).properties.condition = delegationCondition(multiVariables.role_assignments, true);
+  await assert.rejects(probe(multiple.env, multiple.request, apply), /reviewed role matrix/);
+  assert.equal(multiple.calls.filter((call) => call.method !== 'GET').length, 0);
+});
+
+test('selects separate protected inputs for the recovery probe', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/state-backend-rbac-probe.yml', import.meta.url), 'utf8');
+  assert.match(workflow, /options: \[state-backend, state-recovery\]/);
+  assert.match(workflow, /inputs\.component == 'state-recovery' && secrets\.STATE_RECOVERY_TFVARS/);
+  assert.match(workflow, /inputs\.component == 'state-backend' && secrets\.STATE_BACKEND_TFVARS/);
 });
 
 test('rejects altered conditions and unsafe inputs before writing', async () => {
@@ -108,8 +141,8 @@ test('requires the Azure token identity to be the apply principal', async () => 
   assert.throws(() => tokenIdentity('invalid', client, tenant), /Unable to identify/);
 });
 
-test('passes the authenticated token identity through the HTTP probe', async () => {
-  const f = fixture();
+for (const recovery of [false, true]) test(`passes the authenticated token identity through the ${recovery ? 'recovery' : 'backend'} HTTP probe`, async () => {
+  const f = fixture(recovery);
   const client = '44444444-4444-4444-4444-444444444444';
   const tenant = '55555555-5555-5555-5555-555555555555';
   const token = `x.${Buffer.from(JSON.stringify({ oid: apply, appid: client, tid: tenant })).toString('base64url')}.x`;

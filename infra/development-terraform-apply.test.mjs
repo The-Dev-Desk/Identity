@@ -139,18 +139,24 @@ test('rejects foundation deletion and mismatched or overlapping environments', (
   assert.throws(() => validateEnvironmentInputs({ ...env, COMPONENT: 'foundation', LEGACY_ENVIRONMENT_ID: replacement }, {}));
   validateEnvironmentInputs({ ...env, COMPONENT: 'state-backend' }, {});
   assert.throws(() => validateEnvironmentInputs({ ...env, COMPONENT: 'state-backend', LEGACY_ENVIRONMENT_ID: replacement }, {}));
+  for (const component of ['state-recovery', 'state-recovery-group']) {
+    validateEnvironmentInputs({ ...env, COMPONENT: component }, {});
+    assert.throws(() => validateEnvironmentInputs({ ...env, COMPONENT: component, LEGACY_ENVIRONMENT_ID: replacement }, {}));
+  }
 });
 
 test('only allows non-destructive state backend plans', () => {
-  for (const action of ['read', 'no-op', 'create']) {
-    validatePlanChanges({ resource_changes: [{ type: 'azurerm_role_assignment', change: { actions: [action] } }] }, 'state-backend');
-  }
   const imported = { resource_changes: [{ type: 'azurerm_storage_account', change: { actions: ['no-op'], importing: { id: 'existing' } } }] };
-  assert.throws(() => validatePlanChanges(imported, 'state-backend'));
   validatePlanChanges(imported, 'foundation');
-  validatePlanChanges({ resource_changes: [{ type: 'azurerm_storage_account', change: { actions: ['no-op'], importing: null } }] }, 'state-backend');
-  for (const actions of [['update'], ['delete'], ['forget'], ['delete', 'create']]) {
-    assert.throws(() => validatePlanChanges({ resource_changes: [{ type: 'azurerm_role_assignment', change: { actions } }] }, 'state-backend'));
+  for (const component of ['state-backend', 'state-recovery']) {
+    for (const action of ['read', 'no-op', 'create']) {
+      validatePlanChanges({ resource_changes: [{ type: 'azurerm_role_assignment', change: { actions: [action] } }] }, component);
+    }
+    assert.throws(() => validatePlanChanges(imported, component));
+    validatePlanChanges({ resource_changes: [{ type: 'azurerm_storage_account', change: { actions: ['no-op'], importing: null } }] }, component);
+    for (const actions of [['update'], ['delete'], ['forget'], ['delete', 'create']]) {
+      assert.throws(() => validatePlanChanges({ resource_changes: [{ type: 'azurerm_role_assignment', change: { actions } }] }, component));
+    }
   }
 });
 
@@ -161,8 +167,7 @@ test('only allows the reviewed new backend resource group', () => {
     type: 'azurerm_resource_group',
     change: { actions: ['create'] },
   };
-  validatePlanChanges({ resource_changes: [group] }, 'state-backend-group');
-  for (const changes of [
+  const invalid = [
     [],
     [group, group],
     [{ ...group, address: 'azurerm_resource_group.other' }],
@@ -171,8 +176,12 @@ test('only allows the reviewed new backend resource group', () => {
     [{ ...group, change: { actions: ['no-op'], importing: { id: 'existing' } } }],
     [{ ...group, change: { actions: ['no-op'] } }],
     [{ ...group, change: { actions: ['delete', 'create'] } }],
-  ]) {
-    assert.throws(() => validatePlanChanges({ resource_changes: changes }, 'state-backend-group'));
+  ];
+  for (const component of ['state-backend-group', 'state-recovery-group']) {
+    validatePlanChanges({ resource_changes: [group] }, component);
+    for (const changes of invalid) {
+      assert.throws(() => validatePlanChanges({ resource_changes: changes }, component));
+    }
   }
 });
 
@@ -185,8 +194,8 @@ test('allows foundation deployment before the replacement environment but not du
   await assert.rejects(() => verifyNoOverlap(env, runner, '', async (id) => id === legacy ? 404 : 403));
 });
 
-test('allows state backend creation before the replacement environment without allowing overlap', async () => {
-  const env = { COMPONENT: 'state-backend', LEGACY_ENVIRONMENT_ID: legacy, EXPECTED_ENVIRONMENT_ID: replacement };
+for (const component of ['state-backend', 'state-recovery', 'state-recovery-group']) test(`allows ${component} creation before the replacement environment without allowing overlap`, async () => {
+  const env = { COMPONENT: component, LEGACY_ENVIRONMENT_ID: legacy, EXPECTED_ENVIRONMENT_ID: replacement };
   const runner = () => ({ status: 0, stdout: 'token' });
   await verifyNoOverlap(env, runner, '', async () => 404);
   await assert.rejects(() => verifyNoOverlap(env, runner, '', async () => 200));
