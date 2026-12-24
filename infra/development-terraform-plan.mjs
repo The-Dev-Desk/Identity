@@ -40,6 +40,16 @@ const requiredChecks = {
   },
 };
 
+export function selectPrivateInputs(env) {
+  if (env.COMPONENT !== 'identity' || !env.IDENTITY_INPUT_PROFILE) {
+    return [env.PRIVATE_TFVARS, env.PRIVATE_IMPORTS];
+  }
+  if (env.IDENTITY_INPUT_PROFILE !== 'staged' || !env.IDENTITY_STAGED_TFVARS || !env.IDENTITY_STAGED_IMPORTS) {
+    throw new Error('The Identity input profile or staged private inputs are invalid.');
+  }
+  return [env.IDENTITY_STAGED_TFVARS, env.IDENTITY_STAGED_IMPORTS];
+}
+
 export function prepareInputs(component, subscription, variablesJson, importsJson, capacityMode) {
   if (!Object.hasOwn(roots, component) || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(subscription)) {
     throw new Error('Invalid component or subscription configuration.');
@@ -266,7 +276,8 @@ export function runPlan(env = process.env, runner = spawnSync) {
   if (!/^[0-9]+$/.test(env.GITHUB_RUN_ID) || !/^[0-9]+$/.test(env.GITHUB_RUN_ATTEMPT)) {
     throw new Error('Invalid workflow run identity.');
   }
-  const prepared = prepareInputs(env.COMPONENT, env.ARM_SUBSCRIPTION_ID, env.PRIVATE_TFVARS, env.PRIVATE_IMPORTS, env.CAPACITY_MODE);
+  const [variables, imports] = selectPrivateInputs(env);
+  const prepared = prepareInputs(env.COMPONENT, env.ARM_SUBSCRIPTION_ID, variables, imports, env.CAPACITY_MODE);
   validateEnvironmentInputs(env, prepared.variables);
   const work = mkdtempSync(path.join(env.RUNNER_TEMP, 'development-plan-'));
   const log = path.join(work, 'diagnostic.txt');

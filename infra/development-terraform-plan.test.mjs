@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmdirSync, rmSync, w
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { hash, latestSourceRun, prepareInputs, runPlan, validateProtection, validateSource, validateSourceJobs, verifyGuards, verifyUnusedStateKey } from './development-terraform-plan.mjs';
+import { hash, latestSourceRun, prepareInputs, runPlan, selectPrivateInputs, validateProtection, validateSource, validateSourceJobs, verifyGuards, verifyUnusedStateKey } from './development-terraform-plan.mjs';
 
 const subscription = '11111111-2222-3333-4444-555555555555';
 const commit = 'a'.repeat(40);
@@ -34,6 +34,22 @@ test('prepares development inputs and declarative imports', () => {
   assert.equal(result.variables.subscription_id, subscription);
   assert.equal(result.imports.import[0].to, 'azurerm_user_assigned_identity.runtime["api"]');
   assert.equal(result.imports.import[0].id, imports[0].id);
+});
+
+test('selects staged Identity inputs without replacing or falling back to existing inputs', () => {
+  const env = {
+    COMPONENT: 'identity',
+    PRIVATE_TFVARS: '{"original":true}',
+    PRIVATE_IMPORTS: '[]',
+    IDENTITY_STAGED_TFVARS: '{"staged":true}',
+    IDENTITY_STAGED_IMPORTS: '[]',
+  };
+  assert.deepEqual(selectPrivateInputs(env), [env.PRIVATE_TFVARS, env.PRIVATE_IMPORTS]);
+  assert.deepEqual(selectPrivateInputs({ ...env, IDENTITY_INPUT_PROFILE: 'staged' }), [env.IDENTITY_STAGED_TFVARS, env.IDENTITY_STAGED_IMPORTS]);
+  assert.throws(() => selectPrivateInputs({ ...env, IDENTITY_INPUT_PROFILE: 'other' }));
+  assert.throws(() => selectPrivateInputs({ ...env, IDENTITY_INPUT_PROFILE: 'staged', IDENTITY_STAGED_TFVARS: '' }));
+  assert.throws(() => selectPrivateInputs({ ...env, IDENTITY_INPUT_PROFILE: 'staged', IDENTITY_STAGED_IMPORTS: '' }));
+  assert.deepEqual(selectPrivateInputs({ ...env, COMPONENT: 'billing', IDENTITY_INPUT_PROFILE: 'staged' }), [env.PRIVATE_TFVARS, env.PRIVATE_IMPORTS]);
 });
 
 test('rejects invalid inputs without including their contents in errors', () => {
@@ -301,7 +317,7 @@ test('exposes private Terraform inputs only to the plan or apply step', () => {
     assert.ok(steps, `${name} workflow must have steps`);
     const step = steps.split(name === 'plan' ? '      - name: Create restricted plan' : '      - name: Apply exact reviewed plan')[1];
     assert.ok(step, `${name} workflow must have its Terraform step`);
-    for (const variable of ['WORKFLOW_TOKEN', 'ARM_CLIENT_ID', 'ARM_TENANT_ID', 'ARM_SUBSCRIPTION_ID', 'STATE_ACCOUNT', 'PLAN_ACCOUNT', 'PRIVATE_TFVARS', 'PRIVATE_IMPORTS', 'LEGACY_ENVIRONMENT_ID', 'EXPECTED_ENVIRONMENT_ID']) {
+    for (const variable of ['WORKFLOW_TOKEN', 'ARM_CLIENT_ID', 'ARM_TENANT_ID', 'ARM_SUBSCRIPTION_ID', 'STATE_ACCOUNT', 'PLAN_ACCOUNT', 'PRIVATE_TFVARS', 'PRIVATE_IMPORTS', 'IDENTITY_INPUT_PROFILE', 'IDENTITY_STAGED_TFVARS', 'IDENTITY_STAGED_IMPORTS', 'LEGACY_ENVIRONMENT_ID', 'EXPECTED_ENVIRONMENT_ID']) {
       assert.doesNotMatch(job, new RegExp(`^      ${variable}:`, 'm'));
       assert.match(step, new RegExp(`^          ${variable}:`, 'm'));
     }
