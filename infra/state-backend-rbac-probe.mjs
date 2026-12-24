@@ -91,6 +91,7 @@ export async function probe(env, request, newId = randomUUID) {
   } });
   const id = newId();
   if (!guid.test(id)) throw new Error('Invalid disposable assignment ID.');
+  console.log(`Disposable probe assignment ID: ${id}`);
   let allowed;
   try {
     allowed = await request('PUT', assignmentPath(id), payload(apply, roles.blobReader));
@@ -120,6 +121,7 @@ export async function probe(env, request, newId = randomUUID) {
   ]) {
     const deniedId = newId();
     if (!guid.test(deniedId)) throw new Error('Invalid denied-assignment ID.');
+    console.log(`Denied-write probe assignment ID: ${deniedId}`);
     let deniedWrite;
     try {
       deniedWrite = await request('PUT', assignmentPath(deniedId), payload(principal, role));
@@ -147,7 +149,7 @@ export async function probe(env, request, newId = randomUUID) {
 
 export function verifyProtection(env, runner = spawnSync) {
   const command = (args) => {
-    const result = runner(args[0], args.slice(1), { encoding: 'utf8', env });
+    const result = runner(args[0], args.slice(1), { encoding: 'utf8', env, timeout: 30000 });
     if (result.status !== 0) throw new Error('Unable to verify the workflow source and protection.');
     return result.stdout.trim();
   };
@@ -171,13 +173,14 @@ export function verifyProtection(env, runner = spawnSync) {
 
 async function main() {
   verifyProtection(process.env);
-  const result = spawnSync('az', ['account', 'get-access-token', '--resource', 'https://management.azure.com/', '--query', 'accessToken', '-o', 'tsv'], { encoding: 'utf8' });
+  const result = spawnSync('az', ['account', 'get-access-token', '--resource', 'https://management.azure.com/', '--query', 'accessToken', '-o', 'tsv'], { encoding: 'utf8', timeout: 30000 });
   if (result.status !== 0 || !result.stdout.trim()) throw new Error('Unable to obtain an Azure management token.');
   const token = result.stdout.trim();
   await probe(process.env, async (method, path, body) => {
     const response = await fetch(`https://management.azure.com${path}`, {
       method,
       headers: { authorization: `Bearer ${token}`, ...(body && { 'content-type': 'application/json' }) },
+      signal: AbortSignal.timeout(30000),
       ...(body && { body: JSON.stringify(body) }),
     });
     const text = await response.text();
