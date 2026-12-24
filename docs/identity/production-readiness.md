@@ -354,7 +354,7 @@ separate user-assigned migration identity resource ID. Set
 that review:
 
 ```powershell
-$json = az containerapp job show --resource-group $ResourceGroup --name $JobName --query '{id:id,location:location,environmentId:properties.environmentId,identity:identity,configuration:properties.configuration,template:properties.template}' --output json
+$json = az containerapp job show --resource-group $ResourceGroup --name $JobName --query '{id:id,location:location,environmentId:properties.environmentId,workloadProfileName:properties.workloadProfileName,identity:identity,configuration:properties.configuration,template:properties.template}' --output json
 if ($LASTEXITCODE -ne 0) { throw 'Unable to read the migration job.' }
 $canonical = ($json -join "`n" | ConvertFrom-Json | ConvertTo-Json -Depth 100 -Compress)
 [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($canonical))).ToLowerInvariant()

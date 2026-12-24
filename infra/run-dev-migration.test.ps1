@@ -50,6 +50,7 @@ function Reset-Mock {
         id = '/subscriptions/sub/resourceGroups/rg/providers/Microsoft.App/jobs/test-job'
         location = 'westus3'
         environmentId = '/subscriptions/sub/resourceGroups/rg/providers/Microsoft.App/managedEnvironments/env'
+        workloadProfileName = 'Consumption'
         identity = @{ type = 'UserAssigned'; userAssignedIdentities = @{ $identity = @{} } }
         configuration = @{
             triggerType = 'Manual'

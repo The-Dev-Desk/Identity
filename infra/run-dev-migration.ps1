@@ -9,7 +9,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $jobArguments = @('--resource-group', $ResourceGroup, '--name', $JobName)
-$jobQuery = '{id:id,location:location,environmentId:properties.environmentId,identity:identity,configuration:properties.configuration,template:properties.template}'
+$jobQuery = '{id:id,location:location,environmentId:properties.environmentId,workloadProfileName:properties.workloadProfileName,identity:identity,configuration:properties.configuration,template:properties.template}'
 
 function Invoke-AzureCli {
     param([string[]]$Arguments)
