@@ -343,6 +343,34 @@ GitHub-hosted runner. An image published before this attestation was added
 must be republished for the current main revision. Provenance does not replace
 review of the workflow, migration, job configuration, backup or permissions.
 
+Before using the development migration workflow, use a separately reviewed
+Terraform plan to stage the exact attested image in the job. The workflow no
+longer updates job images. Review the complete job, including database secret
+target, identity, registry, networking and permissions. In the protected
+`development-migration` environment, set `MIGRATION_TRUSTED_IMAGE` to the
+reviewed immutable digest and `MIGRATION_IDENTITY_RESOURCE_ID` to the job's
+separate user-assigned migration identity resource ID. Set
+`MIGRATION_TRUSTED_JOB_SHA256` to the lowercase fingerprint computed after
+that review:
+
+```powershell
+$json = az containerapp job show --resource-group $ResourceGroup --name $JobName --query '{id:id,location:location,environmentId:properties.environmentId,identity:identity,configuration:properties.configuration,template:properties.template}' --output json
+if ($LASTEXITCODE -ne 0) { throw 'Unable to read the migration job.' }
+$canonical = ($json -join "`n" | ConvertFrom-Json | ConvertTo-Json -Depth 100 -Compress)
+[Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($canonical))).ToLowerInvariant()
+```
+
+Run this in a secure PowerShell 7 operator session without logging the job
+configuration. Review and update the fingerprint whenever the job changes;
+CLI output or serialization changes can also cause a safe rejection.
+Restrict changes to these trusted variables, their repository-level fallbacks,
+the workflow, and the protected environment. The starter needs only job and
+execution reads and job start, not job write. Azure start permission itself
+allows sensitive execution overrides, so the starter identity must be trusted.
+Exclude other job starters, job configuration writers, and other database
+migration mechanisms for the entire migration window. GitHub concurrency
+and an execution-list check are not a distributed lock.
+
 The managed workspace, vault, and SQL server now use indexed Terraform
 addresses; update any explicit import addresses accordingly. Their moved
 blocks preserve existing state addresses. All three are protected from

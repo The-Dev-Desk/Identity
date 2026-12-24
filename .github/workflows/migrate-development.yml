@@ -86,7 +86,11 @@ jobs:
       - name: Run and verify migration job
         shell: pwsh
         env:
+          GH_TOKEN: ${{ github.token }}
           RESOURCE_GROUP: ${{ secrets.MIGRATION_RESOURCE_GROUP }}
           JOB_NAME: ${{ secrets.MIGRATION_JOB_NAME }}
           IMAGE: ${{ inputs.image }}
-        run: ./infra/run-dev-migration.ps1 -ResourceGroup $env:RESOURCE_GROUP -JobName $env:JOB_NAME -Image $env:IMAGE
+          TRUSTED_IMAGE: ${{ vars.MIGRATION_TRUSTED_IMAGE }}
+          TRUSTED_JOB_SHA256: ${{ vars.MIGRATION_TRUSTED_JOB_SHA256 }}
+          MIGRATION_IDENTITY: ${{ vars.MIGRATION_IDENTITY_RESOURCE_ID }}
+        run: ./infra/run-dev-migration.ps1 -ResourceGroup $env:RESOURCE_GROUP -JobName $env:JOB_NAME -Image $env:IMAGE -TrustedImage $env:TRUSTED_IMAGE -TrustedJobSha256 $env:TRUSTED_JOB_SHA256 -MigrationIdentity $env:MIGRATION_IDENTITY

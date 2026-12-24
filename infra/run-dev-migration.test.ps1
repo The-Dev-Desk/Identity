@@ -4,8 +4,16 @@ $confirmationScript = Join-Path $PSScriptRoot 'verify-dev-migration-confirmation
 $attestationScript = Join-Path $PSScriptRoot 'verify-dev-migration-attestation.ps1'
 $image = 'ghcr.io/example/identity-migrate@sha256:' + ('a' * 64)
 $revision = 'b' * 40
+$identity = '/subscriptions/sub/resourceGroups/rg/providers/Microsoft.ManagedIdentity/userAssignedIdentities/migrate'
+$originalGitHubRef = $env:GITHUB_REF
+$originalGitHubSha = $env:GITHUB_SHA
+$originalGitHubRepository = $env:GITHUB_REPOSITORY
 
 function global:gh {
+    if ($args[0] -eq 'api') {
+        $global:LASTEXITCODE = 0
+        return $global:migrationMock.head
+    }
     $global:attestationArgs = @($args)
     $global:LASTEXITCODE = $global:attestationExitCode
 }
@@ -14,27 +22,22 @@ function global:az {
     $global:LASTEXITCODE = 0
     $command = $args[0..2] -join ' '
     if ($command -eq 'containerapp job show') {
-        return @{
-            trigger = $global:migrationMock.trigger
-            parallelism = 1
-            completions = 1
-            retries = 0
-            containers = @(@{ name = 'migrate'; image = if ($global:migrationMock.updated) { $global:migrationMock.image } else { 'old' }; command = @(); args = @() })
-            init = @()
-        } | ConvertTo-Json -Depth 10 -Compress
+        return $global:migrationMock.job | ConvertTo-Json -Depth 100 -Compress
     }
     if ($command -eq 'containerapp job execution' -and $args[3] -eq 'list') {
+        if ($global:migrationMock.changeAfterList) {
+            $global:migrationMock.job.template.containers[0].env[1].value = 'false'
+        }
+        if ($global:migrationMock.moveMainAfterList) {
+            $global:migrationMock.head = 'c' * 40
+        }
+        if ($global:migrationMock.invalidList) { return '{}' }
         return ConvertTo-Json -InputObject @($global:migrationMock.existing) -Compress
     }
     if ($command -eq 'containerapp job start') {
         $global:migrationMock.started = $true
         if ($args -contains '--image') { throw 'Starting with an image override loses job configuration.' }
         return 'migration--test'
-    }
-    if ($command -eq 'containerapp job update') {
-        if ($args -notcontains $global:migrationMock.image) { throw 'Expected immutable image was not supplied.' }
-        $global:migrationMock.updated = $true
-        return
     }
     if ($command -eq 'containerapp job execution' -and $args[3] -eq 'show') {
         return $global:migrationMock.status
@@ -43,7 +46,39 @@ function global:az {
 }
 
 function Reset-Mock {
-    $global:migrationMock = @{ image = $image; trigger = 'Manual'; existing = @(); status = 'Succeeded'; started = $false; updated = $false }
+    $job = @{
+        id = '/subscriptions/sub/resourceGroups/rg/providers/Microsoft.App/jobs/test-job'
+        location = 'westus3'
+        environmentId = '/subscriptions/sub/resourceGroups/rg/providers/Microsoft.App/managedEnvironments/env'
+        identity = @{ type = 'UserAssigned'; userAssignedIdentities = @{ $identity = @{} } }
+        configuration = @{
+            triggerType = 'Manual'
+            manualTriggerConfig = @{ parallelism = 1; replicaCompletionCount = 1 }
+            replicaRetryLimit = 0
+            replicaTimeout = 1800
+            registries = @(@{ server = 'ghcr.io'; username = 'reader'; passwordSecretRef = 'registry-password' })
+            secrets = @(
+                @{ name = 'registry-password'; identity = $identity; keyVaultUrl = 'https://test-vault.vault.azure.net/secrets/registry/0123456789abcdef0123456789abcdef' },
+                @{ name = 'migration-connection'; identity = $identity; keyVaultUrl = 'https://test-vault.vault.azure.net/secrets/connection/0123456789abcdef0123456789abcdef' }
+            )
+        }
+        template = @{
+            containers = @(@{
+                name = 'migrate'; image = $image; command = @(); args = @()
+                env = @(
+                    @{ name = 'IDENTITY_MIGRATION_CONNECTION'; secretRef = 'migration-connection' },
+                    @{ name = 'IDENTITY_MIGRATION_REQUIRE_VERIFY_FULL'; value = 'true' }
+                )
+            })
+            initContainers = @()
+        }
+    } | ConvertTo-Json -Depth 100 -Compress | ConvertFrom-Json
+    $global:migrationMock = @{ job = $job; head = $revision; existing = @(); status = 'Succeeded'; started = $false; changeAfterList = $false; invalidList = $false; moveMainAfterList = $false }
+}
+
+function Get-MockJobHash {
+    $json = $global:migrationMock.job | ConvertTo-Json -Depth 100 -Compress
+    return [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($json))).ToLowerInvariant()
 }
 
 try {
@@ -81,32 +116,54 @@ try {
         if (!$failed) { throw 'An invalid migration confirmation must be rejected.' }
     }
 
+    $env:GITHUB_REF = 'refs/heads/main'
+    $env:GITHUB_SHA = $revision
+    $env:GITHUB_REPOSITORY = 'example/identity'
     Reset-Mock
-    & $script:migrationScript -ResourceGroup test -JobName test-job -Image $image
-    if (!$global:migrationMock.updated -or !$global:migrationMock.started) { throw 'The migration image was not updated and started.' }
+    $hash = Get-MockJobHash
+    & $script:migrationScript -ResourceGroup test -JobName test-job -Image $image -TrustedImage $image -TrustedJobSha256 $hash -MigrationIdentity $identity
+    if (!$global:migrationMock.started) { throw 'The reviewed migration job was not started.' }
 
-    foreach ($case in @('image', 'trigger', 'active', 'failed')) {
+    foreach ($case in @('image', 'job-image', 'hash', 'trigger', 'timeout', 'identity', 'secret', 'secret-identity', 'missing-secret', 'environment', 'extra-environment', 'command', 'init', 'active', 'invalid-list', 'race', 'main-moved', 'failed')) {
         Reset-Mock
-        $candidate = $image
-        if ($case -eq 'image') { $candidate = 'ghcr.io/example/identity-migrate:latest' }
-        if ($case -eq 'trigger') { $global:migrationMock.trigger = 'Schedule' }
+        $candidateImage = $image
+        if ($case -eq 'image') { $candidateImage = 'ghcr.io/example/identity-migrate:latest' }
+        if ($case -eq 'job-image') { $global:migrationMock.job.template.containers[0].image = 'ghcr.io/example/identity-migrate@sha256:' + ('c' * 64) }
+        if ($case -eq 'trigger') { $global:migrationMock.job.configuration.triggerType = 'Schedule' }
+        if ($case -eq 'timeout') { $global:migrationMock.job.configuration.replicaTimeout = 3600 }
+        if ($case -eq 'identity') { $global:migrationMock.job.identity.type = 'SystemAssigned' }
+        if ($case -eq 'secret') { $global:migrationMock.job.configuration.secrets[0].keyVaultUrl = 'https://test-vault.vault.azure.net/secrets/registry' }
+        if ($case -eq 'secret-identity') { $global:migrationMock.job.configuration.secrets[0].identity = '/other' }
+        if ($case -eq 'missing-secret') { $global:migrationMock.job.configuration.secrets = @($global:migrationMock.job.configuration.secrets[0]) }
+        if ($case -eq 'environment') { $global:migrationMock.job.template.containers[0].env[1].value = 'false' }
+        if ($case -eq 'extra-environment') { $global:migrationMock.job.template.containers[0].env += [pscustomobject]@{ name = 'OTHER'; value = 'value' } }
+        if ($case -eq 'command') { $global:migrationMock.job.template.containers[0].command = @('/bin/sh') }
+        if ($case -eq 'init') { $global:migrationMock.job.template.initContainers = @([pscustomobject]@{ name = 'unexpected' }) }
         if ($case -eq 'active') { $global:migrationMock.existing = @('Running') }
+        if ($case -eq 'invalid-list') { $global:migrationMock.invalidList = $true }
+        if ($case -eq 'race') { $global:migrationMock.changeAfterList = $true }
+        if ($case -eq 'main-moved') { $global:migrationMock.moveMainAfterList = $true }
         if ($case -eq 'failed') { $global:migrationMock.status = 'Failed' }
+        $hash = Get-MockJobHash
+        if ($case -eq 'hash') { $hash = 'c' * 64 }
         $failed = $false
         try {
-            & $script:migrationScript -ResourceGroup test -JobName test-job -Image $candidate
+            & $script:migrationScript -ResourceGroup test -JobName test-job -Image $candidateImage -TrustedImage $image -TrustedJobSha256 $hash -MigrationIdentity $identity
         }
         catch {
             $failed = $true
         }
         if (!$failed) { throw "The $case failure was not rejected." }
-        if ($case -ne 'failed' -and ($global:migrationMock.started -or $global:migrationMock.updated)) { throw "The $case failure changed the migration job." }
+        if ($case -ne 'failed' -and $global:migrationMock.started) { throw "The $case failure started the migration job." }
     }
     Write-Output 'Development migration safeguards passed.'
 }
 finally {
     Remove-Item Function:\az
     Remove-Item Function:\gh
+    $env:GITHUB_REF = $originalGitHubRef
+    $env:GITHUB_SHA = $originalGitHubSha
+    $env:GITHUB_REPOSITORY = $originalGitHubRepository
     Remove-Variable migrationMock -Scope Global
     Remove-Variable attestationArgs, attestationExitCode -Scope Global -ErrorAction SilentlyContinue
 }
