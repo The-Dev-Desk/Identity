@@ -101,7 +101,7 @@ jobs:
         shell: pwsh
         run: ./infra/publish-dev-apps.test.ps1
       - name: Verify development Terraform plan safeguards
-        run: node --test infra/development-terraform-plan.test.mjs infra/development-terraform-apply.test.mjs infra/development-environment-teardown.test.mjs
+        run: node --test infra/development-terraform-plan.test.mjs infra/development-terraform-apply.test.mjs infra/development-environment-teardown.test.mjs infra/state-backend-rbac-probe.test.mjs
       - name: Verify development application deployment
         shell: pwsh
         run: ./infra/deploy-dev-app.test.ps1

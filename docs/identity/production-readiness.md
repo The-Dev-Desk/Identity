@@ -225,6 +225,19 @@ state key and `STATE_BACKEND_GROUP_SOURCE_COMMIT`. Its import array must be
 reviewed group-scoped grants, set the state-backend root to use the existing
 group, not create it again. The two roots must never own the same group.
 
+Before using conditional delegation, an independent administrator can use
+the protected `state-backend-rbac-probe` workflow to test role-assignment
+writes and deletes as the apply identity. It requires the dedicated group to
+contain no resources, an exact conditional delegation limited to the reviewed
+blob-role/principal pairs, and temporary group-level decoys: Reader for the
+apply identity and Blob Data Reader for the plan identity. The normal Reader
+grant for the plan identity and Storage Account Contributor grant for the
+apply identity identify those principals. The workflow tests an allowed
+disposable assignment and rejects disallowed role and principal combinations.
+An administrator must remove the decoys and investigate any reported
+assignment requiring cleanup, even after a failure. Review the continuing
+need for the delegation and other bootstrap grants after provisioning.
+
 The `state-backend` component creates a new, separately owned state account
 using an existing backend and a distinct unused state key. Its plan refuses an
 existing state blob, deleted blob, snapshot, or version with that name; even an
