@@ -63,8 +63,13 @@ test('selects only Billing staged inputs and fails closed on incomplete profiles
     BILLING_INPUT_PROFILE: 'staged',
     BILLING_STAGED_TFVARS: '{"billing":true}',
     BILLING_STAGED_IMPORTS: '[]',
+    BILLING_MIGRATION_TFVARS: '{"migration":true}',
+    BILLING_MIGRATION_IMPORTS: '[{"migration":true}]',
   };
   assert.deepEqual(selectPrivateInputs(env), [env.BILLING_STAGED_TFVARS, env.BILLING_STAGED_IMPORTS]);
+  assert.deepEqual(selectPrivateInputs({ ...env, BILLING_INPUT_PROFILE: 'migration' }), [env.BILLING_MIGRATION_TFVARS, env.BILLING_MIGRATION_IMPORTS]);
+  assert.throws(() => selectPrivateInputs({ ...env, BILLING_INPUT_PROFILE: 'migration', BILLING_MIGRATION_TFVARS: '' }));
+  assert.throws(() => selectPrivateInputs({ ...env, BILLING_INPUT_PROFILE: 'migration', BILLING_MIGRATION_IMPORTS: '' }));
   assert.deepEqual(selectPrivateInputs({ ...env, BILLING_INPUT_PROFILE: '' }), [env.PRIVATE_TFVARS, env.PRIVATE_IMPORTS]);
   assert.throws(() => selectPrivateInputs({ ...env, BILLING_INPUT_PROFILE: 'other' }));
   assert.throws(() => selectPrivateInputs({ ...env, BILLING_STAGED_TFVARS: '' }));
@@ -337,11 +342,11 @@ test('exposes private Terraform inputs only to the plan or apply step', () => {
     assert.ok(steps, `${name} workflow must have steps`);
     const step = steps.split(name === 'plan' ? '      - name: Create restricted plan' : '      - name: Apply exact reviewed plan')[1];
     assert.ok(step, `${name} workflow must have its Terraform step`);
-    for (const variable of ['WORKFLOW_TOKEN', 'ARM_CLIENT_ID', 'ARM_TENANT_ID', 'ARM_SUBSCRIPTION_ID', 'STATE_ACCOUNT', 'PLAN_ACCOUNT', 'PRIVATE_TFVARS', 'PRIVATE_IMPORTS', 'IDENTITY_INPUT_PROFILE', 'IDENTITY_STAGED_TFVARS', 'IDENTITY_STAGED_IMPORTS', 'BILLING_INPUT_PROFILE', 'BILLING_STAGED_TFVARS', 'BILLING_STAGED_IMPORTS', 'LEGACY_ENVIRONMENT_ID', 'EXPECTED_ENVIRONMENT_ID']) {
+    for (const variable of ['WORKFLOW_TOKEN', 'ARM_CLIENT_ID', 'ARM_TENANT_ID', 'ARM_SUBSCRIPTION_ID', 'STATE_ACCOUNT', 'PLAN_ACCOUNT', 'PRIVATE_TFVARS', 'PRIVATE_IMPORTS', 'IDENTITY_INPUT_PROFILE', 'IDENTITY_STAGED_TFVARS', 'IDENTITY_STAGED_IMPORTS', 'BILLING_INPUT_PROFILE', 'BILLING_STAGED_TFVARS', 'BILLING_STAGED_IMPORTS', 'BILLING_MIGRATION_TFVARS', 'BILLING_MIGRATION_IMPORTS', 'LEGACY_ENVIRONMENT_ID', 'EXPECTED_ENVIRONMENT_ID']) {
       assert.doesNotMatch(job, new RegExp(`^      ${variable}:`, 'm'));
       assert.match(step, new RegExp(`^          ${variable}:`, 'm'));
     }
-    for (const [variable, source] of [['BILLING_INPUT_PROFILE', 'vars.BILLING_INPUT_PROFILE'], ['BILLING_STAGED_TFVARS', 'secrets.BILLING_STAGED_TFVARS'], ['BILLING_STAGED_IMPORTS', 'secrets.BILLING_STAGED_IMPORTS']]) {
+    for (const [variable, source] of [['BILLING_INPUT_PROFILE', 'vars.BILLING_INPUT_PROFILE'], ['BILLING_STAGED_TFVARS', 'secrets.BILLING_STAGED_TFVARS'], ['BILLING_STAGED_IMPORTS', 'secrets.BILLING_STAGED_IMPORTS'], ['BILLING_MIGRATION_TFVARS', 'secrets.BILLING_MIGRATION_TFVARS'], ['BILLING_MIGRATION_IMPORTS', 'secrets.BILLING_MIGRATION_IMPORTS']]) {
       assert.ok(step.includes(`${variable}: \${{ inputs.component == 'billing' && ${source} || '' }}`));
     }
   }
@@ -362,7 +367,7 @@ test('does not fall back to another component when private settings are missing'
       const line = workflow.split(/\r?\n/).find((value) => value.trimStart().startsWith(`${variable}:`));
       assert.ok(line?.includes(`inputs.component == 'identity' && ${identityValue} || ''`));
       const suffix = variable === 'SOURCE_REPOSITORY' ? 'SOURCE_REPOSITORY' : 'SOURCE_COMMIT';
-      assert.ok(line?.includes(`inputs.component == 'billing' && (vars.BILLING_INPUT_PROFILE == 'staged' && secrets.BILLING_STAGED_${suffix} || vars.BILLING_INPUT_PROFILE == '' && secrets.BILLING_${suffix})`));
+      assert.ok(line?.includes(`inputs.component == 'billing' && (vars.BILLING_INPUT_PROFILE == 'migration' && secrets.BILLING_MIGRATION_${suffix} || vars.BILLING_INPUT_PROFILE == 'staged' && secrets.BILLING_STAGED_${suffix} || vars.BILLING_INPUT_PROFILE == '' && secrets.BILLING_${suffix})`));
     }
   }
 });
