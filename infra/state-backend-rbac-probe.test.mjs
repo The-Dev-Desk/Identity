@@ -192,6 +192,14 @@ test('requires current main and protected approval before probing', () => {
     JSON.stringify({ total_count: 1, workflow_runs: [{ id: 1, run_attempt: 1, event: 'push', head_sha: sha }] }),
     JSON.stringify({ total_count: 1, jobs: [{ name: 'build-and-test', status: 'completed', conclusion: 'success' }] }),
   ];
+  const planOutputs = [...outputs];
   verifyProtection(env, () => ({ status: 0, stdout: outputs.shift() }));
+  const commands = [];
+  verifyProtection(env, (command, args) => {
+    commands.push([command, ...args].join(' '));
+    return { status: 0, stdout: planOutputs.shift() };
+  }, 'development-terraform-plan');
+  assert.ok(commands.some((command) => command.includes('/environments/development-terraform-plan')));
+  assert.throws(() => verifyProtection(env, undefined, 'production'), /Invalid protected probe environment/);
   assert.throws(() => verifyProtection({ ...env, GITHUB_REF: 'refs/heads/test' }), /main branch/);
 });
