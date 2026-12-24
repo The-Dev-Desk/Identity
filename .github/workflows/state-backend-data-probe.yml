@@ -2,6 +2,12 @@ name: Verify state backend data access
 
 on:
   workflow_dispatch:
+    inputs:
+      verify_backend_configuration:
+        description: Require active backend settings to reference the reviewed replacement
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   actions: read
@@ -46,8 +52,11 @@ jobs:
           ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           PROBE_IDENTITY: plan
+          VERIFY_BACKEND_CONFIGURATION: ${{ inputs.verify_backend_configuration }}
           PRIVATE_TFVARS: ${{ secrets.STATE_BACKEND_TFVARS }}
+          STATE_ACCOUNT: ${{ secrets.STATE_ACCOUNT }}
           STATE_CONTAINER: ${{ secrets.STATE_CONTAINER }}
+          PLAN_ACCOUNT: ${{ secrets.PLAN_ACCOUNT }}
           PLAN_CONTAINER: ${{ secrets.PLAN_CONTAINER }}
         run: node infra/state-backend-data-probe.mjs
 
@@ -85,7 +94,12 @@ jobs:
           ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           PROBE_IDENTITY: apply
+          VERIFY_BACKEND_CONFIGURATION: ${{ inputs.verify_backend_configuration }}
           PRIVATE_TFVARS: ${{ secrets.STATE_BACKEND_TFVARS }}
+          STATE_ACCOUNT: ${{ secrets.STATE_ACCOUNT }}
           STATE_CONTAINER: ${{ secrets.STATE_CONTAINER }}
+          PLAN_ACCOUNT: ${{ secrets.PLAN_ACCOUNT }}
           PLAN_CONTAINER: ${{ secrets.PLAN_CONTAINER }}
+          DIAGNOSTIC_ACCOUNT: ${{ secrets.DIAGNOSTIC_ACCOUNT }}
+          DIAGNOSTIC_CONTAINER: ${{ secrets.DIAGNOSTIC_CONTAINER }}
         run: node infra/state-backend-data-probe.mjs
