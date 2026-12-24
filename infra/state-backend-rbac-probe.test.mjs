@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { delegationCondition, probe, tokenIdentity, verifyProtection } from './state-backend-rbac-probe.mjs';
+import { delegationCondition, probe, runAuthenticatedProbe, tokenIdentity, verifyProtection } from './state-backend-rbac-probe.mjs';
 
 const subscription = '11111111-1111-1111-1111-111111111111';
 const plan = '22222222-2222-2222-2222-222222222222';
@@ -106,6 +106,23 @@ test('requires the Azure token identity to be the apply principal', async () => 
   assert.equal(tokenIdentity(token, client, tenant), apply);
   assert.throws(() => tokenIdentity(token, plan, tenant), /does not match/);
   assert.throws(() => tokenIdentity('invalid', client, tenant), /Unable to identify/);
+});
+
+test('passes the authenticated token identity through the HTTP probe', async () => {
+  const f = fixture();
+  const client = '44444444-4444-4444-4444-444444444444';
+  const tenant = '55555555-5555-5555-5555-555555555555';
+  const token = `x.${Buffer.from(JSON.stringify({ oid: apply, appid: client, tid: tenant })).toString('base64url')}.x`;
+  f.env.ARM_CLIENT_ID = client;
+  f.env.ARM_TENANT_ID = tenant;
+  const fetcher = async (url, options) => {
+    assert.equal(options.headers.authorization, `Bearer ${token}`);
+    const body = options.body ? JSON.parse(options.body) : undefined;
+    const response = await f.request(options.method, url.replace('https://management.azure.com', ''), body);
+    return { status: response.status, text: async () => response.body ? JSON.stringify(response.body) : '' };
+  };
+  await runAuthenticatedProbe(f.env, token, fetcher);
+  assert.equal(f.calls.filter((call) => call.method === 'PUT').length, 3);
 });
 
 test('defaults an omitted subscription to the authenticated subscription', async () => {

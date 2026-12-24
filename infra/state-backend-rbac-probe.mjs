@@ -189,24 +189,27 @@ export function verifyProtection(env, runner = spawnSync) {
   validateSourceJobs(jobs, ['build-and-test']);
 }
 
-async function main() {
-  verifyProtection(process.env);
-  const result = spawnSync('az', ['account', 'get-access-token', '--resource', 'https://management.azure.com/', '--query', 'accessToken', '-o', 'tsv'], { encoding: 'utf8', timeout: 30000 });
-  if (result.status !== 0 || !result.stdout.trim()) throw new Error('Unable to obtain an Azure management token.');
-  const token = result.stdout.trim();
-  const principalId = tokenIdentity(token, process.env.ARM_CLIENT_ID, process.env.ARM_TENANT_ID);
-  await probe(process.env, async (method, path, body) => {
-    const response = await fetch(`https://management.azure.com${path}`, {
+export async function runAuthenticatedProbe(env, token, fetcher = fetch) {
+  const principalId = tokenIdentity(token, env.ARM_CLIENT_ID, env.ARM_TENANT_ID);
+  await probe(env, async (method, path, body) => {
+    const response = await fetcher(`https://management.azure.com${path}`, {
       method,
       headers: { authorization: `Bearer ${token}`, ...(body && { 'content-type': 'application/json' }) },
       signal: AbortSignal.timeout(30000),
       ...(body && { body: JSON.stringify(body) }),
-    }, principalId);
+    });
     const text = await response.text();
     let parsed;
     try { parsed = text ? JSON.parse(text) : null; } catch { throw new Error('Azure returned an invalid response.'); }
     return { status: response.status, body: parsed };
-  });
+  }, principalId);
+}
+
+async function main() {
+  verifyProtection(process.env);
+  const result = spawnSync('az', ['account', 'get-access-token', '--resource', 'https://management.azure.com/', '--query', 'accessToken', '-o', 'tsv'], { encoding: 'utf8', timeout: 30000 });
+  if (result.status !== 0 || !result.stdout.trim()) throw new Error('Unable to obtain an Azure management token.');
+  await runAuthenticatedProbe(process.env, result.stdout.trim());
   console.log('Allowed role assignment creation and deletion succeeded; disallowed role and principal writes and deletes were denied.');
 }
 
