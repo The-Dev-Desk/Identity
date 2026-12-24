@@ -290,6 +290,16 @@ rule by default; set `manage_external_development_sql_network_rule` to false
 only when another root owns it, after reviewing any existing rule's state
 transition. Database adoption remains separately opt-in.
 
+To stage a replacement Identity input set without overwriting existing secrets,
+set `IDENTITY_STAGED_TFVARS` and `IDENTITY_STAGED_IMPORTS` in both protected
+Terraform environments, then set the environment variable
+`IDENTITY_INPUT_PROFILE` to `staged` in both. The imports secret is a JSON
+array, including `[]` when no imports are needed. An unset profile retains
+the original inputs; any other profile or missing staged secret fails closed.
+Plan and apply bind the selected inputs by hash. A staged input set is a full
+configuration, not a patch: omitting workloads can plan their deletion, so
+review all changes and state ownership before applying.
+
 For a new development deployment that does not use a migration job, leave
 `migration` unset, omit `app_images.migration`, and explicitly set
 `omit_development_migration_identity = true`. This setting defaults to false

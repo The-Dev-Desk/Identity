@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmdirSync, rmSync, w
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { hash, prepareInputs, validateEnvironmentInputs } from './development-terraform-plan.mjs';
+import { hash, prepareInputs, selectPrivateInputs, validateEnvironmentInputs } from './development-terraform-plan.mjs';
 import { runApply, validateBinding, validatePlanChanges, verifyNoOverlap } from './development-terraform-apply.mjs';
 
 const subscription = '11111111-2222-3333-4444-555555555555';
@@ -110,6 +110,10 @@ test('binds a recent plan to reviewed metadata, inputs, source, and backend', ()
     assert.throws(() => validateBinding({ ...f.env, LEGACY_ENVIRONMENT_ID: replacement }, f.metadata, f.contents, f.prepared, readFileSync(f.lock), created, now));
     const idle = prepareInputs('identity', subscription, f.env.PRIVATE_TFVARS, f.env.PRIVATE_IMPORTS, 'idle');
     assert.throws(() => validateBinding(f.env, f.metadata, f.contents, idle, readFileSync(f.lock), created, now));
+    const stagedEnv = { ...f.env, IDENTITY_INPUT_PROFILE: 'staged', IDENTITY_STAGED_TFVARS: '{"different":true}', IDENTITY_STAGED_IMPORTS: '[]' };
+    const [variables, imports] = selectPrivateInputs(stagedEnv);
+    const staged = prepareInputs('identity', subscription, variables, imports, 'testing');
+    assert.throws(() => validateBinding(stagedEnv, f.metadata, f.contents, staged, readFileSync(f.lock), created, now));
   } finally {
     f.cleanup();
   }
@@ -251,6 +255,30 @@ test('applies only the reviewed plan after checking no overlap', async () => {
     assert.doesNotMatch(messages.join('\n'), /private-access-token|private-plan-text/);
     assert.deepEqual(readdirSync(f.temp), []);
     assert.deepEqual(readdirSync(f.root), ['.terraform.lock.hcl']);
+  } finally {
+    console.log = original;
+    f.cleanup();
+  }
+});
+
+test('applies a plan bound to the staged Identity inputs', async () => {
+  const f = fixture();
+  const commands = [];
+  const uploads = [];
+  const original = console.log;
+  console.log = () => {};
+  try {
+    const staged = {
+      ...f.env,
+      IDENTITY_INPUT_PROFILE: 'staged',
+      IDENTITY_STAGED_TFVARS: f.env.PRIVATE_TFVARS,
+      IDENTITY_STAGED_IMPORTS: f.env.PRIVATE_IMPORTS,
+      PRIVATE_TFVARS: '',
+      PRIVATE_IMPORTS: '',
+    };
+    await runApply(staged, runnerFor(f, commands, uploads), async (id) => id === legacy ? 404 : 200);
+    assert.equal(commands.filter(([command, , action]) => command === 'terraform' && action === 'apply').length, 1);
+    assert.deepEqual(uploads, []);
   } finally {
     console.log = original;
     f.cleanup();

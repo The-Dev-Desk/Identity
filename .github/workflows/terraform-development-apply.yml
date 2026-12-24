@@ -134,6 +134,9 @@ jobs:
           DIAGNOSTIC_CONTAINER: ${{ secrets.DIAGNOSTIC_CONTAINER }}
           PRIVATE_TFVARS: ${{ inputs.component == 'state-backend-group' && secrets.STATE_BACKEND_GROUP_TFVARS || inputs.component == 'state-backend' && secrets.STATE_BACKEND_TFVARS || inputs.component == 'state-recovery-group' && secrets.STATE_RECOVERY_GROUP_TFVARS || inputs.component == 'state-recovery' && secrets.STATE_RECOVERY_TFVARS || inputs.component == 'foundation' && secrets.FOUNDATION_TFVARS || inputs.component == 'accounts' && secrets.ACCOUNTS_TFVARS || inputs.component == 'billing' && secrets.BILLING_TFVARS || inputs.component == 'identity' && secrets.IDENTITY_TFVARS || '' }}
           PRIVATE_IMPORTS: ${{ inputs.component == 'state-backend-group' && secrets.STATE_BACKEND_GROUP_IMPORTS || inputs.component == 'state-backend' && secrets.STATE_BACKEND_IMPORTS || inputs.component == 'state-recovery-group' && secrets.STATE_RECOVERY_GROUP_IMPORTS || inputs.component == 'state-recovery' && secrets.STATE_RECOVERY_IMPORTS || inputs.component == 'foundation' && secrets.FOUNDATION_IMPORTS || inputs.component == 'accounts' && secrets.ACCOUNTS_IMPORTS || inputs.component == 'billing' && secrets.BILLING_IMPORTS || inputs.component == 'identity' && secrets.IDENTITY_IMPORTS || '' }}
+          IDENTITY_INPUT_PROFILE: ${{ inputs.component == 'identity' && vars.IDENTITY_INPUT_PROFILE || '' }}
+          IDENTITY_STAGED_TFVARS: ${{ inputs.component == 'identity' && secrets.IDENTITY_STAGED_TFVARS || '' }}
+          IDENTITY_STAGED_IMPORTS: ${{ inputs.component == 'identity' && secrets.IDENTITY_STAGED_IMPORTS || '' }}
           LEGACY_ENVIRONMENT_ID: ${{ secrets.LEGACY_ENVIRONMENT_ID }}
           EXPECTED_ENVIRONMENT_ID: ${{ secrets.EXPECTED_ENVIRONMENT_ID }}
         run: node infra/development-terraform-apply.mjs
