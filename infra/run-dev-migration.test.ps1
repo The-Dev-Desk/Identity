@@ -1,7 +1,14 @@
 $ErrorActionPreference = 'Stop'
 $script:migrationScript = Join-Path $PSScriptRoot 'run-dev-migration.ps1'
 $confirmationScript = Join-Path $PSScriptRoot 'verify-dev-migration-confirmation.ps1'
+$attestationScript = Join-Path $PSScriptRoot 'verify-dev-migration-attestation.ps1'
 $image = 'ghcr.io/example/identity-migrate@sha256:' + ('a' * 64)
+$revision = 'b' * 40
+
+function global:gh {
+    $global:attestationArgs = @($args)
+    $global:LASTEXITCODE = $global:attestationExitCode
+}
 
 function global:az {
     $global:LASTEXITCODE = 0
@@ -40,6 +47,32 @@ function Reset-Mock {
 }
 
 try {
+    $global:attestationExitCode = 0
+    & $attestationScript -Image $image -Repository 'example/identity' -Revision $revision -Ref 'refs/heads/main'
+    $expectedAttestation = @(
+        'attestation', 'verify', "oci://$image", '--repo', 'example/identity',
+        '--cert-identity', 'https://github.com/example/identity/.github/workflows/ci.yml@refs/heads/main',
+        '--source-digest', $revision, '--source-ref', 'refs/heads/main', '--deny-self-hosted-runners'
+    )
+    if (($global:attestationArgs -join '|') -cne ($expectedAttestation -join '|')) {
+        throw 'Migration attestation verification did not enforce the expected provenance.'
+    }
+    foreach ($case in @('image', 'owner', 'revision', 'ref', 'verification')) {
+        $candidateImage = $image
+        $candidateRevision = $revision
+        $candidateRef = 'refs/heads/main'
+        $global:attestationExitCode = 0
+        if ($case -eq 'image') { $candidateImage = 'ghcr.io/example/identity-migrate:latest' }
+        if ($case -eq 'owner') { $candidateImage = 'ghcr.io/other/identity-migrate@sha256:' + ('a' * 64) }
+        if ($case -eq 'revision') { $candidateRevision = 'not-a-commit' }
+        if ($case -eq 'ref') { $candidateRef = 'refs/heads/other' }
+        if ($case -eq 'verification') { $global:attestationExitCode = 1 }
+        $failed = $false
+        try { & $attestationScript -Image $candidateImage -Repository 'example/identity' -Revision $candidateRevision -Ref $candidateRef }
+        catch { $failed = $true }
+        if (!$failed) { throw "The $case attestation failure was not rejected." }
+    }
+
     & $confirmationScript -Confirmation 'APPLY'
     foreach ($candidate in @('apply', '', 'APPLY-WITHOUT-VERIFIED-BACKUP')) {
         $failed = $false
@@ -73,5 +106,7 @@ try {
 }
 finally {
     Remove-Item Function:\az
+    Remove-Item Function:\gh
     Remove-Variable migrationMock -Scope Global
+    Remove-Variable attestationArgs, attestationExitCode -Scope Global -ErrorAction SilentlyContinue
 }

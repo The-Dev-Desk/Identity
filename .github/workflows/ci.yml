@@ -242,7 +242,10 @@ jobs:
     timeout-minutes: 60
     environment: development-image-publish
     permissions:
+      actions: read
+      attestations: write
       contents: read
+      id-token: write
       packages: write
     outputs:
       api: ${{ steps.publish.outputs.api }}
@@ -332,7 +335,16 @@ jobs:
             output="$name"
             if [[ "$name" == migrate ]]; then output=migration; fi
             echo "${output}=${image}@${digest}" >> "$GITHUB_OUTPUT"
+            if [[ "$name" == migrate ]]; then
+              echo "migration_image=${image}" >> "$GITHUB_OUTPUT"
+              echo "migration_digest=${digest}" >> "$GITHUB_OUTPUT"
+            fi
           done
+      - name: Attest the tested migration image
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-name: ${{ steps.publish.outputs.migration_image }}
+          subject-digest: ${{ steps.publish.outputs.migration_digest }}
 
   deploy-dev-worker:
     needs: [publish-dev-worker, publish-dev-apps]

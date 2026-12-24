@@ -28,6 +28,7 @@ jobs:
       queue: max
     permissions:
       actions: read
+      attestations: read
       contents: read
       packages: read
       id-token: write
@@ -70,6 +71,12 @@ jobs:
             echo "::error::The migration image does not match the current main commit."
             exit 1
           fi
+      - name: Verify migration image attestation
+        shell: pwsh
+        env:
+          IMAGE: ${{ inputs.image }}
+          GH_TOKEN: ${{ github.token }}
+        run: ./infra/verify-dev-migration-attestation.ps1 -Image $env:IMAGE -Repository $env:GITHUB_REPOSITORY -Revision $env:GITHUB_SHA -Ref $env:GITHUB_REF
       - name: Authenticate to Azure
         uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
         with:
