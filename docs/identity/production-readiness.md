@@ -113,7 +113,7 @@ uses `development-terraform-apply` and requires approval. It checks the
 reviewed plan and metadata hashes, source and workflow commits, backend, inputs,
 provider lock, and plan age, and rejects protected foundation deletion. Plan,
 apply, development image deployment, and migration jobs share a queued
-concurrency group; the Terraform workflows also serialize across all four
+concurrency group; the Terraform workflows also serialize across all five
 roots. GitHub's queue is bounded at 100 pending jobs. The pinned actionlint
 release does not yet recognize `queue`, so CI narrowly ignores that syntax
 diagnostic while tests verify the intended group and queue settings.
@@ -189,7 +189,8 @@ reviewer is available.
 Configure the plan environment with scoped OIDC credentials as secrets
 `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and `AZURE_SUBSCRIPTION_ID`; restricted
 state backend settings `STATE_ACCOUNT`, `STATE_CONTAINER`, and the distinct
-`FOUNDATION_STATE_KEY`, `ACCOUNTS_STATE_KEY`, `IDENTITY_STATE_KEY`, and `BILLING_STATE_KEY`; and private
+`STATE_BACKEND_STATE_KEY`, `FOUNDATION_STATE_KEY`, `ACCOUNTS_STATE_KEY`,
+`IDENTITY_STATE_KEY`, and `BILLING_STATE_KEY`; and private
 plan storage settings `PLAN_ACCOUNT` and `PLAN_CONTAINER`. Configure each
 federated credential for its exact protected-environment subject. GitHub may
 include immutable owner and repository IDs in that subject; use the actual
@@ -206,14 +207,31 @@ access to the plan container, state-locking access, and only the Azure resource
 permissions required by the reviewed changes. Its `DIAGNOSTIC_ACCOUNT` and
 `DIAGNOSTIC_CONTAINER` must identify separate restricted writable storage.
 
-Provide `FOUNDATION_TFVARS`, `ACCOUNTS_TFVARS`, `IDENTITY_TFVARS`, and `BILLING_TFVARS` as private
-JSON objects, and `FOUNDATION_IMPORTS`, `ACCOUNTS_IMPORTS`, `IDENTITY_IMPORTS`, and `BILLING_IMPORTS`
-as JSON arrays of objects with `address` and `id` fields. Use `[]` when no
+Provide `STATE_BACKEND_TFVARS`, `FOUNDATION_TFVARS`, `ACCOUNTS_TFVARS`,
+`IDENTITY_TFVARS`, and `BILLING_TFVARS` as private JSON objects, and
+`STATE_BACKEND_IMPORTS`, `FOUNDATION_IMPORTS`, `ACCOUNTS_IMPORTS`,
+`IDENTITY_IMPORTS`, and `BILLING_IMPORTS` as JSON arrays of objects with
+`address` and `id` fields. Use `[]` when no
 additional imports are needed. Inputs must use versioned secret references,
 not credential values. Database adoption already declared in Terraform must
 not be duplicated in the import array. Review state ownership and every
 import before planning; a saved plan is sensitive even when inputs contain
 only references.
+
+The `state-backend` component creates a new, separately owned state account
+using an existing backend and a distinct unused state key. Its plan refuses an
+existing state blob, deleted blob, snapshot, or version with that name; even an
+empty blob from a failed attempt requires separate recovery review before
+replanning. The check does not inventory uncommitted blocks. Use a unique key
+and coordinate all writers to avoid a race between this check and state
+initialization. It does not import
+an existing account, copy data, or move any backend; its import array must be
+`[]`, and apply rejects updates,
+deletions, and state-forget actions. Review its network settings, scoped role
+assignments, exact protected plan, and costs before applying. Moving its state
+and other states to the new account requires a separately reviewed writer
+freeze, recovery, migration and rollback procedure. Do not delete the old
+account or assume that blob versions transfer with their original IDs.
 
 Identity can opt into a separately managed development workspace, Key Vault,
 and SQL server with `external_development_foundation`. It reads vault and SQL
@@ -243,7 +261,8 @@ The private Platform repository requires a narrowly scoped GitHub App with
 read-only Contents and Actions access. Configure its credentials and source as environment
 secrets `PLATFORM_READER_APP_ID`, `PLATFORM_READER_PRIVATE_KEY`,
 `PLATFORM_SOURCE_OWNER`, and `PLATFORM_SOURCE_NAME`. Set
-`FOUNDATION_SOURCE_COMMIT`, `ACCOUNTS_SOURCE_COMMIT`, `BILLING_SOURCE_REPOSITORY`, and
+`STATE_BACKEND_SOURCE_COMMIT`, `FOUNDATION_SOURCE_COMMIT`, `ACCOUNTS_SOURCE_COMMIT`,
+`BILLING_SOURCE_REPOSITORY`, and
 `BILLING_SOURCE_COMMIT` to the exact source repositories and current-main
 commits. The Identity source is the workflow's own current-main commit. Refresh
 these settings when source changes and never place private configuration,
