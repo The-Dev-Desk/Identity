@@ -145,7 +145,7 @@ moved {
 }
 
 resource "azurerm_mssql_virtual_network_rule" "development" {
-  count     = local.development ? 1 : 0
+  count     = local.development && (!local.external_foundation || var.manage_external_development_sql_network_rule) ? 1 : 0
   name      = local.names.sql_network_rule
   server_id = local.sql_server_id
   subnet_id = var.container_apps_subnet_id

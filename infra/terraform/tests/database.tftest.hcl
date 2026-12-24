@@ -190,6 +190,25 @@ run "external_development_foundation_is_not_owned_by_identity" {
   }
 }
 
+run "external_foundation_can_delegate_sql_network_rule" {
+  command = plan
+
+  variables {
+    environment = "development"
+    external_development_foundation = {
+      workspace_id  = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/shared/providers/Microsoft.OperationalInsights/workspaces/example-shared"
+      key_vault_id  = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/shared/providers/Microsoft.KeyVault/vaults/example-shared"
+      sql_server_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/shared/providers/Microsoft.Sql/servers/example-shared"
+    }
+    manage_external_development_sql_network_rule = false
+  }
+
+  assert {
+    condition     = length(azurerm_mssql_virtual_network_rule.development) == 0
+    error_message = "A separately owned SQL network rule must not also be managed by Identity."
+  }
+}
+
 run "external_foundation_is_development_only" {
   command = plan
 

@@ -85,6 +85,12 @@ variable "external_development_foundation" {
   }
 }
 
+variable "manage_external_development_sql_network_rule" {
+  description = "Manage the SQL subnet rule when using an external development foundation. Set false only when another root owns the rule."
+  type        = bool
+  default     = true
+}
+
 variable "external_container_apps_environment_id" {
   description = "Optional separately managed Container Apps environment ID for development. Null keeps the Identity-managed environment."
   type        = string

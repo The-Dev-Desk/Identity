@@ -285,8 +285,10 @@ and SQL server with `external_development_foundation`. It reads vault and SQL
 metadata but does not manage those resources or the external vault's network
 ACL. Ensure the vault allows the actual clients and has separately managed
 secret versions and RBAC. Workspace IDs are supplied directly; verify the
-workspace and its ownership before planning. Identity still manages its own
-SQL subnet rule and, when enabled, its database adoption.
+workspace and its ownership before planning. Identity manages its SQL subnet
+rule by default; set `manage_external_development_sql_network_rule` to false
+only when another root owns it, after reviewing any existing rule's state
+transition. Database adoption remains separately opt-in.
 
 For a new development deployment that does not use a migration job, leave
 `migration` unset, omit `app_images.migration`, and explicitly set
