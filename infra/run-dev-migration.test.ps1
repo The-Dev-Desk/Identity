@@ -22,6 +22,9 @@ function global:az {
     $global:LASTEXITCODE = 0
     $command = $args[0..2] -join ' '
     if ($command -eq 'containerapp job show') {
+        $queryIndex = [array]::IndexOf($args, '--query')
+        $expectedQuery = '{id:id,location:location,environmentId:properties.environmentId,workloadProfileName:properties.workloadProfileName,identity:identity,configuration:properties.configuration,template:properties.template}'
+        if ($queryIndex -lt 0 -or $args[$queryIndex + 1] -cne $expectedQuery) { throw 'The reviewed job query is incomplete.' }
         return $global:migrationMock.job | ConvertTo-Json -Depth 100 -Compress
     }
     if ($command -eq 'containerapp job execution' -and $args[3] -eq 'list') {
