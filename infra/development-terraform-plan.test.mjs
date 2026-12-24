@@ -271,6 +271,8 @@ test('wires the state backend through protected plan and apply workflows', () =>
   for (const name of ['plan', 'apply']) {
     const workflow = readFileSync(new URL(`../.github/workflows/terraform-development-${name}.yml`, import.meta.url), 'utf8');
     assert.match(workflow, /options: \[state-backend, foundation, accounts, identity, billing\]/);
+    assert.match(workflow, /ARM_RESOURCE_PROVIDER_REGISTRATIONS: "none"/);
+    assert.doesNotMatch(workflow, /ARM_SKIP_PROVIDER_REGISTRATION/);
     for (const secret of ['STATE_BACKEND_SOURCE_COMMIT', 'STATE_BACKEND_STATE_KEY', 'STATE_BACKEND_TFVARS', 'STATE_BACKEND_IMPORTS']) {
       assert.match(workflow, new RegExp(`inputs\\.component == 'state-backend' && secrets\\.${secret}`));
     }
