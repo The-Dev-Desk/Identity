@@ -119,6 +119,36 @@ test('binds a recent plan to reviewed metadata, inputs, source, and backend', ()
   }
 });
 
+test('binds Billing staged inputs to the reviewed plan and rejects changes', () => {
+  const f = fixture();
+  try {
+    const stagedEnv = {
+      ...f.env,
+      COMPONENT: 'billing',
+      CAPACITY_MODE: 'not-applicable',
+      BILLING_INPUT_PROFILE: 'staged',
+      BILLING_STAGED_TFVARS: JSON.stringify({ container_app_environment_id: replacement }),
+      BILLING_STAGED_IMPORTS: '[]',
+    };
+    const [variables, imports] = selectPrivateInputs(stagedEnv);
+    const prepared = prepareInputs('billing', subscription, variables, imports, 'not-applicable');
+    const metadata = {
+      ...f.metadata,
+      component: 'billing',
+      variablesSha256: hash(JSON.stringify(prepared.variables)),
+      importsSha256: hash(JSON.stringify(prepared.imports)),
+    };
+    const contents = { ...f.contents, metadata: Buffer.from(JSON.stringify(metadata)) };
+    stagedEnv.APPROVED_METADATA_SHA256 = hash(contents.metadata);
+    const created = new Date().toISOString();
+    validateBinding(stagedEnv, metadata, contents, prepared, readFileSync(f.lock), created, Date.now());
+    const changed = prepareInputs('billing', subscription, '{"different":true}', imports, 'not-applicable');
+    assert.throws(() => validateBinding(stagedEnv, metadata, contents, changed, readFileSync(f.lock), created, Date.now()));
+  } finally {
+    f.cleanup();
+  }
+});
+
 test('rejects foundation deletion and mismatched or overlapping environments', () => {
   validatePlanChanges({ resource_changes: [{ type: 'azurerm_container_app', change: { actions: ['delete', 'create'] } }] });
   for (const resource of [

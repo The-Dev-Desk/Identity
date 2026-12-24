@@ -300,6 +300,13 @@ Plan and apply bind the selected inputs by hash. A staged input set is a full
 configuration, not a patch: omitting workloads can plan their deletion, so
 review all changes and state ownership before applying.
 
+Billing supports the same independent staging mechanism using
+`BILLING_STAGED_TFVARS`, `BILLING_STAGED_IMPORTS`, and
+`BILLING_INPUT_PROFILE=staged` in both protected environments. Billing's
+staged inputs are also a complete configuration; inspect any workload or
+role-assignment removal and reconcile state ownership before applying.
+Selecting one component's profile never selects another component's inputs.
+
 For a new development deployment that does not use a migration job, leave
 `migration` unset, omit `app_images.migration`, and explicitly set
 `omit_development_migration_identity = true`. This setting defaults to false

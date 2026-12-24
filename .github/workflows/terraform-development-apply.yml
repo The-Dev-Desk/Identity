@@ -137,6 +137,9 @@ jobs:
           IDENTITY_INPUT_PROFILE: ${{ inputs.component == 'identity' && vars.IDENTITY_INPUT_PROFILE || '' }}
           IDENTITY_STAGED_TFVARS: ${{ inputs.component == 'identity' && secrets.IDENTITY_STAGED_TFVARS || '' }}
           IDENTITY_STAGED_IMPORTS: ${{ inputs.component == 'identity' && secrets.IDENTITY_STAGED_IMPORTS || '' }}
+          BILLING_INPUT_PROFILE: ${{ inputs.component == 'billing' && vars.BILLING_INPUT_PROFILE || '' }}
+          BILLING_STAGED_TFVARS: ${{ inputs.component == 'billing' && secrets.BILLING_STAGED_TFVARS || '' }}
+          BILLING_STAGED_IMPORTS: ${{ inputs.component == 'billing' && secrets.BILLING_STAGED_IMPORTS || '' }}
           LEGACY_ENVIRONMENT_ID: ${{ secrets.LEGACY_ENVIRONMENT_ID }}
           EXPECTED_ENVIRONMENT_ID: ${{ secrets.EXPECTED_ENVIRONMENT_ID }}
         run: node infra/development-terraform-apply.mjs
