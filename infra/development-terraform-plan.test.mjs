@@ -62,11 +62,13 @@ test('requires an explicit development capacity mode without conflicting private
 });
 
 test('prepares only new state backends and rejects imports or capacity changes', () => {
-  const prepared = prepareInputs('state-backend', subscription, '{}', '[]', 'not-applicable');
-  assert.equal(prepared.variables.subscription_id, subscription);
-  assert.deepEqual(prepared.imports.import, []);
-  assert.throws(() => prepareInputs('state-backend', subscription, '{}', JSON.stringify(imports), 'not-applicable'));
-  assert.throws(() => prepareInputs('state-backend', subscription, '{}', '[]', 'testing'));
+  for (const component of ['state-backend', 'state-backend-group']) {
+    const prepared = prepareInputs(component, subscription, '{}', '[]', 'not-applicable');
+    assert.equal(prepared.variables.subscription_id, subscription);
+    assert.deepEqual(prepared.imports.import, []);
+    assert.throws(() => prepareInputs(component, subscription, '{}', JSON.stringify(imports), 'not-applicable'));
+    assert.throws(() => prepareInputs(component, subscription, '{}', '[]', 'testing'));
+  }
 });
 
 test('requires a valid source at current main', () => {
@@ -270,13 +272,15 @@ test('requires a demonstrably unused state key before planning a new backend', (
 test('wires the state backend through protected plan and apply workflows', () => {
   for (const name of ['plan', 'apply']) {
     const workflow = readFileSync(new URL(`../.github/workflows/terraform-development-${name}.yml`, import.meta.url), 'utf8');
-    assert.match(workflow, /options: \[state-backend, foundation, accounts, identity, billing\]/);
+    assert.match(workflow, /options: \[state-backend-group, state-backend, foundation, accounts, identity, billing\]/);
     assert.match(workflow, /ARM_RESOURCE_PROVIDER_REGISTRATIONS: "none"/);
     assert.doesNotMatch(workflow, /ARM_SKIP_PROVIDER_REGISTRATION/);
-    for (const secret of ['STATE_BACKEND_SOURCE_COMMIT', 'STATE_BACKEND_STATE_KEY', 'STATE_BACKEND_TFVARS', 'STATE_BACKEND_IMPORTS']) {
-      assert.match(workflow, new RegExp(`inputs\\.component == 'state-backend' && secrets\\.${secret}`));
+    for (const [component, prefix] of [['state-backend', 'STATE_BACKEND'], ['state-backend-group', 'STATE_BACKEND_GROUP']]) {
+      for (const suffix of ['SOURCE_COMMIT', 'STATE_KEY', 'TFVARS', 'IMPORTS']) {
+        assert.match(workflow, new RegExp(`inputs\\.component == '${component}' && secrets\\.${prefix}_${suffix}`));
+      }
     }
-    assert.match(workflow, /if: inputs\.component == 'state-backend' \|\| inputs\.component == 'accounts'/);
+    assert.match(workflow, /if: inputs\.component == 'state-backend-group' \|\| inputs\.component == 'state-backend'/);
   }
 });
 
@@ -300,7 +304,7 @@ test('does not fall back to another component when private settings are missing'
     for (const [variable, suffix] of [['STATE_KEY', 'STATE_KEY'], ['PRIVATE_TFVARS', 'TFVARS'], ['PRIVATE_IMPORTS', 'IMPORTS']]) {
       const line = workflow.split(/\r?\n/).find((value) => value.trimStart().startsWith(`${variable}:`));
       assert.ok(line, `${name} workflow must provide ${variable}`);
-      for (const [component, prefix] of [['state-backend', 'STATE_BACKEND'], ['foundation', 'FOUNDATION'], ['accounts', 'ACCOUNTS'], ['billing', 'BILLING'], ['identity', 'IDENTITY']]) {
+      for (const [component, prefix] of [['state-backend-group', 'STATE_BACKEND_GROUP'], ['state-backend', 'STATE_BACKEND'], ['foundation', 'FOUNDATION'], ['accounts', 'ACCOUNTS'], ['billing', 'BILLING'], ['identity', 'IDENTITY']]) {
         assert.ok(line.includes(`inputs.component == '${component}' && secrets.${prefix}_${suffix}`));
       }
       assert.match(line, /\|\| '' \}\}$/);
@@ -401,10 +405,10 @@ test('uploads a private diagnostic and does not upload a plan when validation fa
   }
 });
 
-test('does not initialize or plan a state backend over an existing state blob', () => {
+for (const component of ['state-backend', 'state-backend-group']) test(`does not plan ${component} over an existing state blob`, () => {
   const f = fixture();
   Object.assign(f.env, {
-    COMPONENT: 'state-backend',
+    COMPONENT: component,
     CAPACITY_MODE: 'not-applicable',
     PRIVATE_TFVARS: '{}',
     PRIVATE_IMPORTS: '[]',
@@ -415,7 +419,7 @@ test('does not initialize or plan a state backend over an existing state blob', 
     commands.push([command, ...args]);
     if (command === 'git') return { status: 0, stdout: commit, stderr: '' };
     if (command === 'gh' && args[1].includes('/actions/runs/')) {
-      const names = ['build', 'validate-state-backend-terraform'];
+      const names = ['build', `validate-${component}-terraform`];
       return { status: 0, stdout: JSON.stringify({ total_count: names.length, jobs: names.map((name) => ({ name, status: 'completed', conclusion: 'success' })) }), stderr: '' };
     }
     if (command === 'gh') return { status: 0, stdout: ghResult(args), stderr: '' };
@@ -430,7 +434,7 @@ test('does not initialize or plan a state backend over an existing state blob', 
     runPlan(f.env, runner);
     assert.equal(process.exitCode, 1);
     assert.equal(commands.some(([command]) => command === 'terraform'), false);
-    assert.deepEqual(uploads, ['state-backend/123-1-diagnostic.txt']);
+    assert.deepEqual(uploads, [`${component}/123-1-diagnostic.txt`]);
     assert.deepEqual(readdirSync(f.temp), []);
   } finally {
     process.exitCode = 0;
