@@ -10,6 +10,7 @@ export const roots = {
   accounts: ['infra', 'terraform', 'accounts'],
   foundation: ['infra', 'terraform', 'shared-foundation'],
   'state-backend': ['infra', 'terraform', 'state-backend'],
+  'state-backend-group': ['infra', 'terraform', 'state-backend-group'],
   identity: ['infra', 'terraform'],
   billing: ['infra', 'terraform'],
 };
@@ -17,6 +18,7 @@ const requiredChecks = {
   accounts: { 'ci.yml': ['validate-accounts-terraform', 'build'] },
   foundation: { 'ci.yml': ['validate-shared-foundation-terraform', 'build'] },
   'state-backend': { 'ci.yml': ['validate-state-backend-terraform', 'build'] },
+  'state-backend-group': { 'ci.yml': ['validate-state-backend-group-terraform', 'build'] },
   identity: {
     'ci.yml': [
       'validate-terraform', 'web', 'build-and-test',
@@ -47,7 +49,7 @@ export function prepareInputs(component, subscription, variablesJson, importsJso
   if (!variables || Array.isArray(variables) || typeof variables !== 'object' || !Array.isArray(imports)) {
     throw new Error('Terraform variables and imports must be a JSON object and array.');
   }
-  if (component === 'state-backend' && imports.length !== 0) {
+  if (['state-backend', 'state-backend-group'].includes(component) && imports.length !== 0) {
     throw new Error('The state backend root cannot import existing resources.');
   }
   if (variables.subscription_id &&
@@ -155,7 +157,7 @@ export function validateEnvironmentInputs(env, variables) {
   if (env.LEGACY_ENVIRONMENT_ID.toLowerCase() === env.EXPECTED_ENVIRONMENT_ID.toLowerCase()) {
     throw new Error('The legacy and replacement environments must be distinct.');
   }
-  if (env.COMPONENT === 'foundation' || env.COMPONENT === 'state-backend') return;
+  if (['foundation', 'state-backend', 'state-backend-group'].includes(env.COMPONENT)) return;
   let configured;
   if (env.COMPONENT === 'accounts') {
     configured = `/subscriptions/${env.ARM_SUBSCRIPTION_ID}/resourceGroups/${variables.resource_group_name}/providers/Microsoft.App/managedEnvironments/${variables.environment_name}`;
@@ -277,7 +279,7 @@ export function runPlan(env = process.env, runner = spawnSync) {
     verifyPrivateContainer(env, env.PLAN_ACCOUNT, env.PLAN_CONTAINER, log, runner);
     diagnosticsSafe = true;
     verifyGuards(env, source, 'development-terraform-plan', log, runner);
-    if (env.COMPONENT === 'state-backend') verifyUnusedStateKey(env, log, runner);
+    if (['state-backend', 'state-backend-group'].includes(env.COMPONENT)) verifyUnusedStateKey(env, log, runner);
     if (existsSync(importFile)) throw new Error('The generated import file already exists.');
     writeFileSync(vars, JSON.stringify(prepared.variables), { mode: 0o600 });
     const tf = (args) => execute('terraform', [`-chdir=${root}`, ...args], { env }, log, runner);

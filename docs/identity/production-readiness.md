@@ -189,7 +189,7 @@ reviewer is available.
 Configure the plan environment with scoped OIDC credentials as secrets
 `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and `AZURE_SUBSCRIPTION_ID`; restricted
 state backend settings `STATE_ACCOUNT`, `STATE_CONTAINER`, and the distinct
-`STATE_BACKEND_STATE_KEY`, `FOUNDATION_STATE_KEY`, `ACCOUNTS_STATE_KEY`,
+`STATE_BACKEND_GROUP_STATE_KEY`, `STATE_BACKEND_STATE_KEY`, `FOUNDATION_STATE_KEY`, `ACCOUNTS_STATE_KEY`,
 `IDENTITY_STATE_KEY`, and `BILLING_STATE_KEY`; and private
 plan storage settings `PLAN_ACCOUNT` and `PLAN_CONTAINER`. Configure each
 federated credential for its exact protected-environment subject. GitHub may
@@ -207,9 +207,9 @@ access to the plan container, state-locking access, and only the Azure resource
 permissions required by the reviewed changes. Its `DIAGNOSTIC_ACCOUNT` and
 `DIAGNOSTIC_CONTAINER` must identify separate restricted writable storage.
 
-Provide `STATE_BACKEND_TFVARS`, `FOUNDATION_TFVARS`, `ACCOUNTS_TFVARS`,
+Provide `STATE_BACKEND_GROUP_TFVARS`, `STATE_BACKEND_TFVARS`, `FOUNDATION_TFVARS`, `ACCOUNTS_TFVARS`,
 `IDENTITY_TFVARS`, and `BILLING_TFVARS` as private JSON objects, and
-`STATE_BACKEND_IMPORTS`, `FOUNDATION_IMPORTS`, `ACCOUNTS_IMPORTS`,
+`STATE_BACKEND_GROUP_IMPORTS`, `STATE_BACKEND_IMPORTS`, `FOUNDATION_IMPORTS`, `ACCOUNTS_IMPORTS`,
 `IDENTITY_IMPORTS`, and `BILLING_IMPORTS` as JSON arrays of objects with
 `address` and `id` fields. Use `[]` when no
 additional imports are needed. Inputs must use versioned secret references,
@@ -217,6 +217,13 @@ not credential values. Database adoption already declared in Terraform must
 not be duplicated in the import array. Review state ownership and every
 import before planning; a saved plan is sensitive even when inputs contain
 only references.
+
+When a separate group must be created before group-scoped permissions can be
+granted, `state-backend-group` creates only that new group with its own unused
+state key and `STATE_BACKEND_GROUP_SOURCE_COMMIT`. Its import array must be
+`[]`; apply accepts exactly one new resource group and no other changes. After
+reviewed group-scoped grants, set the state-backend root to use the existing
+group, not create it again. The two roots must never own the same group.
 
 The `state-backend` component creates a new, separately owned state account
 using an existing backend and a distinct unused state key. Its plan refuses an

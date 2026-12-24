@@ -154,6 +154,28 @@ test('only allows non-destructive state backend plans', () => {
   }
 });
 
+test('only allows the reviewed new backend resource group', () => {
+  const group = {
+    address: 'azurerm_resource_group.backend',
+    mode: 'managed',
+    type: 'azurerm_resource_group',
+    change: { actions: ['create'] },
+  };
+  validatePlanChanges({ resource_changes: [group] }, 'state-backend-group');
+  for (const changes of [
+    [],
+    [group, group],
+    [{ ...group, address: 'azurerm_resource_group.other' }],
+    [{ ...group, mode: 'data' }],
+    [{ ...group, type: 'azurerm_storage_account' }],
+    [{ ...group, change: { actions: ['no-op'], importing: { id: 'existing' } } }],
+    [{ ...group, change: { actions: ['no-op'] } }],
+    [{ ...group, change: { actions: ['delete', 'create'] } }],
+  ]) {
+    assert.throws(() => validatePlanChanges({ resource_changes: changes }, 'state-backend-group'));
+  }
+});
+
 test('allows foundation deployment before the replacement environment but not during overlap', async () => {
   const env = { COMPONENT: 'foundation', LEGACY_ENVIRONMENT_ID: legacy, EXPECTED_ENVIRONMENT_ID: replacement };
   const runner = () => ({ status: 0, stdout: 'token' });

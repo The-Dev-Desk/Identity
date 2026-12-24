@@ -17,16 +17,25 @@ const protectedTypes = new Set([
 
 export function validatePlanChanges(plan, component) {
   if (!Array.isArray(plan?.resource_changes)) throw new Error('The saved plan has no resource change list.');
+  if (component === 'state-backend-group' && plan.resource_changes.length !== 1) {
+    throw new Error('The state backend group plan must create exactly one resource group.');
+  }
   for (const resource of plan.resource_changes) {
     if (typeof resource.type !== 'string' || !Array.isArray(resource.change?.actions) ||
         resource.change.actions.length === 0 ||
         resource.change.actions.some((action) => !['no-op', 'read', 'create', 'update', 'delete', 'forget'].includes(action))) {
       throw new Error('The saved plan contains an invalid resource change.');
     }
-    if (component === 'state-backend' &&
+    if (['state-backend', 'state-backend-group'].includes(component) &&
         (resource.change.importing != null ||
          resource.change.actions.some((action) => !['no-op', 'read', 'create'].includes(action)))) {
       throw new Error('The state backend plan must not import, update, delete, or forget resources.');
+    }
+    if (component === 'state-backend-group' &&
+        (resource.mode !== 'managed' || resource.type !== 'azurerm_resource_group' ||
+         resource.address !== 'azurerm_resource_group.backend' ||
+         resource.change.actions.length !== 1 || resource.change.actions[0] !== 'create')) {
+      throw new Error('The state backend group plan must create exactly one resource group.');
     }
     if (!resource.change.actions.some((action) => action === 'delete' || action === 'forget')) continue;
     if (protectedTypes.has(resource.type)) throw new Error('The saved plan would delete a protected foundation resource.');
@@ -116,7 +125,7 @@ export async function verifyNoOverlap(env, runner, log, status) {
   const legacy = await status(env.LEGACY_ENVIRONMENT_ID, token);
   if (legacy !== 404) throw new Error('The old environment still exists or its absence could not be verified.');
   const replacement = await status(env.EXPECTED_ENVIRONMENT_ID, token);
-  if (['accounts', 'foundation', 'state-backend'].includes(env.COMPONENT) ? ![200, 404].includes(replacement) : replacement !== 200) {
+  if (['accounts', 'foundation', 'state-backend', 'state-backend-group'].includes(env.COMPONENT) ? ![200, 404].includes(replacement) : replacement !== 200) {
     throw new Error('The replacement environment is unavailable or its status could not be verified.');
   }
 }
