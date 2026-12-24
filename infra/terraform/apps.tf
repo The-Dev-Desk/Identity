@@ -1,5 +1,6 @@
 locals {
-  deploy_apps = var.app_images != null
+  deploy_apps     = var.app_images != null
+  migration_image = local.deploy_apps ? var.app_images.migration : var.development_migration_image
   registry_server = local.development ? (
     var.development_registry == null ? "" : var.development_registry.server
   ) : azurerm_container_registry.production[0].login_server
@@ -54,8 +55,8 @@ locals {
 }
 
 resource "azurerm_role_assignment" "development_registry_secret" {
-  for_each = local.deploy_apps && local.development && var.development_registry != null ? toset(
-    concat(["api", "web"], var.worker == null ? [] : ["worker"], var.migration == null ? [] : ["migration"])
+  for_each = local.development && var.development_registry != null ? toset(
+    concat(local.deploy_apps ? ["api", "web"] : [], local.deploy_apps && var.worker != null ? ["worker"] : [], var.migration == null ? [] : ["migration"])
   ) : toset([])
   scope                = local.registry_secret_scope
   role_definition_name = "Key Vault Secrets User"

@@ -1,12 +1,12 @@
 resource "azurerm_role_assignment" "migration_secret" {
-  count                = local.deploy_apps && var.migration != null ? 1 : 0
+  count                = var.migration != null ? 1 : 0
   scope                = "${local.key_vault_id}/secrets/${var.migration.connection_secret_name}"
   role_definition_name = "Key Vault Secrets User"
   principal_id         = azurerm_user_assigned_identity.runtime["migration"].principal_id
 }
 
 resource "azapi_resource" "migration_job" {
-  count     = local.deploy_apps && var.migration != null ? 1 : 0
+  count     = var.migration != null ? 1 : 0
   type      = "Microsoft.App/jobs@2025-07-01"
   parent_id = "/subscriptions/${var.subscription_id}/resourceGroups/${local.workload_resource_group_name}"
   name      = local.names.migration_job
@@ -55,7 +55,7 @@ resource "azapi_resource" "migration_job" {
       template = {
         containers = [{
           name  = "migrate"
-          image = var.app_images.migration
+          image = local.migration_image
           env = [
             { name = "IDENTITY_MIGRATION_CONNECTION", secretRef = "migration-connection" },
             { name = "IDENTITY_MIGRATION_REQUIRE_VERIFY_FULL", value = "true" }
@@ -72,7 +72,7 @@ resource "azapi_resource" "migration_job" {
       error_message = "Development workloads require an external registry and versioned password secret reference."
     }
     precondition {
-      condition     = startswith(var.app_images.migration, "${local.registry_server}/")
+      condition     = startswith(local.migration_image, "${local.registry_server}/")
       error_message = "The migration image must come from the configured registry."
     }
   }
