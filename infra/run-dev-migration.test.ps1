@@ -12,6 +12,7 @@ $originalGitHubRepository = $env:GITHUB_REPOSITORY
 function global:gh {
     if ($args[0] -eq 'api') {
         $global:LASTEXITCODE = 0
+        $global:migrationMock.calls += 'gh main'
         return $global:migrationMock.head
     }
     $global:attestationArgs = @($args)
@@ -21,6 +22,7 @@ function global:gh {
 function global:az {
     $global:LASTEXITCODE = 0
     $command = $args[0..2] -join ' '
+    $global:migrationMock.calls += "az $command"
     if ($command -eq 'containerapp job show') {
         $queryIndex = [array]::IndexOf($args, '--query')
         $expectedQuery = '{id:id,location:location,environmentId:properties.environmentId,workloadProfileName:properties.workloadProfileName,identity:identity,configuration:properties.configuration,template:properties.template}'
@@ -28,6 +30,7 @@ function global:az {
         return $global:migrationMock.job | ConvertTo-Json -Depth 100 -Compress
     }
     if ($command -eq 'containerapp job execution' -and $args[3] -eq 'list') {
+        if ($args -contains '--query') { throw 'Execution projection must not discard missing statuses.' }
         if ($global:migrationMock.changeAfterList) {
             $global:migrationMock.job.template.containers[0].env[1].value = 'false'
         }
@@ -35,7 +38,7 @@ function global:az {
             $global:migrationMock.head = 'c' * 40
         }
         if ($global:migrationMock.invalidList) { return '{}' }
-        return ConvertTo-Json -InputObject @($global:migrationMock.existing) -Compress
+        return ConvertTo-Json -InputObject @($global:migrationMock.existing) -Depth 10 -Compress
     }
     if ($command -eq 'containerapp job start') {
         $global:migrationMock.started = $true
@@ -43,6 +46,11 @@ function global:az {
         return 'migration--test'
     }
     if ($command -eq 'containerapp job execution' -and $args[3] -eq 'show') {
+        if ($global:migrationMock.firstStatus) {
+            $first = $global:migrationMock.firstStatus
+            $global:migrationMock.firstStatus = ''
+            return $first
+        }
         return $global:migrationMock.status
     }
     throw "Unexpected Azure CLI command: $command"
@@ -77,13 +85,15 @@ function Reset-Mock {
             initContainers = @()
         }
     } | ConvertTo-Json -Depth 100 -Compress | ConvertFrom-Json
-    $global:migrationMock = @{ job = $job; head = $revision; existing = @(); status = 'Succeeded'; started = $false; changeAfterList = $false; invalidList = $false; moveMainAfterList = $false }
+    $global:migrationMock = @{ job = $job; head = $revision; existing = @(); status = 'Succeeded'; firstStatus = ''; started = $false; changeAfterList = $false; invalidList = $false; moveMainAfterList = $false; calls = @() }
 }
 
 function Get-MockJobHash {
     $json = $global:migrationMock.job | ConvertTo-Json -Depth 100 -Compress
     return [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($json))).ToLowerInvariant()
 }
+
+function global:Start-Sleep { param($Seconds) }
 
 try {
     $global:attestationExitCode = 0
@@ -127,8 +137,25 @@ try {
     $hash = Get-MockJobHash
     & $script:migrationScript -ResourceGroup test -JobName test-job -Image $image -TrustedImage $image -TrustedJobSha256 $hash -MigrationIdentity $identity
     if (!$global:migrationMock.started) { throw 'The reviewed migration job was not started.' }
+    $startIndex = [array]::IndexOf($global:migrationMock.calls, 'az containerapp job start')
+    if ($startIndex -lt 2 -or $global:migrationMock.calls[$startIndex - 1] -cne 'gh main' -or
+        $global:migrationMock.calls[$startIndex - 2] -cne 'az containerapp job show') {
+        throw 'The job and main revision must be rechecked immediately before start.'
+    }
 
-    foreach ($case in @('image', 'job-image', 'hash', 'trigger', 'timeout', 'identity', 'secret', 'secret-identity', 'missing-secret', 'environment', 'extra-environment', 'command', 'init', 'active', 'invalid-list', 'race', 'main-moved', 'failed')) {
+    Reset-Mock
+    $global:migrationMock.existing = @(@{ properties = @{ status = 'Succeeded' } }, @{ properties = @{ status = 'Failed' } })
+    $hash = Get-MockJobHash
+    & $script:migrationScript -ResourceGroup test -JobName test-job -Image $image -TrustedImage $image -TrustedJobSha256 $hash -MigrationIdentity $identity
+    if (!$global:migrationMock.started) { throw 'Known terminal executions must not block a reviewed migration.' }
+
+    Reset-Mock
+    $global:migrationMock.firstStatus = 'Unknown'
+    $hash = Get-MockJobHash
+    & $script:migrationScript -ResourceGroup test -JobName test-job -Image $image -TrustedImage $image -TrustedJobSha256 $hash -MigrationIdentity $identity
+    if (!$global:migrationMock.started -or $global:migrationMock.firstStatus) { throw 'Unknown execution status must be polled until a terminal status.' }
+
+    foreach ($case in @('image', 'job-image', 'hash', 'trigger', 'timeout', 'identity', 'secret', 'secret-identity', 'missing-secret', 'environment', 'extra-environment', 'command', 'init', 'active', 'missing-status', 'invalid-list', 'race', 'main-moved', 'failed')) {
         Reset-Mock
         $candidateImage = $image
         if ($case -eq 'image') { $candidateImage = 'ghcr.io/example/identity-migrate:latest' }
@@ -143,7 +170,8 @@ try {
         if ($case -eq 'extra-environment') { $global:migrationMock.job.template.containers[0].env += [pscustomobject]@{ name = 'OTHER'; value = 'value' } }
         if ($case -eq 'command') { $global:migrationMock.job.template.containers[0].command = @('/bin/sh') }
         if ($case -eq 'init') { $global:migrationMock.job.template.initContainers = @([pscustomobject]@{ name = 'unexpected' }) }
-        if ($case -eq 'active') { $global:migrationMock.existing = @('Running') }
+        if ($case -eq 'active') { $global:migrationMock.existing = @(@{ properties = @{ status = 'Running' } }) }
+        if ($case -eq 'missing-status') { $global:migrationMock.existing = @(@{ properties = @{} }) }
         if ($case -eq 'invalid-list') { $global:migrationMock.invalidList = $true }
         if ($case -eq 'race') { $global:migrationMock.changeAfterList = $true }
         if ($case -eq 'main-moved') { $global:migrationMock.moveMainAfterList = $true }
@@ -165,6 +193,7 @@ try {
 finally {
     Remove-Item Function:\az
     Remove-Item Function:\gh
+    Remove-Item Function:\Start-Sleep
     $env:GITHUB_REF = $originalGitHubRef
     $env:GITHUB_SHA = $originalGitHubSha
     $env:GITHUB_REPOSITORY = $originalGitHubRepository

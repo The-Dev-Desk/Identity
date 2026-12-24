@@ -345,31 +345,40 @@ review of the workflow, migration, job configuration, backup or permissions.
 
 Before using the development migration workflow, use a separately reviewed
 Terraform plan to stage the exact attested image in the job. The workflow no
-longer updates job images. Review the complete job, including database secret
-target, identity, registry, networking and permissions. In the protected
+longer updates job images. In the protected
 `development-migration` environment, set `MIGRATION_TRUSTED_IMAGE` to the
 reviewed immutable digest and `MIGRATION_IDENTITY_RESOURCE_ID` to the job's
-separate user-assigned migration identity resource ID. Set
-`MIGRATION_TRUSTED_JOB_SHA256` to the lowercase fingerprint computed after
-that review:
+separate user-assigned migration identity resource ID.
+
+First exclude other job starters, job configuration writers, and other
+database migration mechanisms, and retain that freeze throughout review and
+execution. In a secure PowerShell 7 operator session, capture the complete job
+snapshot without logging it:
 
 ```powershell
 $json = az containerapp job show --resource-group $ResourceGroup --name $JobName --query '{id:id,location:location,environmentId:properties.environmentId,workloadProfileName:properties.workloadProfileName,identity:identity,configuration:properties.configuration,template:properties.template}' --output json
 if ($LASTEXITCODE -ne 0) { throw 'Unable to read the migration job.' }
-$canonical = ($json -join "`n" | ConvertFrom-Json | ConvertTo-Json -Depth 100 -Compress)
+$job = $json -join "`n" | ConvertFrom-Json
+```
+
+In that secure session, inspect and review `$job`, including its database
+secret target, identity, registry, networking and permissions. Without fetching
+the job again, calculate the fingerprint from that same reviewed snapshot and
+set the environment variable `MIGRATION_TRUSTED_JOB_SHA256` to its lowercase
+value:
+
+```powershell
+$canonical = $job | ConvertTo-Json -Depth 100 -Compress
 [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($canonical))).ToLowerInvariant()
 ```
 
-Run this in a secure PowerShell 7 operator session without logging the job
-configuration. Review and update the fingerprint whenever the job changes;
+Review and update the fingerprint whenever the job changes;
 CLI output or serialization changes can also cause a safe rejection.
 Restrict changes to these trusted variables, their repository-level fallbacks,
 the workflow, and the protected environment. The starter needs only job and
 execution reads and job start, not job write. Azure start permission itself
 allows sensitive execution overrides, so the starter identity must be trusted.
-Exclude other job starters, job configuration writers, and other database
-migration mechanisms for the entire migration window. GitHub concurrency
-and an execution-list check are not a distributed lock.
+GitHub concurrency and an execution-list check are not a distributed lock.
 
 The managed workspace, vault, and SQL server now use indexed Terraform
 addresses; update any explicit import addresses accordingly. Their moved

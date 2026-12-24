@@ -88,15 +88,15 @@ if ($Image -cnotmatch '^ghcr\.io/[a-z0-9._-]+/identity-migrate@sha256:[a-f0-9]{6
 Assert-CurrentMain
 Assert-ReviewedJob
 $executions = Invoke-AzureCli -Arguments (@('containerapp', 'job', 'execution', 'list') + $jobArguments + @(
-    '--query', '[].properties.status', '--output', 'json'
+    '--output', 'json'
 ))
-try { $statuses = @(ConvertFrom-Json -InputObject $executions) } catch { throw 'Azure returned an invalid execution list.' }
-if ($executions.Trim() -notmatch '^\[' -or @($statuses | Where-Object { $_ -cnotin @('Succeeded', 'Failed', 'Stopped') }).Count -ne 0) {
+try { $executionList = @(ConvertFrom-Json -InputObject $executions) } catch { throw 'Azure returned an invalid execution list.' }
+if ($executions.Trim() -notmatch '^\[' -or @($executionList | Where-Object { $_.properties.status -cnotin @('Succeeded', 'Failed', 'Stopped') }).Count -ne 0) {
     throw 'Another migration execution may still be active; inspect it before proceeding.'
 }
 
-Assert-CurrentMain
 Assert-ReviewedJob
+Assert-CurrentMain
 $execution = Invoke-AzureCli -Arguments (@('containerapp', 'job', 'start') + $jobArguments + @('--query', 'name', '--output', 'tsv'))
 if ($execution -cnotmatch '^[a-z0-9][a-z0-9-]*$') {
     throw 'Azure did not return a valid execution name; inspect the job before retrying.'
@@ -111,10 +111,10 @@ do {
         Write-Output "Migration execution $execution succeeded. Verify the database before updating the deployment baseline."
         return
     }
-    if ($status -cnotin @('Running', 'Processing', 'Provisioning')) {
-        throw "Migration execution $execution did not succeed; inspect it before retrying."
+    if ($status -cin @('Failed', 'Stopped')) {
+        throw "Migration execution $execution ended with status $status; inspect it before retrying."
     }
     Start-Sleep -Seconds 10
 } while ([DateTime]::UtcNow -lt $deadline)
 
-throw "Migration execution $execution did not complete in time; inspect it before retrying."
+throw "Migration execution $execution did not complete in time (last status: $status); inspect it before retrying."
