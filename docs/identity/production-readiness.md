@@ -378,6 +378,8 @@ Restrict changes to these trusted variables, their repository-level fallbacks,
 the workflow, and the protected environment. The starter needs only job and
 execution reads and job start, not job write. Azure start permission itself
 allows sensitive execution overrides, so the starter identity must be trusted.
+The workflow requires a recorded approval from a named reviewer configured
+for the environment and rejects reruns; dispatch a new run for another attempt.
 GitHub concurrency and an execution-list check are not a distributed lock.
 
 The managed workspace, vault, and SQL server now use indexed Terraform

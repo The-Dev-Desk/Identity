@@ -8,12 +8,25 @@ $identity = '/subscriptions/sub/resourceGroups/rg/providers/Microsoft.ManagedIde
 $originalGitHubRef = $env:GITHUB_REF
 $originalGitHubSha = $env:GITHUB_SHA
 $originalGitHubRepository = $env:GITHUB_REPOSITORY
+$originalGitHubRunId = $env:GITHUB_RUN_ID
+$originalGitHubRunAttempt = $env:GITHUB_RUN_ATTEMPT
 
 function global:gh {
     if ($args[0] -eq 'api') {
         $global:LASTEXITCODE = 0
-        $global:migrationMock.calls += 'gh main'
-        return $global:migrationMock.head
+        if ($args[1] -like '*/git/ref/heads/main') {
+            $global:migrationMock.calls += 'gh main'
+            return $global:migrationMock.head
+        }
+        if ($args[1] -like '*/environments/development-migration') {
+            $global:migrationMock.calls += 'gh environment'
+            return $global:migrationMock.environment
+        }
+        if ($args[1] -like '*/actions/runs/*/approvals') {
+            $global:migrationMock.calls += 'gh approvals'
+            return $global:migrationMock.approvals
+        }
+        throw 'Unexpected GitHub API call.'
     }
     $global:attestationArgs = @($args)
     $global:LASTEXITCODE = $global:attestationExitCode
@@ -85,7 +98,12 @@ function Reset-Mock {
             initContainers = @()
         }
     } | ConvertTo-Json -Depth 100 -Compress | ConvertFrom-Json
-    $global:migrationMock = @{ job = $job; head = $revision; existing = @(); status = 'Succeeded'; firstStatus = ''; started = $false; changeAfterList = $false; invalidList = $false; moveMainAfterList = $false; calls = @() }
+    $global:migrationMock = @{
+        job = $job; head = $revision; existing = @(); status = 'Succeeded'; firstStatus = ''
+        environment = '{"id":99,"protection_rules":[{"type":"required_reviewers","reviewers":[{"type":"User","reviewer":{"id":42}}]}]}'
+        approvals = '[{"state":"approved","user":{"id":42,"login":"reviewer"},"environments":[{"id":99,"name":"development-migration"}]}]'
+        started = $false; changeAfterList = $false; invalidList = $false; moveMainAfterList = $false; calls = @()
+    }
 }
 
 function Get-MockJobHash {
@@ -133,13 +151,17 @@ try {
     $env:GITHUB_REF = 'refs/heads/main'
     $env:GITHUB_SHA = $revision
     $env:GITHUB_REPOSITORY = 'example/identity'
+    $env:GITHUB_RUN_ID = '123'
+    $env:GITHUB_RUN_ATTEMPT = '1'
     Reset-Mock
     $hash = Get-MockJobHash
     & $script:migrationScript -ResourceGroup test -JobName test-job -Image $image -TrustedImage $image -TrustedJobSha256 $hash -MigrationIdentity $identity
     if (!$global:migrationMock.started) { throw 'The reviewed migration job was not started.' }
     $startIndex = [array]::IndexOf($global:migrationMock.calls, 'az containerapp job start')
-    if ($startIndex -lt 2 -or $global:migrationMock.calls[$startIndex - 1] -cne 'gh main' -or
-        $global:migrationMock.calls[$startIndex - 2] -cne 'az containerapp job show') {
+    if ($startIndex -lt 4 -or $global:migrationMock.calls[$startIndex - 1] -cne 'gh main' -or
+        $global:migrationMock.calls[$startIndex - 2] -cne 'gh approvals' -or
+        $global:migrationMock.calls[$startIndex - 3] -cne 'gh environment' -or
+        $global:migrationMock.calls[$startIndex - 4] -cne 'az containerapp job show') {
         throw 'The job and main revision must be rechecked immediately before start.'
     }
 
@@ -155,8 +177,9 @@ try {
     & $script:migrationScript -ResourceGroup test -JobName test-job -Image $image -TrustedImage $image -TrustedJobSha256 $hash -MigrationIdentity $identity
     if (!$global:migrationMock.started -or $global:migrationMock.firstStatus) { throw 'Unknown execution status must be polled until a terminal status.' }
 
-    foreach ($case in @('image', 'job-image', 'hash', 'trigger', 'timeout', 'identity', 'secret', 'secret-identity', 'missing-secret', 'environment', 'extra-environment', 'command', 'init', 'active', 'missing-status', 'invalid-list', 'race', 'main-moved', 'failed')) {
+    foreach ($case in @('image', 'job-image', 'hash', 'trigger', 'timeout', 'identity', 'secret', 'secret-identity', 'missing-secret', 'environment', 'extra-environment', 'command', 'init', 'active', 'missing-status', 'invalid-list', 'race', 'main-moved', 'reviewer', 'approval', 'wrong-approver', 'wrong-approval-environment', 'rerun', 'failed')) {
         Reset-Mock
+        $env:GITHUB_RUN_ATTEMPT = '1'
         $candidateImage = $image
         if ($case -eq 'image') { $candidateImage = 'ghcr.io/example/identity-migrate:latest' }
         if ($case -eq 'job-image') { $global:migrationMock.job.template.containers[0].image = 'ghcr.io/example/identity-migrate@sha256:' + ('c' * 64) }
@@ -175,6 +198,11 @@ try {
         if ($case -eq 'invalid-list') { $global:migrationMock.invalidList = $true }
         if ($case -eq 'race') { $global:migrationMock.changeAfterList = $true }
         if ($case -eq 'main-moved') { $global:migrationMock.moveMainAfterList = $true }
+        if ($case -eq 'reviewer') { $global:migrationMock.environment = '{"id":99,"protection_rules":[]}' }
+        if ($case -eq 'approval') { $global:migrationMock.approvals = '[]' }
+        if ($case -eq 'wrong-approver') { $global:migrationMock.approvals = '[{"state":"approved","user":{"id":43,"login":"other"},"environments":[{"id":99,"name":"development-migration"}]}]' }
+        if ($case -eq 'wrong-approval-environment') { $global:migrationMock.approvals = '[{"state":"approved","user":{"id":42,"login":"reviewer"},"environments":[{"id":100,"name":"development-migration"}]}]' }
+        if ($case -eq 'rerun') { $env:GITHUB_RUN_ATTEMPT = '2' }
         if ($case -eq 'failed') { $global:migrationMock.status = 'Failed' }
         $hash = Get-MockJobHash
         if ($case -eq 'hash') { $hash = 'c' * 64 }
@@ -197,6 +225,8 @@ finally {
     $env:GITHUB_REF = $originalGitHubRef
     $env:GITHUB_SHA = $originalGitHubSha
     $env:GITHUB_REPOSITORY = $originalGitHubRepository
+    $env:GITHUB_RUN_ID = $originalGitHubRunId
+    $env:GITHUB_RUN_ATTEMPT = $originalGitHubRunAttempt
     Remove-Variable migrationMock -Scope Global
     Remove-Variable attestationArgs, attestationExitCode -Scope Global -ErrorAction SilentlyContinue
 }

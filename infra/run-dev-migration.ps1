@@ -24,8 +24,28 @@ function Invoke-AzureCli {
 
 function Assert-CurrentMain {
     if ($env:GITHUB_REF -cne 'refs/heads/main' -or $env:GITHUB_SHA -cnotmatch '^[a-f0-9]{40}$' -or
-        $env:GITHUB_REPOSITORY -cnotmatch '^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$') {
-        throw 'The migration must run from the current main revision.'
+        $env:GITHUB_REPOSITORY -cnotmatch '^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$' -or
+        $env:GITHUB_RUN_ID -cnotmatch '^[1-9][0-9]*$' -or $env:GITHUB_RUN_ATTEMPT -cne '1') {
+        throw 'The migration must be a first-attempt run from the current main revision.'
+    }
+    $environmentJson = & gh api "repos/$env:GITHUB_REPOSITORY/environments/development-migration"
+    if ($LASTEXITCODE -ne 0) { throw 'Unable to verify the migration environment.' }
+    try { $environment = ConvertFrom-Json -InputObject ($environmentJson -join "`n") } catch { throw 'GitHub returned an invalid migration environment.' }
+    $reviewers = @($environment.protection_rules | Where-Object { $_.type -ceq 'required_reviewers' } |
+        ForEach-Object { $_.reviewers } | Where-Object { $_.type -ceq 'User' -and $_.reviewer.id -is [ValueType] -and $_.reviewer.id -gt 0 })
+    if ($reviewers.Count -eq 0 -or $environment.id -isnot [ValueType] -or $environment.id -le 0) {
+        throw 'The migration environment requires an individually configured reviewer.'
+    }
+    $approvalsJson = & gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID/approvals"
+    if ($LASTEXITCODE -ne 0) { throw 'Unable to verify migration approval.' }
+    $approvalText = $approvalsJson -join "`n"
+    try { $approvals = ConvertFrom-Json -InputObject $approvalText } catch { throw 'GitHub returned invalid migration approvals.' }
+    $approved = @($approvals | Where-Object {
+        $_.state -ceq 'approved' -and $_.user.login -and $_.user.id -in @($reviewers.reviewer.id) -and
+        @($_.environments | Where-Object { $_.id -eq $environment.id -and $_.name -ceq 'development-migration' }).Count -gt 0
+    })
+    if ($approvalText.Trim() -notmatch '^\[' -or $approved.Count -eq 0) {
+        throw 'A recorded approval by a configured reviewer is required.'
     }
     $head = & gh api "repos/$env:GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha'
     if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA) {
