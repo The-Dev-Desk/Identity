@@ -24,6 +24,13 @@ export function probeConfiguration(env, principal) {
     throw new Error('Invalid reviewed replacement account or container configuration.');
   }
   const diagnostic = containers.find((name) => name !== env.STATE_CONTAINER && name !== env.PLAN_CONTAINER);
+  if (!['true', 'false'].includes(env.VERIFY_BACKEND_CONFIGURATION)) throw new Error('Invalid backend verification mode.');
+  if (env.VERIFY_BACKEND_CONFIGURATION === 'true' &&
+      (env.STATE_ACCOUNT !== account || env.PLAN_ACCOUNT !== account ||
+       (env.PROBE_IDENTITY === 'apply' &&
+        (env.DIAGNOSTIC_ACCOUNT !== account || env.DIAGNOSTIC_CONTAINER !== diagnostic)))) {
+    throw new Error('Active backend configuration does not match the reviewed replacement.');
+  }
   const expected = env.PROBE_IDENTITY === 'plan'
     ? new Map([[env.STATE_CONTAINER, contributor], [env.PLAN_CONTAINER, contributor]])
     : new Map([[env.STATE_CONTAINER, contributor], [env.PLAN_CONTAINER, reader], [diagnostic, contributor]]);

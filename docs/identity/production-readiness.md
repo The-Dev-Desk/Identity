@@ -257,7 +257,10 @@ After provisioning, `state-backend-data-probe` checks the reviewed replacement
 account using each protected plan and apply identity. It verifies the expected
 container reads, disposable writes and denied operations. The plan identity
 leaves a non-sensitive canary for the apply identity to read and test for
-denied deletion. Inspect the log after every outcome and remove the canary,
+denied deletion. After cutover, select `verify_backend_configuration` to
+require both identities' active account settings and the apply diagnostic
+container to match the reviewed replacement. Inspect the log after every
+outcome and remove the canary,
 all disposable blobs and their versions; deleting the current blob alone
 leaves versions behind when versioning is enabled. Temporary elevated cleanup
 access must be removed immediately afterward.

@@ -29,6 +29,7 @@ function fixture(identity) {
     PROBE_IDENTITY: identity, ARM_SUBSCRIPTION_ID: subscription,
     STATE_CONTAINER: 'state-container', PLAN_CONTAINER: 'plan-container',
     PRIVATE_TFVARS: JSON.stringify(variables), GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '1',
+    VERIFY_BACKEND_CONFIGURATION: 'false',
   };
   const principal = identity === 'plan' ? plan : apply;
   const calls = [];
@@ -68,6 +69,23 @@ test('rejects mismatched identities and unsafe replacement configuration before 
   f.variables.storage_account_name = 'bad.example';
   f.env.PRIVATE_TFVARS = JSON.stringify(f.variables);
   assert.throws(() => probeConfiguration(f.env, plan), /configuration/);
+});
+
+test('requires every active backend account and diagnostic container to match when requested', () => {
+  for (const identity of ['plan', 'apply']) {
+    const f = fixture(identity);
+    Object.assign(f.env, {
+      VERIFY_BACKEND_CONFIGURATION: 'true', STATE_ACCOUNT: 'examplestate001', PLAN_ACCOUNT: 'examplestate001',
+      DIAGNOSTIC_ACCOUNT: 'examplestate001', DIAGNOSTIC_CONTAINER: 'diag-container',
+    });
+    probeConfiguration(f.env, f.principal);
+    for (const key of identity === 'plan' ? ['STATE_ACCOUNT', 'PLAN_ACCOUNT'] :
+      ['STATE_ACCOUNT', 'PLAN_ACCOUNT', 'DIAGNOSTIC_ACCOUNT', 'DIAGNOSTIC_CONTAINER']) {
+      const bad = { ...f.env, [key]: 'incorrect' };
+      assert.throws(() => probeConfiguration(bad, f.principal), /does not match/);
+    }
+    assert.throws(() => probeConfiguration({ ...f.env, VERIFY_BACKEND_CONFIGURATION: 'invalid' }, f.principal), /verification mode/);
+  }
 });
 
 test('removes unexpected write access before reporting it', async () => {
