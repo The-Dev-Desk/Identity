@@ -143,7 +143,7 @@ run "development_database_uses_free_limit" {
       azapi_resource.database[0].body.properties.minCapacity == 0.5 &&
       azapi_resource.database[0].body.properties.maxSizeBytes == 34359738368 &&
       azapi_resource.database[0].body.properties.requestedBackupStorageRedundancy == "Local" &&
-      azapi_resource.database[0].body.sku.name == "GP_S_Gen5_2" &&
+      azapi_resource.database[0].body.sku.name == "GP_S_Gen5" &&
       azapi_resource.database[0].body.sku.capacity == 2
     )
     error_message = "Development must use the free serverless offer and pause rather than bill when its free limit is exhausted."

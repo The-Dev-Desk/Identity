@@ -17,7 +17,8 @@ resource "azapi_resource" "database" {
   schema_validation_enabled = false
   body = {
     sku = {
-      name     = local.development ? "GP_S_Gen5_2" : "GP_Gen5_2"
+      # Azure returns the serverless SKU family without the vCore suffix.
+      name     = local.development ? "GP_S_Gen5" : "GP_Gen5_2"
       tier     = "GeneralPurpose"
       family   = "Gen5"
       capacity = 2
