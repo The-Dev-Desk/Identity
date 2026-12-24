@@ -248,8 +248,10 @@ need for the delegation and other bootstrap grants after provisioning.
 For `state-recovery`, the probe requires exactly one reviewed Blob Data
 Contributor assignment for an operator other than the plan and apply
 identities. Its plan-identity decoy uses Blob Data Contributor to test that
-the approved role cannot be granted to a different principal. The apply
-identity's temporary Reader decoy continues to test a disallowed role.
+the approved role cannot be granted to a different principal. Add a temporary
+Reader assignment for the reviewed operator to test a disallowed role for the
+approved principal. The apply identity's Reader decoy is still required to
+identify the apply identity. Remove all three decoys after every probe outcome.
 
 The `state-backend` component creates a new, separately owned state account
 using an existing backend and a distinct unused state key. Its plan refuses an

@@ -29,6 +29,7 @@ function fixture(recovery = false) {
   const entries = [
     entry(reader, plan), entry(storage, apply), entry(blobContributor, apply),
     entry(reader, apply), entry(recovery ? blobContributor : blobReader, plan),
+    ...(recovery ? [entry(reader, operator)] : []),
     entry(rbac, apply, { condition: delegationCondition(assignments, recovery), conditionVersion: '2.0' }),
   ];
   const env = {
@@ -74,14 +75,19 @@ test('probes recovery delegation for the reviewed operator only', async () => {
   await probe(f.env, f.request, apply);
   const writes = f.calls.filter((call) => call.method === 'PUT').map((call) => call.body.properties);
   assert.deepEqual(writes.map((item) => [item.principalId, item.roleDefinitionId.split('/').at(-1), item.principalType]),
-    [[operator, blobContributor, 'User'], [apply, reader, 'ServicePrincipal'], [plan, blobContributor, 'ServicePrincipal']]);
-  const invalid = fixture(true);
-  const variables = JSON.parse(invalid.env.PRIVATE_TFVARS);
-  variables.role_assignments.operator.principal_id = apply;
-  invalid.env.PRIVATE_TFVARS = JSON.stringify(variables);
-  invalid.entries.at(-1).properties.condition = delegationCondition(variables.role_assignments, true);
-  await assert.rejects(probe(invalid.env, invalid.request, apply), /reviewed role matrix/);
-  assert.equal(invalid.calls.filter((call) => call.method !== 'GET').length, 0);
+    [[operator, blobContributor, 'User'], [operator, reader, 'User'], [plan, blobContributor, 'ServicePrincipal']]);
+  const deletes = f.calls.filter((call) => call.method === 'DELETE').map((call) => call.path);
+  assert.ok(deletes[1].startsWith(`${f.entries[5].id}?`));
+  assert.ok(deletes[2].startsWith(`${f.entries[4].id}?`));
+  for (const principal of [apply, plan]) {
+    const invalid = fixture(true);
+    const variables = JSON.parse(invalid.env.PRIVATE_TFVARS);
+    variables.role_assignments.operator.principal_id = principal;
+    invalid.env.PRIVATE_TFVARS = JSON.stringify(variables);
+    invalid.entries.at(-1).properties.condition = delegationCondition(variables.role_assignments, true);
+    await assert.rejects(probe(invalid.env, invalid.request, apply), /reviewed role matrix/);
+    assert.equal(invalid.calls.filter((call) => call.method !== 'GET').length, 0);
+  }
   const multiple = fixture(true);
   const multiVariables = JSON.parse(multiple.env.PRIVATE_TFVARS);
   multiVariables.role_assignments.extra = { role_definition_id: blobContributor, principal_id: plan };
@@ -89,6 +95,9 @@ test('probes recovery delegation for the reviewed operator only', async () => {
   multiple.entries.at(-1).properties.condition = delegationCondition(multiVariables.role_assignments, true);
   await assert.rejects(probe(multiple.env, multiple.request, apply), /reviewed role matrix/);
   assert.equal(multiple.calls.filter((call) => call.method !== 'GET').length, 0);
+  const roleNotRestricted = fixture(true);
+  roleNotRestricted.results.splice(0, roleNotRestricted.results.length, 201, 200, 201);
+  await assert.rejects(probe(roleNotRestricted.env, roleNotRestricted.request, apply), /not denied/);
 });
 
 test('selects separate protected inputs for the recovery probe', () => {
