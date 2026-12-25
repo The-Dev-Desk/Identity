@@ -116,7 +116,8 @@ function AppContent() {
     }
     return {
       api: createApi(getToken),
-      billingApi: import.meta.env.DEV && import.meta.env.VITE_BILLING_ENABLED === 'true'
+      billingApi: (import.meta.env.DEV || import.meta.env.VITE_DEPLOYMENT_ENVIRONMENT === 'development') &&
+        import.meta.env.VITE_BILLING_ENABLED === 'true'
         ? createBillingApi(getToken) : undefined,
     }
   }, [getAccessTokenSilently])

@@ -196,7 +196,9 @@ jobs:
     timeout-minutes: 30
     environment: development-image-publish
     permissions:
+      attestations: write
       contents: read
+      id-token: write
       packages: write
     outputs:
       image: ${{ steps.publish.outputs.image }}
@@ -233,7 +235,16 @@ jobs:
             echo "::error::Registry did not return a valid worker image digest."
             exit 1
           fi
-          echo "image=${image}@${digest}" >> "$GITHUB_OUTPUT"
+          {
+            echo "image=${image}@${digest}"
+            echo "image_name=${image}"
+            echo "image_digest=${digest}"
+          } >> "$GITHUB_OUTPUT"
+      - name: Attest the scanned worker image
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-name: ${{ steps.publish.outputs.image_name }}
+          subject-digest: ${{ steps.publish.outputs.image_digest }}
 
   publish-dev-apps:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -261,6 +272,7 @@ jobs:
           VITE_AUTH0_CLIENT_ID: ${{ vars.VITE_AUTH0_CLIENT_ID }}
           VITE_AUTH0_AUDIENCE: ${{ vars.VITE_AUTH0_AUDIENCE }}
           VITE_MANAGED_VERIFICATION_ENABLED: ${{ vars.VITE_MANAGED_VERIFICATION_ENABLED }}
+          VITE_BILLING_ENABLED: ${{ vars.VITE_BILLING_ENABLED || 'false' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -274,15 +286,20 @@ jobs:
             echo "::error::VITE_MANAGED_VERIFICATION_ENABLED must be true or false."
             exit 1
           fi
+          if [[ "$VITE_BILLING_ENABLED" != "true" && "$VITE_BILLING_ENABLED" != "false" ]]; then
+            echo "::error::VITE_BILLING_ENABLED must be true or false."
+            exit 1
+          fi
       - name: Build release images
         env:
           VITE_AUTH0_DOMAIN: ${{ vars.VITE_AUTH0_DOMAIN }}
           VITE_AUTH0_CLIENT_ID: ${{ vars.VITE_AUTH0_CLIENT_ID }}
           VITE_AUTH0_AUDIENCE: ${{ vars.VITE_AUTH0_AUDIENCE }}
           VITE_MANAGED_VERIFICATION_ENABLED: ${{ vars.VITE_MANAGED_VERIFICATION_ENABLED }}
+          VITE_BILLING_ENABLED: ${{ vars.VITE_BILLING_ENABLED || 'false' }}
         run: |
           docker build --pull --no-cache --file src/Identity.Api/Dockerfile --tag identity-api:release --label "org.opencontainers.image.revision=$GITHUB_SHA" .
-          docker build --pull --no-cache --file web/Dockerfile --tag identity-web:release --label "org.opencontainers.image.revision=$GITHUB_SHA" --build-arg VITE_AUTH0_DOMAIN --build-arg VITE_AUTH0_CLIENT_ID --build-arg VITE_AUTH0_AUDIENCE --build-arg VITE_MANAGED_VERIFICATION_ENABLED .
+          docker build --pull --no-cache --file web/Dockerfile --tag identity-web:release --label "org.opencontainers.image.revision=$GITHUB_SHA" --build-arg VITE_AUTH0_DOMAIN --build-arg VITE_AUTH0_CLIENT_ID --build-arg VITE_AUTH0_AUDIENCE --build-arg VITE_MANAGED_VERIFICATION_ENABLED --build-arg VITE_DEPLOYMENT_ENVIRONMENT=development --build-arg VITE_BILLING_ENABLED .
           docker build --pull --no-cache --file infra/Dockerfile.migrate --tag identity-migrate:release --label "org.opencontainers.image.revision=$GITHUB_SHA" .
       - name: Verify release migration image
         shell: pwsh
@@ -334,12 +351,22 @@ jobs:
             fi
             output="$name"
             if [[ "$name" == migrate ]]; then output=migration; fi
-            echo "${output}=${image}@${digest}" >> "$GITHUB_OUTPUT"
-            if [[ "$name" == migrate ]]; then
-              echo "migration_image=${image}" >> "$GITHUB_OUTPUT"
-              echo "migration_digest=${digest}" >> "$GITHUB_OUTPUT"
-            fi
+            {
+              echo "${output}=${image}@${digest}"
+              echo "${output}_image=${image}"
+              echo "${output}_digest=${digest}"
+            } >> "$GITHUB_OUTPUT"
           done
+      - name: Attest the scanned API image
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-name: ${{ steps.publish.outputs.api_image }}
+          subject-digest: ${{ steps.publish.outputs.api_digest }}
+      - name: Attest the scanned SPA image
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-name: ${{ steps.publish.outputs.web_image }}
+          subject-digest: ${{ steps.publish.outputs.web_digest }}
       - name: Attest the tested migration image
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:

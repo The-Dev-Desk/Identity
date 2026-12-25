@@ -41,6 +41,11 @@ try {
     if ($result.ExitCode -ne 0 -or $result.Output -notmatch ('(?m)^' + [regex]::Escape($expected) + '\r?$')) {
         throw "Valid registry digest was not emitted: $($result.Output)"
     }
+    foreach ($attestationOutput in @('image_name=ghcr.io/example-org/identity-worker', "image_digest=$digest")) {
+        if ($result.Output -notmatch ('(?m)^' + [regex]::Escape($attestationOutput) + '\r?$')) {
+            throw "Worker attestation subject was not emitted: $attestationOutput"
+        }
+    }
 
     foreach ($invalid in @('', "$($env:GITHUB_SHA): digest: sha256:bad size: 856", "$('2' * 40): digest: $digest size: 856", "$line`n$line")) {
         $result = Invoke-Publish $invalid

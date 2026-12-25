@@ -98,7 +98,7 @@ development only. Deployments need HTTPS, an SPA fallback for deep links, and
 a same-origin `/v1` reverse proxy; the Vite development proxy is not a
 production server.
 
-### Local Billing experiment
+### Development Billing experiment
 
 The Subscriptions page has an opt-in experiment for local Vite
 development. Start the Billing API separately with its documented development
@@ -148,9 +148,18 @@ The experiment does not grant entitlements. Billing still requires recent MFA an
 authorization; this flag does not enable or bypass MFA. Use only a dedicated
 test environment.
 
-The flag is honored only by the Vite development server, not production
-builds or preview. The authenticated browser lifecycle and the remaining
-billing UI have not been verified.
+For Azure development, build the web image with both
+`--build-arg VITE_DEPLOYMENT_ENVIRONMENT=development` and
+`--build-arg VITE_BILLING_ENABLED=true`. The public development image workflow
+uses the `development-image-publish` variable `VITE_BILLING_ENABLED`, defaulting
+to `false`; its deployment environment is fixed to `development`. These
+arguments are public build-time configuration, not secrets or runtime toggles.
+A preview of an explicitly enabled development build also includes the UI.
+Default and production builds keep it disabled; setting the flag to `true`
+without an explicit development build fails the build. The production release
+workflow always builds with `VITE_DEPLOYMENT_ENVIRONMENT=production` and
+`VITE_BILLING_ENABLED=false`; never promote a development web image to
+production. The authenticated browser lifecycle remains unverified.
 
 The web container also supports a separately opt-in Billing proxy for future
 deployment testing. It is disabled by default and returns 404 for Billing paths.
@@ -163,9 +172,11 @@ separate, and verifies the Billing upstream's TLS certificate and hostname.
 It uses the system CA bundle by default; `BILLING_API_UPSTREAM_CA_FILE` can
 name an absolute path to a mounted CA bundle. Do not disable TLS verification.
 
-Enabling this proxy does not enable the Billing UI in production builds or
-bypass Billing authentication and MFA. The proxy, routing, token audience, and
-authenticated lifecycle still require validation in the actual deployment.
+The development image flag and runtime proxy must both be enabled for Azure
+testing. Neither bypasses Billing authentication or recent-MFA authorization.
+The proxy, routing, token audience, and authenticated lifecycle still require
+validation in the actual deployment; do not enable Auth0 MFA as part of this
+build configuration change.
 
 ### Session restoration
 

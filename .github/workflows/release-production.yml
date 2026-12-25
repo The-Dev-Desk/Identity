@@ -155,7 +155,8 @@ jobs:
           docker build --pull --no-cache --file web/Dockerfile --tag identity-web-production:release \
             --label "org.opencontainers.image.revision=$RELEASE_SHA" \
             --build-arg VITE_AUTH0_DOMAIN --build-arg VITE_AUTH0_CLIENT_ID \
-            --build-arg VITE_AUTH0_AUDIENCE --build-arg VITE_MANAGED_VERIFICATION_ENABLED .
+            --build-arg VITE_AUTH0_AUDIENCE --build-arg VITE_MANAGED_VERIFICATION_ENABLED \
+            --build-arg VITE_DEPLOYMENT_ENVIRONMENT=production --build-arg VITE_BILLING_ENABLED=false .
       - name: Scan production web image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:

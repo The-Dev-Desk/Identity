@@ -13,6 +13,20 @@ $terraformWorkloads = @(
 )
 $readinessDoc = Get-Content -Raw (Join-Path $PSScriptRoot '..\docs\identity\production-readiness.md')
 
+$productionBuild = [regex]::Match($workflow, '(?ms)^  build-production-web:\r?\n(?<body>.*?)(?=^  [a-zA-Z0-9_-]+:|\z)').Groups['body'].Value
+$developmentBuild = [regex]::Match($ci, '(?ms)^  publish-dev-apps:\r?\n(?<body>.*?)(?=^  [a-zA-Z0-9_-]+:|\z)').Groups['body'].Value
+if ($productionBuild -notmatch '--build-arg VITE_DEPLOYMENT_ENVIRONMENT=production' -or
+    $productionBuild -notmatch '--build-arg VITE_BILLING_ENABLED=false' -or
+    [regex]::Matches($productionBuild, '--build-arg VITE_DEPLOYMENT_ENVIRONMENT(?:=|\s)').Count -ne 1 -or
+    [regex]::Matches($productionBuild, '--build-arg VITE_BILLING_ENABLED(?:=|\s)').Count -ne 1) {
+    throw 'The production web image must explicitly disable development Billing.'
+}
+if ($developmentBuild -notmatch '--build-arg VITE_DEPLOYMENT_ENVIRONMENT=development' -or
+    $developmentBuild -notmatch '--build-arg VITE_BILLING_ENABLED(?:\s|$)' -or
+    -not $developmentBuild.Contains("VITE_BILLING_ENABLED: `${{ vars.VITE_BILLING_ENABLED || 'false' }}")) {
+    throw 'The development image must explicitly select development and default Billing off.'
+}
+
 $workflowChecks = [ordered]@{
     'manual release entry point' = '(?m)^  workflow_dispatch:'
     'main-only release validation' = 'GITHUB_REF.*refs/heads/main'

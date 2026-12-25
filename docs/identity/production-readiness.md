@@ -100,7 +100,11 @@ branch policy before enabling the workflow. Set the development SPA build
 variables on `development-image-publish`; deployment credentials and migration
 baseline remain on `development-worker`. Worker and application image jobs
 share the publication environment; its approval does not approve the later
-deployment job.
+deployment job. The publication jobs attest the scanned API, SPA, and worker
+images as well as the tested migration image. Verify each exact digest against
+the expected repository, workflow, revision and runner before deployment;
+images published before this change need to be republished. An attestation is
+not proof that application configuration or the workflow itself is safe.
 
 The `Review development Terraform plan` workflow is plan-only. It requires the
 protected `development-terraform-plan` environment, with required approval,
